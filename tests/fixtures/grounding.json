@@ -1,0 +1,12 @@
+{
+  "modelVersion": "gemini-2.5-flash",
+  "usageMetadata": { "promptTokenCount": 140, "candidatesTokenCount": 24 },
+  "candidates": [{
+    "content": { "parts": [{ "text": "STATUS: supported\nEXPLANATION: PostgreSQL supports transactions.\nSUGGESTION: NONE" }] },
+    "groundingMetadata": {
+      "webSearchQueries": ["PostgreSQL transactions documentation"],
+      "groundingChunks": [{ "web": { "title": "PostgreSQL", "uri": "https://www.postgresql.org/docs/current/tutorial-transactions.html" } }],
+      "groundingSupports": [{ "segment": { "text": "PostgreSQL supports transactions." }, "groundingChunkIndices": [0] }]
+    }
+  }]
+}

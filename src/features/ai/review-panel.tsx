@@ -1,0 +1,120 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Revision } from '@/features/articles/types';
+import { ApprovalPanel } from '@/features/publishing/approval-panel';
+import { REVIEW_LIMITS } from './contracts';
+import { cancelReviewAction, decideFindingAction, loadReviewAction, requestReviewAction } from './review-actions';
+import { safeEvidenceUrl } from './review';
+
+type Props = {
+  revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
+  onApplyingChange: (applying: boolean) => void;
+};
+type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
+
+const jobLabels = {
+  queued: 'Em fila', running: 'Em andamento', succeeded: 'Concluída', failed: 'Falhou',
+  cancelled: 'Cancelada', uncertain: 'Resultado incerto',
+};
+const findingLabels = { supported: 'Com suporte', contradicted: 'Contradito', inconclusive: 'Inconclusivo' };
+const categoryLabels = { fact: 'Afirmação factual', experiment: 'Resultado experimental', opinion: 'Opinião' };
+const relationLabels = { supports: 'Apoio', challenges: 'Contraponto', qualifies: 'Ressalva' };
+
+function findingLabel(finding: ReviewState['findings'][number]) {
+  if (finding.evidence.some((source) => source.relation === 'supports') &&
+      finding.evidence.some((source) => source.relation === 'challenges')) return 'Perspectivas divergentes';
+  if (finding.category !== 'fact' && finding.status === 'supported') return 'Alinhamento com fontes consultadas';
+  if (finding.category !== 'fact' && finding.status === 'contradicted') return 'Divergência com fontes consultadas';
+  return findingLabels[finding.status];
+}
+
+export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange }: Props) {
+  const [state, setState] = useState<ReviewState | null>(null);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const mounted = useRef(false);
+  const active = state?.job?.status === 'queued' || state?.job?.status === 'running';
+  const currentJob = state?.job;
+  const refresh = useCallback(async () => setState(await loadReviewAction(revision.id)), [revision.id]);
+
+  useEffect(() => {
+    mounted.current = true;
+    let active = true;
+    loadReviewAction(revision.id).then((result) => {
+      if (active) setState(result);
+    }).catch(() => {
+      if (active) setMessage('Não foi possível carregar a revisão.');
+    });
+    return () => { active = false; mounted.current = false; };
+  }, [revision.id]);
+
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => void refresh().catch(() => setMessage('Não foi possível atualizar a revisão.')), 5000);
+    return () => window.clearInterval(timer);
+  }, [active, refresh]);
+
+  async function perform(operation: () => Promise<void>) {
+    setBusy(true);
+    setMessage('');
+    try {
+      await operation();
+      await refresh();
+    } catch (error) {
+      const detail = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? ` (${error.message})` : '';
+      setMessage(`Não foi possível concluir a ação${detail}.`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function decide(id: string, decision: 'accepted' | 'rejected') {
+    if (decision === 'accepted') onApplyingChange(true);
+    try {
+      await perform(async () => {
+        const result = await decideFindingAction(id, decision);
+        if (!result.ok) throw new Error(result.code);
+        if (result.revision && mounted.current) onRevision(result.revision);
+      });
+    } finally {
+      if (decision === 'accepted') onApplyingChange(false);
+    }
+  }
+
+  return <>
+    <section aria-labelledby="review-heading">
+      <h2 id="review-heading">Revisão fundamentada</h2>
+      <p>A revisão busca referências, contrapontos e ressalvas para até {REVIEW_LIMITS.claims} ideias ou afirmações.</p>
+      {state && !state.enabled && <p>Configure Gemini, Tavily e o orçamento para ativar a revisão com pesquisa.</p>}
+      <button type="button" disabled={busy || editorBusy || active || !state?.enabled} onClick={() => void perform(async () => {
+        const result = await requestReviewAction(revision.id);
+        if (!result.ok) throw new Error(result.code);
+      })}>Solicitar revisão</button>
+      {active && currentJob && <button type="button" disabled={busy}
+        onClick={() => void perform(() => cancelReviewAction(currentJob.id))}>Cancelar revisão</button>}
+      {state?.job && <p role="status">{jobLabels[state.job.status]} · {state.job.steps} etapas concluídas{state.job.errorCode ? ` (${state.job.errorCode})` : ''}</p>}
+      {message && <p role="status">{message}</p>}
+      {state?.findings.length ? <ol>{state.findings.map((finding) => <li key={finding.id}>
+        <p>{categoryLabels[finding.category]} · {findingLabel(finding)}</p>
+        {finding.quote && <blockquote>{finding.quote}</blockquote>}
+        {finding.explanation && <p>{finding.explanation}</p>}
+        {finding.suggestion && <p>Sugestão de substituição: {finding.suggestion}</p>}
+        {finding.evidence.length > 0 && <ul>{finding.evidence.map((source) => {
+          const url = safeEvidenceUrl(source.url);
+          return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>{' '}
+            <time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString('pt-BR')}</time>
+            {source.relation && <p>{relationLabels[source.relation]}</p>}
+            {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
+          </li>;
+        })}</ul>}
+        {finding.decision ? <p>{finding.decision === 'accepted' ? 'Sugestão aceita' : 'Apontamento recusado'}</p> : <>
+          {finding.suggestion && <button type="button" disabled={busy || editorBusy}
+            onClick={() => void decide(finding.id, 'accepted')}>Aceitar sugestão</button>}
+          <button type="button" disabled={busy} onClick={() => void decide(finding.id, 'rejected')}>Recusar apontamento</button>
+        </>}
+      </li>)}</ol> : null}
+    </section>
+    {state?.preview && !editorBusy && <ApprovalPanel preview={state.preview} />}
+  </>;
+}

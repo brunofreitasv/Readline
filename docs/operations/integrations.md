@@ -1,0 +1,9 @@
+# LinkedIn
+
+No [LinkedIn Developer Portal](https://www.linkedin.com/developers/apps), adicione os produtos **Share on LinkedIn** e **Sign In with LinkedIn using OpenID Connect**. Registre `<SITE_URL>/api/linkedin/callback` como URL de redirecionamento autorizada, com `SITE_URL` igual à origem HTTPS pública do blog. O aplicativo solicita `openid`, `profile` e `w_member_social`. [Documentação de OAuth](https://learn.microsoft.com/en-us/linkedin/shared/authentication/authorization-code-flow), [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin), [OpenID Connect](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/sign-in-with-linkedin-v2).
+
+Configure `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_TOKEN_KEY` e `LINKEDIN_API_VERSION` no servidor. Gere a chave com `node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('base64'))"`. A chave cifra o token armazenado. A troca da chave exige reconexão. Use uma versão ativa no formato `YYYYMM`, como `202609`. [Versões ativas da API](https://learn.microsoft.com/en-us/linkedin/marketing/integrations/migrations?view=li-lms-2026-09).
+
+No estúdio, selecione **Conectar LinkedIn**, confirme o acesso no provedor e volte ao estúdio. Reconecte o perfil quando a autorização expirar. Desconectar remove a credencial armazenada pelo blog. Para revogar a autorização no provedor, remova o aplicativo nas configurações da sua conta do LinkedIn.
+
+O estúdio só envia o resumo após a aprovação da versão, do perfil e do link público. Em caso de resultado incerto, procure a publicação no perfil e registre a URL por **Confirmar publicação manualmente**. A consulta programática de publicações exige a permissão restrita `r_member_social`. [Posts API](https://learn.microsoft.com/en-us/linkedin/marketing/community-management/shares/posts-api?view=li-lms-2026-09).

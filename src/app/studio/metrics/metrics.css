@@ -1,0 +1,18 @@
+.metrics { padding-block: 2.5rem 5rem; }
+.metrics nav { display: flex; gap: 1.25rem; flex-wrap: wrap; color: var(--muted); }
+.metrics h1 { font-size: clamp(2.5rem, 5vw, 3.6rem); }
+.metrics section { margin-top: 2.5rem; }
+.metrics-muted { color: var(--muted); }
+.metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .75rem; }
+.metrics-grid div, .metrics-budget { border: 1px solid var(--line); border-radius: .75rem; padding: 1rem; background: #fff; }
+.metrics-grid dt { color: var(--muted); font-size: .9rem; }
+.metrics-grid dd { margin: .3rem 0 0; font-size: 1.5rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.metrics-budget progress { display: block; width: 100%; margin-top: .75rem; accent-color: var(--accent); }
+.metrics-budget p { margin: .45rem 0 0; }
+.metrics-breakdown div { border-bottom: 1px solid var(--line); padding-block: .45rem; display: flex; justify-content: space-between; gap: .75rem; }
+.metrics-breakdown dd { margin: 0; font-variant-numeric: tabular-nums; }
+.metrics-table-wrap { overflow-x: auto; }
+.metrics table { width: 100%; border-collapse: collapse; text-align: left; }
+.metrics th, .metrics td { padding: .75rem .8rem; border-bottom: 1px solid var(--line); }
+.metrics th { font-weight: 600; }
+.metrics td small { display: block; color: var(--muted); overflow-wrap: anywhere; }
