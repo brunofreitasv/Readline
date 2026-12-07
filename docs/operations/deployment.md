@@ -1,85 +1,85 @@
-# Configuração e implantação
+# Setup and deployment
 
-Readline usa Next.js na Vercel e Supabase para banco, autenticação e fila. Comece com o blog e o estúdio; configure Gemini, Tavily e LinkedIn só quando quiser testar essas funções.
+Readline runs on Next.js and Vercel. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; set up Gemini, Tavily, and LinkedIn only when you want to use those features.
 
-## 1. Rodar localmente
+## 1. Run locally
 
-1. Instale [Docker e a Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started). Use Node.js 22.14+ na linha 22 ou 24.x e npm 10 ou 11. Na raiz do repositório, rode `npm ci` e copie [`.env.example`](../../.env.example) para `.env.local`.
-2. O [`supabase/config.toml`](../../supabase/config.toml) habilita Google no Auth local e lê `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` e `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`. Para testar o estúdio, configure essas duas variáveis no ambiente da Supabase CLI **antes** de iniciar o Supabase (não só em `.env.local` do Next.js). Para testar apenas o blog público e as suítes sem OAuth, pode desabilitar `[auth.external.google]` com `enabled = false` numa alteração local desse arquivo. Não faça commit dessa alteração.
-3. Com Docker rodando, execute:
+1. Install [Docker and the Supabase CLI](https://supabase.com/docs/guides/local-development/cli/getting-started). Use Node.js 22.14 or later in the 22.x series, or 24.x, and npm 10 or 11. From the repository root, run `npm ci` and copy [`.env.example`](../../.env.example) to `.env.local`.
+2. [`supabase/config.toml`](../../supabase/config.toml) enables Google in local Supabase Auth and reads `SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID` and `SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET`. To test studio sign-in, set both variables in the Supabase CLI environment **before** starting Supabase. Setting them only in the Next.js `.env.local` file is not enough. If you only need the public blog or tests that do not use OAuth, set `enabled = false` under `[auth.external.google]` in your local copy of the config. Do not commit that change.
+3. With Docker running, run:
    ```sh
    supabase start
    supabase migration up --local
    supabase status
    ```
-   A API normalmente fica em `http://127.0.0.1:54321`; o Studio do Supabase, em `http://localhost:54323`. Use os valores do **seu** `supabase status` para URL e chaves. Identifique a chave pública (anon ou publishable) e a chave administrativa (service_role ou secret compatível com o cliente Supabase).
-4. Em `.env.local`, preencha as duas variáveis públicas de Supabase e `SITE_URL=http://localhost:3000`. Para o worker e funções administrativas, preencha também `SUPABASE_SERVICE_ROLE_KEY`. Veja a tabela abaixo.
-5. Rode `npm run dev` e abra `http://localhost:3000/pt`. Para usar `/studio`, complete a configuração de Auth abaixo. Se alterar chaves ou cadastro OAuth, reinicie o serviço que lê as variáveis.
+   The API normally runs at `http://127.0.0.1:54321` and Supabase Studio at `http://localhost:54323`. Use the URL and keys reported by **your** `supabase status`. Identify the public key (anon or publishable) and the administrative key (service role or a secret key compatible with the Supabase client).
+4. In `.env.local`, set both public Supabase variables and `SITE_URL=http://localhost:3000`. Set `SUPABASE_SERVICE_ROLE_KEY` for the worker and administrative operations. See the table below.
+5. Run `npm run dev` and open `http://localhost:3000/pt`. For `/studio`, complete the Auth setup below. If you change keys or OAuth settings, restart the service that reads them.
 
-Para recriar **apenas** o banco local descartável e reaplicar as migrações, rode `supabase db reset --local`. Isso apaga dados e usuários locais; reprovisione as contas de teste depois. Não use em um projeto remoto.
+To recreate **only a disposable local database** and reapply migrations, run `supabase db reset --local`. This deletes local data and users; provision your test accounts again afterward. Do not run a reset against a hosted project.
 
-## 2. Configurar as variáveis
+## 2. Configure environment variables
 
-| Variáveis | Onde obter ou como preencher |
+| Variables | Where to get them or what to set |
 | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | URL do projeto e chave pública nessa mesma instância. Local: `supabase status`. Hospedado: configurações do projeto Supabase. São as únicas variáveis da tabela que devem ter prefixo `NEXT_PUBLIC_`. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Chave administrativa da mesma instância. Apenas no servidor. Necessária para o worker e acesso administrativo. Nunca coloque em código do navegador, issues ou logs. |
-| `SITE_URL` | Origem do app, sem caminho: `http://localhost:3000` local; `https://<dominio>` hospedado. Usada em OAuth, URLs canônicas e links do conteúdo distribuído. |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | Chave do [Google AI Studio](https://ai.google.dev/gemini-api/docs/api-key) e um [modelo Gemini Flash](https://ai.google.dev/gemini-api/docs/models) habilitado na conta, em formato aceito pelo código, como `gemini-2.5-flash` **se disponível**. Não são as credenciais de login Google. |
-| `TAVILY_API_KEY` | Chave do [Tavily](https://docs.tavily.com/documentation/api-reference/endpoint/search); exigida para a revisão com busca. Tradução e adaptação usam Gemini, não Tavily. |
-| `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Inteiros em milionésimos de dólar; por exemplo, US$ 0,01 = `10000`. O orçamento mensal deve ser maior que zero. Use preços reais por milhão de tokens ou por busca, conforme indicado. Use zero para um custo unitário apenas quando ele for realmente coberto. É uma estimativa do app, não um limite de cobrança do provedor. |
-| `WORKER_SECRET` | Segredo aleatório, privado, com pelo menos 32 caracteres. Em ambiente hospedado, grave o mesmo valor no Vault do Supabase. Use um valor diferente em cada ambiente. |
-| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_TOKEN_KEY`, `LINKEDIN_API_VERSION` | Opcionais. Veja [configuração do LinkedIn](integrations.md), incluindo escopos, callback, geração de chave e versão ativa da API. |
+| `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | URL and public key for the same Supabase instance. Use `supabase status` locally or the Supabase project settings for a hosted instance. These are the only variables in this table that should have the `NEXT_PUBLIC_` prefix. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Administrative key for that same instance. Server-only; required by the worker and administrative operations. Never put it in browser code, issues, or logs. |
+| `SITE_URL` | App origin without a path: `http://localhost:3000` locally or `https://<domain>` when hosted. Used for OAuth, canonical URLs, and links in distributed content. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | A [Google AI Studio key](https://ai.google.dev/gemini-api/docs/api-key) and a supported [Gemini Flash model](https://ai.google.dev/gemini-api/docs/models) enabled for your account, such as `gemini-2.5-flash` if available. These are not your Google sign-in credentials. |
+| `TAVILY_API_KEY` | [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) for source-backed review. Translation and channel adaptation use Gemini, not Tavily. |
+| `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Integers in millionths of a US dollar (US$0.01 = `10000`). The monthly budget must be greater than zero. Enter your actual prices per million tokens or per search as indicated. Enter zero for a unit price only if that usage is covered. The app estimates costs; this is not a provider billing limit. |
+| `WORKER_SECRET` | Private random secret of at least 32 characters. In a hosted environment, put the same value in Supabase Vault. Use a different secret per environment. |
+| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_TOKEN_KEY`, `LINKEDIN_API_VERSION` | Optional. See the [LinkedIn guide](integrations.md) for scopes, the callback, key generation, and API versioning. |
 
-Gere o segredo do worker localmente, por exemplo:
+Generate the worker secret locally, for example:
 
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
 ```
 
-Guarde segredos em `.env.local`, nos ambientes correspondentes da Vercel ou no Vault, conforme o caso. Não envie os valores por chat e não faça commit de arquivos de ambiente.
+Store secrets in `.env.local`, the appropriate Vercel environment, or Vault as applicable. Do not send secret values in chat or commit environment files.
 
-## 3. Configurar login Google e proprietário
+## 3. Configure Google sign-in and the owner
 
-Há **dois callbacks diferentes**. O Google redireciona para o **Supabase**; o Supabase redireciona para o **Next.js**.
+There are **two different callbacks**. Google redirects to **Supabase**; Supabase redirects to **Next.js**.
 
-| Ambiente | URI autorizada no Google Cloud | URL autorizada em Supabase Auth |
+| Environment | Authorized redirect URI in Google Cloud | Allowed redirect URL in Supabase Auth |
 | --- | --- | --- |
-| Local | `http://127.0.0.1:54321/auth/v1/callback` (confirme a origem da API que o cliente usa) | `http://localhost:3000/auth/callback` |
-| Hospedado | Copie o callback exibido pelo provedor Google no painel Supabase (normalmente `https://<project-ref>.supabase.co/auth/v1/callback`) | `https://<dominio>/auth/callback` |
+| Local | `http://127.0.0.1:54321/auth/v1/callback` (match the API origin your client uses) | `http://localhost:3000/auth/callback` |
+| Hosted | Copy the callback displayed in the Supabase Google provider settings, usually `https://<project-ref>.supabase.co/auth/v1/callback` | `https://<domain>/auth/callback` |
 
-1. No Google Cloud, crie um cliente OAuth do tipo **Web application**. Se a tela de consentimento estiver em modo de teste, adicione a conta Google do proprietário como testadora. Siga o [guia de OAuth do Supabase](https://supabase.com/docs/guides/auth/social-login/auth-google).
-2. No Supabase hospedado, habilite Google em **Authentication → Providers**, cole as credenciais do cliente Google e configure **URL Configuration**: Site URL igual a `SITE_URL` e callback exato na lista de redirects. No Supabase local, use o [arquivo de configuração](../../supabase/config.toml) e as variáveis do passo 1.
-3. Mantenha o cadastro aberto desativado. Provisione a conta do proprietário em **Authentication → Users** com o mesmo e-mail do Google e confirme a identidade. No SQL Editor da instância correta, insira **somente** o UUID de Auth dessa conta:
+1. In Google Cloud, create a **Web application** OAuth client. If the consent screen is in testing mode, add the owner's Google account as a test user. See [Supabase's Google OAuth guide](https://supabase.com/docs/guides/auth/social-login/auth-google).
+2. In hosted Supabase, enable Google under **Authentication → Providers**, enter the Google client credentials, and open **URL Configuration**. Set Site URL to the same value as `SITE_URL` and add the exact callback to the allowed redirects. For local Supabase, use the [config file](../../supabase/config.toml) and variables from [local setup](#1-run-locally).
+3. Leave public sign-ups disabled. Under **Authentication → Users**, provision the owner with the same email address as their Google account and verify the identity. In the SQL Editor for the correct instance, insert **only** that account's Auth UUID:
    ```sql
    insert into public.owners (user_id)
-   values ('UUID_VERIFICADO')
+   values ('VERIFIED_AUTH_UUID')
    on conflict (user_id) do nothing;
    ```
-4. Use `/login` com o mesmo host de `SITE_URL` (localmente, `localhost`, não `127.0.0.1`). Confirme que o proprietário chega a `/studio` e que um visitante anônimo não acessa o estúdio.
+4. Open `/login` on the same host as `SITE_URL` (locally, use `localhost`, not `127.0.0.1`). Confirm that the owner reaches `/studio` and that anonymous visitors cannot access it.
 
-## 4. Importar na Vercel e fazer deploy
+## 4. Deploy on Vercel
 
-1. Crie um projeto Supabase de **staging** e outro para **Production**. Em cada um, aplique as migrações da pasta `supabase/migrations/` antes do primeiro uso. No terminal, confira a referência do projeto em cada execução:
+1. Create separate Supabase projects for **staging** and **production**. Apply the migrations in `supabase/migrations/` before using each project. Confirm the linked project reference before pushing:
    ```sh
    supabase login
-   supabase link --project-ref <REFERENCIA_DO_PROJETO>
+   supabase link --project-ref <PROJECT_REF>
    supabase db push --linked --dry-run
    supabase db push --linked
    ```
-   Rode primeiro contra staging. Em produção existente, revise o plano e faça [backup](restore.md) antes de aplicar mudanças.
-2. Em [Vercel](https://vercel.com/docs/builds), use **Add New → Project** e importe o repositório GitHub. Selecione **Next.js**, mantenha a raiz do repositório como Root Directory e use uma versão Node.js compatível com `package.json` (por exemplo, 24.x se disponível em [Node.js Versions](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions)). Não precisa criar `vercel.json` para este fluxo.
-3. Configure as [variáveis por ambiente](https://vercel.com/docs/environment-variables) nas configurações do projeto. Aponte **Preview** para Supabase e credenciais de staging e **Production** para os seus recursos de produção. Use uma URL HTTPS estável para staging se for testar OAuth e o worker; URLs que mudam a cada commit exigiriam alinhar callbacks e `SITE_URL` novamente. Não copie segredos de produção para Preview. Mudanças nas variáveis exigem novo deploy.
-4. Faça um push para um branch de teste e abra o Preview. A integração da Vercel normalmente dispara Preview para branches que não são o de produção; o branch de produção (por exemplo, `main`) dispara o deploy de Production. Valide staging antes de fazer merge, incluindo o [roteiro de teste](testing.md#roteiro-manual).
-5. No domínio definitivo, confira que `SITE_URL`, callbacks OAuth e links públicos usam a mesma origem. Se adicionar um domínio depois, atualize as configurações e faça redeploy.
+   Run against staging first. For an existing production database, review the migration plan and [make a backup](restore.md) before applying changes.
+2. In [Vercel](https://vercel.com/docs/builds), choose **Add New → Project** and import the GitHub repository. Select **Next.js**, keep the repository root as the Root Directory, and choose a [Node.js version](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions) compatible with `package.json`, such as 24.x if available. You do not need `vercel.json` for this setup.
+3. Set [environment variables](https://vercel.com/docs/environment-variables) in the Vercel project settings. Point **Preview** at the staging database and credentials and **Production** at the production equivalents. Use a stable HTTPS staging URL to test OAuth and the worker: changing URLs requires updating the callbacks and `SITE_URL`. Keep production secrets out of Preview. Redeploy after changing environment variables.
+4. Push to a test branch and open the Preview deployment. The Vercel Git integration normally deploys non-production branches to Preview and the configured production branch (for example, `main`) to Production. Before merging, run the [manual smoke test](testing.md#manual-smoke-test) in staging.
+5. On the final domain, confirm that `SITE_URL`, OAuth callbacks, and public links use the same origin. If you add a domain later, update the settings and redeploy.
 
-## 5. Configurar o worker hospedado
+## 5. Set up the hosted worker
 
-O Supabase dispara o worker por HTTP; não é necessário Vercel Cron. Configure no [Vault](https://supabase.com/docs/guides/database/vault) da **mesma** instância:
+Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
 
-- `blog_worker_url`: URL HTTPS exata, como `https://<dominio>/api/internal/worker` (sem barra extra ou query).
-- `blog_worker_secret`: o mesmo valor da variável `WORKER_SECRET` no deployment.
+- `blog_worker_url`: the exact HTTPS URL, for example `https://<domain>/api/internal/worker`, without a trailing slash or query string.
+- `blog_worker_secret`: the same value as `WORKER_SECRET` in the Vercel deployment.
 
-Execute [`scripts/configure-worker.sql`](../../scripts/configure-worker.sql) no SQL Editor. Ele ativa as extensões necessárias e agenda `blog-ia-worker` a cada minuto; só chama o app quando há trabalho elegível. Confira o agendamento no [Supabase Cron](https://supabase.com/docs/guides/cron) e garanta que a rota é alcançável **pelo Supabase**: uma tela de proteção da Vercel pode barrar o POST mesmo com o Bearer correto. Não desproteja um preview que contém dados privados; use um ambiente de teste apropriado.
+Run [`scripts/configure-worker.sql`](../../scripts/configure-worker.sql) in the SQL Editor. It enables the required extensions and schedules `blog-ia-worker` once per minute. It calls the app only when there is eligible work. Verify the schedule in [Supabase Cron](https://supabase.com/docs/guides/cron) and make sure **Supabase can reach the route**. Vercel Deployment Protection can block the POST even with the correct Bearer secret. Do not disable protection on a Preview deployment that contains private data; use a suitable test environment instead.
 
-A função declara `maxDuration = 60`; confira os [limites do plano Vercel](https://vercel.com/docs/functions/limitations). Se os trabalhos pararem na fila, compare o domínio, o projeto Supabase e os dois segredos, confira Cron e logs da função e verifique se o projeto Supabase está ativo. Para rodar o worker local sem Cron, consulte o [roteiro manual](testing.md#roteiro-manual).
+The function declares `maxDuration = 60`. Check the [Vercel function limits](https://vercel.com/docs/functions/limitations) for your plan. If jobs stay queued, verify the domain and Supabase project, make sure the environment and Vault secrets match, check Cron and function logs, and confirm that the Supabase project is active. To run the worker locally without Cron, see [Run the worker locally](testing.md#run-the-worker-locally).

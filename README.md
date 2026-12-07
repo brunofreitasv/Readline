@@ -1,15 +1,15 @@
 # Readline
 
-Readline é um blog técnico bilíngue e um estúdio editorial privado. Escreva em Markdown, revise afirmações com IA e fontes externas, traduza e aprove revisões antes de publicar.
+Readline is a bilingual technical blog and a private editorial studio. Write in Markdown, review claims with AI and external sources, translate articles, and approve individual revisions before publishing.
 
-- **Blog público:** `/pt` e `/en`, com RSS e páginas de artigos. Só revisões publicadas aparecem no blog.
-- **Estúdio:** `/studio`, com login via Google. Edite o perfil e os links em `/studio/settings`; use a tag `projeto` ou `project` em artigos publicados para destacá-los no portfólio.
-- **Distribuição:** depois de publicar no blog, prepare versões para LinkedIn e Substack. Envio ao LinkedIn requer conexão e aprovação; no Substack, a publicação é manual após a exportação.
-- **Métricas privadas:** `/studio/metrics` acompanha custos estimados, orçamento, tokens, buscas e atividade editorial.
+- **Public blog:** `/pt` and `/en`, with RSS feeds and article pages. Only published revisions appear on the blog.
+- **Studio:** `/studio`, with Google sign-in. Edit your public profile and links at `/studio/settings`. Tag a published article `projeto` or `project` to feature it in your portfolio.
+- **Distribution:** After publishing on the blog, prepare versions for LinkedIn and Substack. Posting to LinkedIn requires a connected account and explicit approval. Publish to Substack manually after exporting.
+- **Private metrics:** `/studio/metrics` tracks estimated costs, budget, tokens, searches, and editorial activity.
 
-## Começar localmente
+## Run locally
 
-Requisitos: Node.js **22.14+ na linha 22 ou 24.x**, npm **10 ou 11** e, para rodar a aplicação com banco local, Docker e Supabase CLI.
+Use Node.js **22.14 or later in the 22.x series, or 24.x**, and npm **10 or 11**. To run the app against a local database, also install Docker and the Supabase CLI.
 
 ```sh
 git clone https://github.com/brunofreitasv/Readline.git
@@ -18,11 +18,11 @@ npm ci
 cp .env.example .env.local
 ```
 
-No PowerShell, use `Copy-Item .env.example .env.local`. Antes de `npm run dev`, siga o [guia de configuração local](docs/operations/deployment.md#1-rodar-localmente) para iniciar o Supabase, aplicar as migrações e preencher as chaves. O blog abre em `http://localhost:3000/pt`; para acessar o estúdio, configure OAuth e provisione o proprietário.
+In PowerShell, use `Copy-Item .env.example .env.local`. Before running `npm run dev`, follow the [local setup guide](docs/operations/deployment.md#1-run-locally) to start Supabase, apply migrations, and configure keys. Open `http://localhost:3000/pt` for the blog. To access the studio, set up OAuth and provision the owner account.
 
-## Testar e implantar
+## Test and deploy
 
-- **Verificação rápida, sem Docker ou chaves externas:** `npm run lint`, `npm run typecheck`, `npm test` e `npm run test:sql`.
-- [Testes locais](docs/operations/testing.md): integração, Playwright e roteiro manual de publicação.
-- [Configuração e implantação na Vercel](docs/operations/deployment.md): variáveis, OAuth, migrações, Preview/Production e worker.
-- [LinkedIn](docs/operations/integrations.md) · [Backup e recuperação](docs/operations/restore.md).
+- **Quick checks without Docker or external keys:** `npm run lint`, `npm run typecheck`, `npm test`, and `npm run test:sql`.
+- [Local testing](docs/operations/testing.md): integration tests, Playwright, and a manual publishing checklist.
+- [Setup and Vercel deployment](docs/operations/deployment.md): environment variables, OAuth, migrations, Preview and Production, and the worker.
+- [LinkedIn integration](docs/operations/integrations.md) · [Backup and restore](docs/operations/restore.md).
