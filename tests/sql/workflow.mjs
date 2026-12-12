@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { checkProfessionalBlog } from './professional-blog.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 const db = new PGlite();
@@ -90,5 +91,6 @@ assert.deepEqual((await db.query('select locale from public.publications')).rows
 await db.exec(`set role authenticated; set "request.jwt.claim.sub" = '${other}'`);
 await assert.rejects(db.query('select public.get_studio_metrics()'), /UNAUTHORIZED/);
 
-console.log(`pass: ${migrations.length} migrations, owner authorization, PT/EN publication, idempotency, distribution, uncertain LinkedIn outcome and withdrawal`);
+await checkProfessionalBlog(db, owner, other, article);
+console.log(`pass: ${migrations.length} migrations, owner authorization, PT/EN publication, idempotency, distribution, uncertain LinkedIn outcome, article withdrawal, archive and bilingual résumé`);
 await db.close();

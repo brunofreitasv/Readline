@@ -20,3 +20,11 @@ export async function getMonthlyUsage() {
   if (error) throw new Error('USAGE_READ_FAILED');
   return (data ?? []).reduce((sum, entry) => sum + (entry.actual_microusd ?? entry.estimated_microusd), 0);
 }
+
+export async function getPublicSiteProfile() {
+  try {
+    return await getSiteProfile();
+  } catch {
+    return defaultProfile;
+  }
+}

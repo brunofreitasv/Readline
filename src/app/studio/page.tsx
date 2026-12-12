@@ -13,7 +13,7 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
   if (error) throw new Error('ARTICLES_READ_FAILED');
   return <main className="shell">
     <h1>Estúdio</h1>
-    <nav><Link href="/studio/articles/new">Novo artigo</Link>{' · '}<Link href="/studio/metrics">Métricas</Link>{' · '}<Link href="/studio/settings">Configurações</Link></nav>
+    <nav><Link href="/studio/articles/new">Novo artigo</Link>{' · '}<Link href="/studio/metrics">Métricas</Link>{' · '}<Link href="/studio/settings">Configurações</Link>{' · '}<Link href="/studio/resume">Currículo</Link></nav>
     <h2>Artigos</h2>
     {articles?.length ? <ul>{articles.map((article) => {
       const head = article.article_heads.find((entry) => entry.locale === 'pt');

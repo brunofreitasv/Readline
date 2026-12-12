@@ -10,3 +10,7 @@
 Para `npm run test:integration`, use uma instância Supabase local exclusiva para testes, com as migrações aplicadas. Exporte `NEXT_PUBLIC_SUPABASE_URL` (endereço de loopback), `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `TEST_OWNER_USER_ID`, `TEST_OWNER_ACCESS_TOKEN` e `TEST_OTHER_ACCESS_TOKEN`. Provisione apenas o UUID do proprietário de teste em `public.owners`. O segundo token é de uma conta sem acesso ao estúdio. As suítes compartilham uma fila e rodam em sequência. Mantenha o worker parado durante os testes de integração.
 
 Fontes oficiais: [OAuth com Google no Supabase](https://supabase.com/docs/guides/auth/social-login/auth-google), [Supabase Cron](https://supabase.com/docs/guides/cron), [Vault](https://supabase.com/docs/guides/database/vault), [Tavily Search](https://docs.tavily.com/documentation/api-reference/endpoint/search), [limites das funções Vercel](https://vercel.com/docs/functions/limitations).
+
+## Redesign público e currículo
+
+Aplique a migração `0011_professional_blog.sql` antes de subir o app. Ela deriva os resumos dos artigos já publicados e cria o fluxo do currículo. Em staging, salve um rascunho em PT e EN, confira a prévia privada e confirme a revisão do inglês. Publique o par e confira as duas páginas públicas. Retire a publicação e confirme que as páginas indicam indisponibilidade e saem do sitemap. Teste também com uma conta autenticada sem permissão de proprietário.

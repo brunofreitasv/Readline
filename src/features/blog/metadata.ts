@@ -25,3 +25,41 @@ export function localePath(locale: Locale, slug?: string): string {
   if (locale === 'pt') return slug ? `/pt/artigos/${slug}` : '/pt';
   return slug ? `/en/articles/${slug}` : '/en';
 }
+
+export const publicSections = ['home', 'blog', 'projects', 'about', 'resume'] as const;
+export type PublicSection = typeof publicSections[number];
+
+const sectionLabels: Record<Locale, Record<PublicSection, string>> = {
+  pt: { home: 'Início', blog: 'Artigos', projects: 'Projetos', about: 'Sobre', resume: 'Currículo' },
+  en: { home: 'Home', blog: 'Writing', projects: 'Projects', about: 'About', resume: 'Resume' },
+};
+
+export function isLocale(locale: string): locale is Locale {
+  return locale === 'pt' || locale === 'en';
+}
+
+export function languageTag(locale: Locale): 'pt-BR' | 'en-US' {
+  return locale === 'pt' ? 'pt-BR' : 'en-US';
+}
+
+export function sectionLabel(locale: Locale, section: PublicSection): string {
+  return sectionLabels[locale][section];
+}
+
+export function publicSectionPath(locale: Locale, section: PublicSection): string {
+  return section === 'home' ? localePath(locale) : `/${locale}/${section}`;
+}
+
+export function sectionMetadata(locale: Locale, section: PublicSection): Metadata {
+  const canonical = siteUrl() + publicSectionPath(locale, section);
+  return {
+    title: sectionLabel(locale, section),
+    alternates: {
+      canonical,
+      languages: {
+        'pt-BR': siteUrl() + publicSectionPath('pt', section),
+        'en-US': siteUrl() + publicSectionPath('en', section),
+      },
+    },
+  };
+}
