@@ -140,7 +140,7 @@ export function ArticleEditor({ initial, current, history: initialHistory }: Pro
     <div className="studio-panel">
       <div className="studio-editor-fields">
         <label className="studio-field studio-field--wide">Título
-          <input className="studio-control" disabled={originalLocked} value={draft.title} maxLength={1000} onChange={(e) => change('title', e.target.value)} />
+          <input className="studio-control" disabled={originalLocked} value={draft.title} lang={draft.locale} maxLength={1000} onChange={(e) => change('title', e.target.value)} />
         </label>
         <label className="studio-field">Slug
           <input className="studio-control" disabled={originalLocked} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} />
@@ -148,14 +148,14 @@ export function ArticleEditor({ initial, current, history: initialHistory }: Pro
         <label className="studio-field">Idioma
           <select className="studio-control" disabled={originalLocked || busy || hasUnsavedChanges || !draft.articleId} value={draft.locale} onChange={(e) => void changeLocale(e.target.value as 'pt' | 'en')}>
             <option value="pt">Português</option>
-            <option value="en">English</option>
+            <option value="en">Inglês</option>
           </select>
         </label>
         <label className="studio-field studio-field--wide">Tags
           <input className="studio-control" disabled={originalLocked} value={tagText} onChange={(e) => changeTags(e.target.value)} />
         </label>
         <label className="studio-field studio-field--wide">Markdown
-          <textarea className="studio-control studio-control--code" disabled={originalLocked} value={draft.body} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
+          <textarea className="studio-control studio-control--code" disabled={originalLocked} value={draft.body} lang={draft.locale} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
         </label>
       </div>
       {translationUnsaved && <p className="studio-feedback" role="status">Salve ou descarte as alterações em inglês para voltar ao texto em português.</p>}
@@ -167,12 +167,12 @@ export function ArticleEditor({ initial, current, history: initialHistory }: Pro
     </div>
     <section className="studio-panel" aria-labelledby="article-preview-title">
       <h2 id="article-preview-title">Prévia</h2>
-      <article className="markdown studio-article-preview" dangerouslySetInnerHTML={{ __html: preview }} />
+      <article className="markdown studio-article-preview" lang={draft.locale} dangerouslySetInnerHTML={{ __html: preview }} />
     </section>
     <section className="studio-panel" aria-labelledby="article-history-title">
       <h2 id="article-history-title">Histórico</h2>
       <ol className="studio-history">{history.map((revision) => <li key={revision.id}>
-        <span>{revision.title} · <time className="studio-meta" dateTime={revision.createdAt}>{revisionTime.format(new Date(revision.createdAt))} UTC</time></span>
+        <span><span lang={revision.locale}>{revision.title}</span> · <time className="studio-meta" dateTime={revision.createdAt}>{revisionTime.format(new Date(revision.createdAt))} UTC</time></span>
         <button className="studio-button" type="button" disabled={originalLocked} onClick={() => restore(revision)}>Restaurar</button>
       </li>)}</ol>
     </section>

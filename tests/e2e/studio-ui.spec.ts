@@ -255,9 +255,11 @@ test.describe('owner Studio shell', () => {
       await expect(review.getByRole('button', { name: 'Recusar apontamento' })).toBeEnabled();
       await review.getByRole('button', { name: 'Recusar apontamento' }).click();
       await expect(review.getByRole('status').filter({ hasText: 'Apontamento recusado' })).toBeVisible();
-      const translationPanel = page.getByRole('region', { name: 'Português → English' });
+      const translationPanel = page.getByRole('region', { name: 'Português → Inglês' });
       await expect(translationPanel.getByRole('status')).toContainText('Esta tradução está desatualizada.');
-      const translationTitle = translationPanel.getByRole('textbox', { name: 'Title', exact: true });
+      const translationTitle = translationPanel.getByRole('textbox', { name: 'Título em inglês', exact: true });
+      await expect(translationTitle).toHaveAttribute('lang', 'en');
+      await expect(translationPanel.getByRole('textbox', { name: 'Markdown em inglês' })).toHaveAttribute('lang', 'en');
       await translationTitle.fill('Revised English draft');
       await expect(page.getByRole('textbox', { name: 'Título', exact: true })).toBeDisabled();
       await page.getByRole('button', { name: 'Salvar versão em inglês' }).click();
@@ -283,6 +285,10 @@ test.describe('owner Studio shell', () => {
         revision_id: revisionId, version_id: id, channel,
       })));
       if (draftHeads.error) throw draftHeads.error;
+      const adaptationJobs = await admin.from('jobs').insert(versions.map(({ channel }) => ({
+        owner_id: owner.user_id, revision_id: revisionId, kind: `adaptation_${channel}`, status: 'succeeded',
+      })));
+      if (adaptationJobs.error) throw adaptationJobs.error;
 
       const columns = translationPanel.locator('.translation-columns > article');
       const first = await columns.first().boundingBox();
@@ -295,7 +301,15 @@ test.describe('owner Studio shell', () => {
       await expect(page).toHaveURL(`/studio/distribution/${revisionId}`);
       await expect(page.getByRole('link', { name: 'Voltar ao editor' })).toHaveAttribute('href', `/studio/articles/${articleId}`);
       const linkedIn = page.getByRole('region', { name: 'Publicação no LinkedIn' });
-      await expect(linkedIn.getByText(/publicação automática está indisponível|Conecte seu perfil no estúdio/)).toBeVisible();
+      const connectionLink = linkedIn.getByRole('link', { name: 'Conecte seu perfil no estúdio' });
+      if (process.env.TEST_LINKEDIN_CONFIGURED === '1') {
+        await expect(connectionLink).toHaveAttribute('href', '/studio');
+      } else {
+        await expect(linkedIn.getByRole('status')).toContainText('A publicação automática está indisponível.');
+        await expect(connectionLink).toHaveCount(0);
+      }
+      const channels = page.getByRole('region', { name: 'Canais externos' });
+      await expect(channels.getByRole('definition')).toHaveText(['Concluída', 'Concluída']);
       await expect(linkedIn.getByRole('button', { name: 'Aprovar e publicar no LinkedIn' })).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: 'Editar rascunho' })).toHaveCount(2);
       await expect(page.getByRole('link', { name: 'Baixar Markdown' }).first()).toHaveAttribute('href', /\?format=md$/);

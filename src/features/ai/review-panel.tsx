@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Revision } from '@/features/articles/types';
+import { jobStatusLabels } from '@/features/jobs/types';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import { REVIEW_LIMITS } from './contracts';
 import { cancelReviewAction, decideFindingAction, loadReviewAction, requestReviewAction } from './review-actions';
-import { safeEvidenceUrl } from './review';
+import { findingStatusLabels, safeEvidenceUrl } from './review';
 
 type Props = {
   revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
@@ -13,11 +14,6 @@ type Props = {
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 
-const jobLabels = {
-  queued: 'Em fila', running: 'Em andamento', succeeded: 'Concluída', failed: 'Falhou',
-  cancelled: 'Cancelada', uncertain: 'Resultado incerto',
-};
-const findingLabels = { supported: 'Com suporte', contradicted: 'Contradito', inconclusive: 'Inconclusivo' };
 const categoryLabels = { fact: 'Afirmação factual', experiment: 'Resultado experimental', opinion: 'Opinião' };
 const relationLabels = { supports: 'Apoio', challenges: 'Contraponto', qualifies: 'Ressalva' };
 
@@ -26,7 +22,7 @@ function findingLabel(finding: ReviewState['findings'][number]) {
       finding.evidence.some((source) => source.relation === 'challenges')) return 'Perspectivas divergentes';
   if (finding.category !== 'fact' && finding.status === 'supported') return 'Alinhamento com fontes consultadas';
   if (finding.category !== 'fact' && finding.status === 'contradicted') return 'Divergência com fontes consultadas';
-  return findingLabels[finding.status];
+  return findingStatusLabels[finding.status];
 }
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange }: Props) {
@@ -95,7 +91,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         {active && currentJob && <button className="studio-button" type="button" disabled={busy}
           onClick={() => void perform(() => cancelReviewAction(currentJob.id))}>Cancelar revisão</button>}
       </div>
-      {state?.job && <p className="studio-feedback" role="status">{jobLabels[state.job.status]} · {state.job.steps} etapas concluídas{state.job.errorCode ? ` (${state.job.errorCode})` : ''}</p>}
+      {state?.job && <p className="studio-feedback" role="status">{jobStatusLabels[state.job.status]} · {state.job.steps} etapas concluídas{state.job.errorCode ? ` (${state.job.errorCode})` : ''}</p>}
       {message && <p className="studio-feedback" role="status">{message}</p>}
       {state?.findings.length ? <div className="studio-stack studio-panel-divider">
         <h3>Apontamentos</h3>

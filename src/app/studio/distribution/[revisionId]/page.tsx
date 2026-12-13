@@ -34,7 +34,7 @@ export default async function DistributionPage({ params }: { params: Promise<{ r
       <div className="studio-actions">
         <Link className="studio-button" href={`/studio/articles/${revision.articleId}`}>Voltar ao editor</Link>
       </div>
-      <h1>{revision.title}</h1>
+      <h1 lang={revision.locale}>{revision.title}</h1>
     </header>
     <ChannelPanel owner={owner} revision={revision} />
   </main>;

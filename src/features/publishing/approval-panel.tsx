@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { findingStatusLabels } from '@/features/ai/review';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
 
@@ -45,9 +46,9 @@ export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
       <h2 id="publication-preview-title">Prévia exata da publicação</h2>
       <p className="studio-meta">Idioma: {preview.locale.toUpperCase()} · URL: /{preview.locale}/{preview.locale === 'pt' ? 'artigos' : 'articles'}/{preview.slug}</p>
       <article className="studio-inset">
-        <h3>{preview.title}</h3>
+        <h3 lang={preview.locale}>{preview.title}</h3>
         <p>Tags: {preview.tags.length ? preview.tags.join(', ') : 'nenhuma'}</p>
-        <pre className="studio-plain-preview">{preview.body}</pre>
+        <pre className="studio-plain-preview" lang={preview.locale}>{preview.body}</pre>
       </article>
       {preview.findings.length > 0 && (
         <fieldset className="studio-checklist">
@@ -61,7 +62,7 @@ export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
                   ? [...current, finding.id]
                   : current.filter((id) => id !== finding.id))}
               />
-              <span>Reconheço o apontamento {finding.status} ({finding.id})</span>
+              <span>Reconheço o apontamento {findingStatusLabels[finding.status].toLocaleLowerCase('pt-BR')} ({finding.id})</span>
             </label>
           ))}
         </fieldset>

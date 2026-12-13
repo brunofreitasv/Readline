@@ -6,6 +6,7 @@ import { readAiConfig } from '@/features/ai/budget';
 import { LinkedInPublicationPanel } from './linkedin/panel';
 import type { ChannelVersion } from './types';
 import { latestJob } from '@/features/jobs/queue';
+import { jobStatusLabels } from '@/features/jobs/types';
 import { createClient } from '@/lib/supabase/server';
 
 export async function ChannelPanel({ owner, revision }: { owner: Owner; revision: Revision }) {
@@ -25,11 +26,11 @@ export async function ChannelPanel({ owner, revision }: { owner: Owner; revision
       <dl className="studio-channel-status">
         <div>
           <dt>LinkedIn</dt>
-          <dd className="studio-meta">{linkedinJob?.status ?? 'sem solicitação'}{linkedinJob?.errorCode ? ` (${linkedinJob.errorCode})` : ''}</dd>
+          <dd className="studio-meta">{linkedinJob ? jobStatusLabels[linkedinJob.status] : 'sem solicitação'}{linkedinJob?.errorCode ? ` (${linkedinJob.errorCode})` : ''}</dd>
         </div>
         <div>
           <dt>Substack</dt>
-          <dd className="studio-meta">{substackJob?.status ?? 'sem solicitação'}{substackJob?.errorCode ? ` (${substackJob.errorCode})` : ''}</dd>
+          <dd className="studio-meta">{substackJob ? jobStatusLabels[substackJob.status] : 'sem solicitação'}{substackJob?.errorCode ? ` (${substackJob.errorCode})` : ''}</dd>
         </div>
       </dl>
       {!canGenerate && <p className="studio-feedback" role="status">Configure a IA para gerar rascunhos de canais.</p>}
@@ -46,7 +47,7 @@ export async function ChannelPanel({ owner, revision }: { owner: Owner; revision
         <h3 id={`channel-${version.id}`}>
           {version.channel === 'linkedin' ? 'LinkedIn' : 'Substack'} · <span className="studio-meta">{version.locale.toUpperCase()}</span>
         </h3>
-        <ChannelDraftForm versionId={version.id} initialBody={version.body} />
+        <ChannelDraftForm versionId={version.id} initialBody={version.body} locale={version.locale} />
         <div className="studio-actions">
           <a className="studio-button" href={`/api/exports/${version.id}?format=md`}>Baixar Markdown</a>
           <a className="studio-button" href={`/api/exports/${version.id}?format=html`}>Baixar HTML</a>

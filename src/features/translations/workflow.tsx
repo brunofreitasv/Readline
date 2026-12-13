@@ -65,7 +65,7 @@ export function TranslationWorkflow({ source, editorBusy, onDirtyChange }: {
   }
 
   return <section className="studio-panel" aria-labelledby="translation-heading">
-    <h2 id="translation-heading">Português → English</h2>
+    <h2 id="translation-heading">Português → Inglês</h2>
     <TranslationPanel source={source} translation={draft} currentPtId={source.id}
       generating={active} disabled={working || changed || editorBusy}
       editingDisabled={working || active || editorBusy}

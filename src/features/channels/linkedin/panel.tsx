@@ -60,7 +60,7 @@ export async function LinkedInPublicationPanel({ owner, version }: { owner: Owne
     <section className="studio-stack studio-panel-divider" aria-labelledby="linkedin-publication-title">
       <h4 id="linkedin-publication-title">Publicação no LinkedIn</h4>
       <p className="studio-meta">Visibilidade pública · {version.locale.toUpperCase()}{connection.memberUrn ? ` · ${connection.memberUrn}` : ''}</p>
-      <pre className="studio-inset studio-plain-preview">{preview}</pre>
+      <pre className="studio-inset studio-plain-preview" lang={version.locale}>{preview}</pre>
       {publication.current?.external_id && <p className="studio-feedback" role="status">Publicado no LinkedIn. <code>{publication.current.external_id}</code></p>}
       {publication.current?.manual_post_url && <p className="studio-feedback" role="status">Publicação confirmada por você. <a href={publication.current.manual_post_url}>Ver publicação</a></p>}
       {publication.unresolved && (
