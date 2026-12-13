@@ -28,6 +28,12 @@ This repository contains a bilingual (Portuguese and English) publishing platfor
 - Update relevant documentation when setup steps, user-visible behavior, or operational procedures change.
 - Ask a focused question when a missing requirement would materially change the implementation; otherwise make the smallest reasonable assumption and state it.
 
+## Subagent Model Selection
+
+- Use Luna whenever available for subagent-driven development and code reviews.
+- Reserve Sol for very high complexity work.
+- Never use Astra.
+
 ## Verification
 
 Choose checks relevant to the change and report exactly what was run:

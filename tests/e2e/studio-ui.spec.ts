@@ -68,7 +68,7 @@ test('signed-in non-owners cannot open Studio settings directly', async ({ page,
 
   await page.goto('/studio/settings');
   await expect(page).toHaveURL(/\/login\?error=unauthorized$/);
-  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('alert', { name: 'A conta não está autorizada.' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Configurações' })).toHaveCount(0);
 });
 
