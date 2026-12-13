@@ -78,7 +78,8 @@
   cursor: pointer;
 }
 
-.studio-surface .studio-button--primary {
+.studio-surface .studio-button--primary,
+.studio-surface .studio-button[role='tab'][aria-selected='true'] {
   --studio-button-background: var(--editorial-accent);
   --studio-button-border: var(--editorial-accent);
   --studio-button-text: var(--studio-action-text);
@@ -378,6 +379,24 @@
   font-weight: 400;
 }
 
+.studio-fieldset {
+  min-width: 0;
+  margin: 0;
+}
+
+.studio-fieldset > legend {
+  padding-inline: 4px;
+  font-weight: 650;
+}
+
+.studio-form-columns,
+.studio-resume-pair {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
 .studio-editor-fields {
   display: grid;
   gap: 16px;
@@ -523,6 +542,46 @@
 
 .studio-channel-status dt { font-weight: 550; }
 
+.studio-resume-status { margin: 0; }
+
+.studio-resume-fields {
+  align-content: start;
+  align-self: start;
+}
+
+.studio-resume-fields > legend { font-size: 20px; }
+.studio-resume-fields > .studio-button { justify-self: start; }
+
+.studio-resume-fields > h2 {
+  padding-block-start: 8px;
+  font-size: 18px;
+}
+
+.studio-resume-preview-content {
+  border: 1px solid var(--editorial-border);
+  border-radius: 6px;
+  padding: 16px;
+  background: var(--editorial-page);
+  font: 400 18px/1.75 var(--editorial-serif);
+}
+
+.studio-resume-preview-content .resume-content h2 { margin-block-end: 16px; }
+.studio-resume-preview-content .resume-content section { border-color: var(--editorial-border); }
+.studio-resume-preview-content .resume-entries .resume-dates {
+  color: var(--editorial-nav);
+  font: 400 12px/1.55 var(--editorial-mono);
+}
+.studio-resume-preview-content .resume-skills { gap: 8px; padding-block-start: 8px; }
+.studio-resume-preview-content .resume-skills > li {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--editorial-surface);
+}
+
+@media (min-width: 480px) {
+  .studio-resume-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (min-width: 640px) {
   .studio-panel { padding: 24px; }
   .studio-editor-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
@@ -531,4 +590,5 @@
 
 @media (min-width: 768px) {
   .studio-flow .translation-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .studio-form-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

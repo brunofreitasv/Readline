@@ -1,4 +1,3 @@
-import Link from 'next/link';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { requireOwner } from '@/features/auth/owner';
@@ -31,25 +30,43 @@ export default async function SettingsPage() {
   await requireOwner();
   const [profile, monthlyUsage] = await Promise.all([getSiteProfile(), getMonthlyUsage()]);
   const config = readAiConfig();
-  return <main className="shell studio-main" id="studio-content" tabIndex={-1}>
-    <Link href="/studio">Estúdio</Link>
+  return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
     <h1>Configurações</h1>
-    <form action={saveProfile}>
-      <label>Nome em português <input name="title_pt" defaultValue={profile.title_pt} maxLength={100} required /></label>
-      <label>Nome em inglês <input name="title_en" defaultValue={profile.title_en} maxLength={100} required /></label>
-      <label>Sobre em português <textarea name="bio_pt" defaultValue={profile.bio_pt} maxLength={3000} /></label>
-      <label>Sobre em inglês <textarea name="bio_en" defaultValue={profile.bio_en} maxLength={3000} /></label>
-      <label>Perfil do GitHub <input name="github_url" type="url" defaultValue={profile.github_url}
-        placeholder="https://github.com/seu-perfil" maxLength={200} pattern="https://github\.com/[a-zA-Z0-9\-]+/?" /></label>
-      <label>Perfil do LinkedIn <input name="linkedin_url" type="url" defaultValue={profile.linkedin_url}
-        placeholder="https://www.linkedin.com/in/seu-perfil" maxLength={200} pattern="https://(www\.)?linkedin\.com/in/[a-zA-Z0-9_%.\-]+/?" /></label>
-      <button>Salvar perfil público</button>
+    <form className="studio-panel" action={saveProfile} aria-labelledby="settings-profile">
+      <h2 id="settings-profile">Perfil público</h2>
+      <div className="studio-form-columns">
+        <fieldset className="studio-fieldset studio-inset">
+          <legend>Perfil em português</legend>
+          <label className="studio-field">Nome em português <input className="studio-control" name="title_pt" lang="pt-BR"
+            defaultValue={profile.title_pt} maxLength={100} required /></label>
+          <label className="studio-field">Sobre em português <textarea className="studio-control" name="bio_pt" lang="pt-BR"
+            defaultValue={profile.bio_pt} maxLength={3000} rows={4} /></label>
+        </fieldset>
+        <fieldset className="studio-fieldset studio-inset">
+          <legend>Perfil em inglês</legend>
+          <label className="studio-field">Nome em inglês <input className="studio-control" name="title_en" lang="en-US"
+            defaultValue={profile.title_en} maxLength={100} required /></label>
+          <label className="studio-field">Sobre em inglês <textarea className="studio-control" name="bio_en" lang="en-US"
+            defaultValue={profile.bio_en} maxLength={3000} rows={4} /></label>
+        </fieldset>
+      </div>
+      <fieldset className="studio-fieldset studio-inset">
+        <legend>Links públicos</legend>
+        <div className="studio-form-columns">
+          <label className="studio-field">Perfil do GitHub <input className="studio-control" name="github_url" type="url" defaultValue={profile.github_url}
+            placeholder="https://github.com/seu-perfil" maxLength={200} pattern="https://github\.com/[a-zA-Z0-9\-]+/?" /></label>
+          <label className="studio-field">Perfil do LinkedIn <input className="studio-control" name="linkedin_url" type="url" defaultValue={profile.linkedin_url}
+            placeholder="https://www.linkedin.com/in/seu-perfil" maxLength={200} pattern="https://(www\.)?linkedin\.com/in/[a-zA-Z0-9_%.\-]+/?" /></label>
+        </div>
+      </fieldset>
+      <div className="studio-actions">
+        <button className="studio-button studio-button--primary">Salvar perfil público</button>
+      </div>
     </form>
-    <section>
-      <h2>Consumo de IA</h2>
+    <section className="studio-panel" aria-labelledby="settings-ai">
+      <h2 id="settings-ai">Consumo de IA</h2>
       <p>Este mês, em UTC, incluindo reservas pendentes: {usd.format(monthlyUsage / 1_000_000)}.</p>
-      <p>{config ? `${config.model} · limite estimado ${usd.format(Number(config.monthly) / 1_000_000)}` : 'IA desativada'}</p>
-      <Link href="/studio/metrics">Ver métricas do estúdio</Link>
+      <p className="studio-meta">{config ? `${config.model} · limite estimado ${usd.format(Number(config.monthly) / 1_000_000)}` : 'IA desativada'}</p>
     </section>
   </main>;
 }

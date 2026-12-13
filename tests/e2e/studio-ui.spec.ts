@@ -131,6 +131,186 @@ test.describe('owner Studio shell', () => {
     await expect(page.getByRole('link', { name: 'Novo artigo' })).toBeFocused();
   });
 
+  test('Studio Settings groups profile fields and uses the active theme', async ({ page }) => {
+    await page.emulateMedia({ colorScheme: 'dark' });
+    await page.goto('/studio/settings');
+    const main = page.getByRole('main');
+    const name = main.getByRole('textbox', { name: 'Nome em português' });
+    await expect(name).toHaveCSS('background-color', 'rgb(32, 32, 35)');
+    await expect(name).toHaveCSS('color', 'rgb(244, 244, 245)');
+    await expect(main.getByRole('group', { name: 'Perfil em inglês' }).getByRole('textbox', { name: 'Sobre em inglês' })).toBeVisible();
+    await expect(main.getByRole('group', { name: 'Links públicos' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
+    await expect(main.getByRole('button', { name: 'Salvar perfil público' })).toHaveClass(/studio-button--primary/);
+    await page.getByRole('button', { name: 'Ativar tema claro' }).click();
+    await expect(name).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(name).toHaveCSS('color', 'rgb(24, 24, 27)');
+  });
+
+  test('Studio Metrics keeps empty and populated activity in the dark palette and scrolls wide tables', async ({ page }) => {
+    test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
+    const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
+    await requireIdleIntegrationQueue(admin);
+    const { data: owner, error: ownerError } = await admin.from('owners').select('user_id').single();
+    if (ownerError) throw ownerError;
+    const articleId = randomUUID();
+    const revisionId = randomUUID();
+    const errorCode = `STUDIO_METRICS_${randomUUID()}`;
+    const activity = page.getByRole('region', { name: 'Atividade do sistema' });
+    const empty = activity.getByText('As tarefas aparecem aqui conforme você usa o estúdio.');
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.goto('/studio/metrics');
+    await expect(empty).toBeVisible();
+    await expect(activity.getByRole('table')).toHaveCount(0);
+
+    const article = await admin.from('articles').insert({ id: articleId, owner_id: owner.user_id });
+    if (article.error) throw article.error;
+    try {
+      const revision = await admin.from('article_revisions').insert({
+        id: revisionId, article_id: articleId, locale: 'pt', title: 'Métricas de teste', slug: `metrics-${articleId}`,
+        body: 'Rascunho para verificar as métricas.', hash: 'e'.repeat(64),
+      });
+      if (revision.error) throw revision.error;
+      const job = await admin.from('jobs').insert({
+        owner_id: owner.user_id, revision_id: revisionId, kind: 'adaptation_linkedin', status: 'failed', error_code: errorCode,
+      });
+      if (job.error) throw job.error;
+
+      await page.reload();
+      const table = activity.getByRole('table');
+      const row = table.getByRole('row').filter({ hasText: errorCode });
+      await expect(row.getByRole('rowheader')).toHaveText('Adaptação para LinkedIn');
+      await expect(row.getByRole('cell').first()).toContainText('Falhou');
+      await expect(row.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+      await expect(empty).toHaveCount(0);
+      const scroll = table.locator('..');
+      expect(await scroll.evaluate((node) => node.scrollWidth)).toBeGreaterThan(await scroll.evaluate((node) => node.clientWidth));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+      await expect(scroll).toHaveCSS('overflow-x', 'auto');
+      const cost = page.getByRole('region', { name: 'Consumo de IA' });
+      await expect(cost.getByText('Apurado', { exact: true }).locator('..')).toHaveCSS('background-color', 'rgb(23, 23, 25)');
+      await expect(activity).toHaveCSS('background-color', 'rgb(32, 32, 35)');
+      await expect(scroll).toHaveAccessibleName('Tarefas recentes');
+      await scroll.focus();
+      await page.keyboard.press('End');
+      await page.keyboard.press('ArrowRight');
+      await expect.poll(() => scroll.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+    } finally {
+      await removeArticleFixture(admin, articleId);
+    }
+    await page.reload();
+    await expect(empty).toBeVisible();
+  });
+
+  test('Studio currículo keeps the published pair during draft changes and withdraws both languages', async ({ page, browser }) => {
+    test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
+    await page.goto('/studio/resume');
+    const pt = page.getByRole('group', { name: 'Português', exact: true }).getByRole('textbox', { name: 'Resumo profissional' });
+    const en = page.getByRole('group', { name: 'Inglês', exact: true }).getByRole('textbox', { name: 'Resumo profissional' });
+    const ptContent = 'Um currículo para verificar a publicação em português.';
+    const enContent = 'A résumé to check publication in English.';
+    const publish = page.getByRole('button', { name: 'Publicar nos dois idiomas' });
+    const save = page.getByRole('button', { name: 'Salvar rascunho' });
+    const discard = page.getByRole('button', { name: 'Descartar rascunho' });
+    const withdraw = page.getByRole('button', { name: 'Retirar publicação' });
+    await expect(withdraw).toHaveCount(0);
+    await expect(pt).toBeEmpty();
+    await expect(en).toBeEmpty();
+    await expect(publish).toBeDisabled();
+    await expect(page.getByText('Preencha o resumo dos dois idiomas para revisar e publicar.')).toBeVisible();
+
+    const fieldsets = page.getByRole('group', { name: /^(Português|Inglês)$/ });
+    await expect(fieldsets.locator('legend').filter({ hasText: /^(Português|Inglês)$/ })).toHaveText(['Português', 'Inglês']);
+    const ptMobile = await pt.boundingBox();
+    const enMobile = await en.boundingBox();
+    expect(enMobile!.y).toBeGreaterThan(ptMobile!.y);
+    expect(enMobile!.x).toBe(ptMobile!.x);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const ptDesktop = await pt.boundingBox();
+    const enDesktop = await en.boundingBox();
+    expect(enDesktop!.x).toBeGreaterThan(ptDesktop!.x);
+    expect(enDesktop!.y).toBe(ptDesktop!.y);
+
+    const publicPage = await browser.newPage();
+    try {
+      await pt.fill(ptContent);
+      await en.fill(enContent);
+      await save.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
+      const tabs = page.getByRole('tablist', { name: 'Idioma da prévia' });
+      const ptTab = tabs.getByRole('tab', { name: 'Português' });
+      const enTab = tabs.getByRole('tab', { name: 'Inglês' });
+      await ptTab.focus();
+      await expect(ptTab).toHaveAttribute('aria-selected', 'true');
+      await page.keyboard.press('ArrowRight');
+      await expect(enTab).toBeFocused();
+      await expect(enTab).toHaveAttribute('aria-selected', 'true');
+      const enPanel = page.getByRole('tabpanel', { name: 'Inglês' });
+      await expect(enPanel).toHaveAttribute('lang', 'en-US');
+      await expect(enPanel).toHaveText(enContent);
+      await page.keyboard.press('Tab');
+      await expect(enPanel).toBeFocused();
+      await enTab.press('Home');
+      await expect(ptTab).toBeFocused();
+      await expect(page.getByRole('tabpanel', { name: 'Português' })).toHaveText(ptContent);
+
+      const review = page.getByRole('button', { name: 'Confirmar revisão do inglês' });
+      await review.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Revisão do inglês confirmada.' })).toBeVisible();
+      await publish.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Currículo publicado nos dois idiomas.' })).toBeVisible();
+
+      const expectRelease = async () => {
+        await publicPage.goto(new URL('/pt/resume', page.url()).href);
+        await expect(publicPage.getByText(ptContent)).toBeVisible();
+        await publicPage.goto(new URL('/en/resume', page.url()).href);
+        await expect(publicPage.getByText(enContent)).toBeVisible();
+      };
+      await expectRelease();
+      await pt.fill('Uma mudança privada.');
+      await expect(publish).toBeDisabled();
+      await save.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
+      await expectRelease();
+
+      await discard.click();
+      await expect(page.getByText('Descartar os rascunhos em português e inglês? A versão publicada permanece disponível.')).toBeVisible();
+      const cancel = page.getByRole('button', { name: 'Cancelar', exact: true });
+      await expect(cancel).toBeFocused();
+      await cancel.press('Enter');
+      await expect(discard).toBeFocused();
+      await discard.press('Enter');
+      await page.getByRole('button', { name: 'Confirmar descarte' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Rascunho descartado.' })).toBeVisible();
+      await expect(pt).toBeEmpty();
+      await expect(en).toBeEmpty();
+      await expectRelease();
+
+      await withdraw.click();
+      await expect(page.getByText('Retirar o currículo público nos dois idiomas?')).toBeVisible();
+      await page.getByRole('button', { name: 'Confirmar retirada' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Currículo retirado nos dois idiomas.' })).toBeVisible();
+      await publicPage.goto(new URL('/pt/resume', page.url()).href);
+      await expect(publicPage.getByText('O currículo ainda não está disponível.')).toBeVisible();
+      await publicPage.goto(new URL('/en/resume', page.url()).href);
+      await expect(publicPage.getByText('The résumé is currently unavailable.')).toBeVisible();
+    } finally {
+      // Restore the empty fixture after a failed assertion anywhere after editing.
+      await page.goto('/studio/resume');
+      if (await withdraw.isVisible()) {
+        await withdraw.click();
+        await page.getByRole('button', { name: 'Confirmar retirada' }).click();
+        await expect(page.getByRole('status').filter({ hasText: 'Currículo retirado nos dois idiomas.' })).toBeVisible();
+      }
+      if (await pt.inputValue() || await en.inputValue()) {
+        await discard.click();
+        await page.getByRole('button', { name: 'Confirmar descarte' }).click();
+        await expect(page.getByRole('status').filter({ hasText: 'Rascunho descartado.' })).toBeVisible();
+      }
+      await publicPage.close();
+    }
+  });
+
   test('a long article title wraps and its article and distribution routes select Artigos', async ({ page }) => {
     test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
     const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');

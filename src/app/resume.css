@@ -9,19 +9,3 @@
 .resume-entries .resume-dates { font-size: .9rem; color: #536158; }
 .resume-skills { display: flex; flex-wrap: wrap; gap: .4rem; padding-top: .35rem; }
 .resume-skills > li { padding: .15rem .55rem; border-radius: .45rem; background: #f0f3eb; }
-.resume-studio { padding-block: 2rem 4rem; }
-.resume-editor-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1rem; }
-.resume-language-fields, .resume-entry-fields { min-width: 0; margin: 0; padding: 1rem; border: 1px solid #d7ddd1; border-radius: .6rem; }
-.resume-language-fields > legend { font-weight: 700; }
-.resume-language-fields > h2 { font-size: 1.25rem; margin-top: 1.3rem; }
-.resume-entry-fields { margin-bottom: .65rem; }
-.resume-editor label { display: grid; gap: .25rem; margin-bottom: .6rem; font-size: .9rem; }
-.resume-editor input, .resume-editor textarea { width: 100%; min-width: 0; }
-.resume-fields-pair { display: grid; gap: .6rem; grid-template-columns: repeat(2,minmax(0,1fr)); }
-.resume-actions { display: flex; gap: .55rem; flex-wrap: wrap; margin-top: 1rem; }
-.resume-studio button.resume-secondary, .resume-tabs button { background: #f0f3eb; color: #203029; }
-.resume-confirmation, .resume-preview { margin-block: 1rem; padding: 1rem; border: 1px solid #d7ddd1; border-radius: .6rem; }
-.resume-tabs { display: flex; gap: .4rem; margin-bottom: .9rem; }
-.resume-tabs button[aria-selected="true"] { background: #265744; color: white; }
-@media (max-width: 45rem) { .resume-editor-grid { grid-template-columns: minmax(0,1fr); } }
-@media (max-width: 25rem) { .resume-fields-pair { grid-template-columns: minmax(0,1fr); } }
