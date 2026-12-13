@@ -22,7 +22,7 @@ function isDark() {
 }
 
 export function ThemeToggle({ locale }: { locale: Locale }) {
-  const dark = useSyncExternalStore(subscribe, isDark, () => false);
+  const dark = useSyncExternalStore<boolean | null>(subscribe, isDark, () => null);
   const label = locale === 'pt'
     ? (dark ? 'Ativar tema claro' : 'Ativar tema escuro')
     : (dark ? 'Use light theme' : 'Use dark theme');
@@ -38,7 +38,7 @@ export function ThemeToggle({ locale }: { locale: Locale }) {
     window.dispatchEvent(new Event(changeEvent));
   }
 
-  return <button className="portfolio-theme" type="button" aria-label={label} title={label} onClick={toggle}>
+  return <button className="portfolio-theme" type="button" aria-label={label} title={label} disabled={dark === null} onClick={toggle}>
     {dark ? <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
       <circle cx="12" cy="12" r="3.75" /><path d="M12 2v2.5m0 15V22M2 12h2.5m15 0H22M5 5l1.75 1.75m10.5 10.5L19 19M5 19l1.75-1.75m10.5-10.5L19 5" />
     </svg> : <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">

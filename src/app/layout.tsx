@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import './globals.css';
+import './editorial-theme.css';
+import './studio-ui.css';
 
 export const metadata: Metadata = {
   title: { default: 'Readline', template: '%s · Readline' },
@@ -14,8 +16,8 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   const lang = language === 'en-US' ? 'en-US' : 'pt-BR';
   return <html lang={lang} suppressHydrationWarning>
     <head>
-      {language && <script dangerouslySetInnerHTML={{ __html: restoreTheme }} />}
-      <link rel="preload" href={language ? '/fonts/geist.woff2' : '/fonts/dm-sans.woff2'} as="font" type="font/woff2" crossOrigin="anonymous" />
+      <script dangerouslySetInnerHTML={{ __html: restoreTheme }} />
+      <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
     </head>
     <body>{children}</body>
   </html>;

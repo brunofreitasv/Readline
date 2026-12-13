@@ -1,0 +1,60 @@
+@font-face {
+  font-family: Geist;
+  src: url('/fonts/geist.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Geist Mono';
+  src: url('/fonts/geist-mono.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
+  font-weight: 100 800;
+  font-display: swap;
+}
+
+.portfolio, .studio-surface {
+  color-scheme: light dark;
+  --editorial-page: light-dark(#fafaf8, #171719);
+  --editorial-surface: light-dark(#ffffff, #202023);
+  --editorial-text: light-dark(#18181b, #f4f4f5);
+  --editorial-secondary: light-dark(#71717a, #a1a1aa);
+  --editorial-nav: light-dark(#52525b, #c4c4cb);
+  --editorial-border: light-dark(#e4e4e7, #35353b);
+  --editorial-accent: light-dark(#3455db, #9cafff);
+  --editorial-sans: Geist, system-ui, sans-serif;
+  --editorial-serif: 'Source Serif 4', Georgia, serif;
+  --editorial-mono: 'Geist Mono', monospace;
+  --editorial-code: 'JetBrains Mono', monospace;
+}
+html[data-editorial-theme='light'] :is(.portfolio, .studio-surface) { color-scheme: light; }
+html[data-editorial-theme='dark'] :is(.portfolio, .studio-surface) { color-scheme: dark; }
+
+:is(.portfolio, .studio-surface) .portfolio-brand {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--editorial-text);
+  font-size: 28px;
+  font-weight: 750;
+  letter-spacing: -.065em;
+  text-decoration: none;
+}
+.portfolio-brand span { color: var(--editorial-accent); }
+
+.portfolio-theme {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--editorial-nav);
+  cursor: pointer;
+}
+.portfolio-theme:hover { color: var(--editorial-accent); }

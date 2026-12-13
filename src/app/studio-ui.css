@@ -1,0 +1,145 @@
+.studio-surface {
+  --studio-control-border: light-dark(#82828b, #777781);
+  --studio-action-text: light-dark(#ffffff, #171719);
+  --studio-danger: light-dark(#a82432, #ffabb3);
+  --studio-disabled-background: light-dark(#e4e4e7, #35353b);
+
+  min-height: 100svh;
+  background: var(--editorial-page);
+  color: var(--editorial-text);
+  font: 400 16px/1.55 var(--editorial-sans);
+}
+
+.studio-surface :is(h1, h2, h3) {
+  font-family: var(--editorial-sans);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.studio-surface a { color: var(--editorial-accent); }
+
+.studio-surface :focus-visible {
+  outline: 2px solid var(--editorial-accent);
+  outline-offset: 4px;
+}
+
+.studio-skip {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 16px;
+  z-index: 2;
+  border-radius: 4px;
+  padding: 8px 16px;
+  background: var(--editorial-surface);
+  transform: translateY(-150%);
+}
+
+.studio-skip:focus { transform: translateY(8px); }
+
+.studio-surface .studio-control {
+  max-width: 100%;
+  min-height: 44px;
+  border: 1px solid var(--studio-control-border);
+  border-radius: 6px;
+  padding: 8px 12px;
+  background: var(--editorial-surface);
+  color: var(--editorial-text);
+  font: inherit;
+}
+
+.studio-surface textarea.studio-control {
+  width: 100%;
+  resize: vertical;
+}
+
+.studio-surface .studio-control--code {
+  font-family: var(--editorial-code);
+}
+
+.studio-surface .studio-button {
+  --studio-button-background: var(--editorial-surface);
+  --studio-button-border: var(--studio-control-border);
+  --studio-button-text: var(--editorial-text);
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid var(--studio-button-border);
+  border-radius: 6px;
+  padding: 8px 16px;
+  background: var(--studio-button-background);
+  color: var(--studio-button-text);
+  font: 550 14px/1.35 var(--editorial-sans);
+  text-align: center;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.studio-surface .studio-button--primary {
+  --studio-button-background: var(--editorial-accent);
+  --studio-button-border: var(--editorial-accent);
+  --studio-button-text: var(--studio-action-text);
+}
+
+.studio-surface .studio-button--danger {
+  --studio-button-border: var(--studio-danger);
+  --studio-button-text: var(--studio-danger);
+}
+
+.studio-surface .studio-button:enabled:hover,
+.studio-surface a.studio-button:hover {
+  text-decoration: underline;
+}
+
+.studio-surface :is(.studio-button, .studio-control):disabled {
+  border-color: var(--editorial-border);
+  background: var(--studio-disabled-background);
+  color: var(--editorial-nav);
+  opacity: 1;
+  cursor: default;
+}
+
+.login-surface {
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+}
+
+.login-panel {
+  display: grid;
+  gap: 24px;
+  width: min(100%, 28rem);
+  border: 1px solid var(--editorial-border);
+  border-radius: 8px;
+  padding: clamp(24px, 6vw, 32px);
+  background: var(--editorial-surface);
+}
+
+.login-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.login-content {
+  display: grid;
+  gap: 24px;
+}
+
+.login-panel h1 {
+  margin: 0;
+  font-size: clamp(28px, 7vw, 36px);
+}
+
+.login-panel .studio-button { width: 100%; }
+
+.login-alert {
+  margin: 0;
+  border-inline-start: 2px solid var(--studio-danger);
+  padding-inline-start: 12px;
+  color: var(--studio-danger);
+}

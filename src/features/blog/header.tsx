@@ -2,14 +2,12 @@ import Link from 'next/link';
 import type { Locale, Revision } from '@/features/articles/types';
 import { LanguageSwitcher } from './language-switcher';
 import { publicSectionPath, sectionLabel, type PublicSection } from './metadata';
-import { ThemeToggle } from './theme-toggle';
+import { ThemeToggle } from '@/features/editorial/theme-toggle';
+import { ReadlineWordmark } from '@/features/editorial/wordmark';
 
 export function BlogHeader({ locale, section, article }: { locale: Locale; section: PublicSection; article?: Revision }) {
   return <header className="portfolio-header">
-    <Link className="portfolio-brand" href={publicSectionPath(locale, 'home')}
-      aria-current={section === 'home' ? 'page' : undefined}>
-      readline<span aria-hidden="true">.</span>
-    </Link>
+    <ReadlineWordmark href={publicSectionPath(locale, 'home')} current={section === 'home'} />
     <div className="portfolio-toolbar">
       <nav className="portfolio-nav" aria-label={locale === 'pt' ? 'Navegação principal' : 'Main navigation'}>
         {(['blog', 'projects', 'about'] as const).map((item) =>

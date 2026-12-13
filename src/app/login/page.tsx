@@ -1,3 +1,5 @@
+import { ThemeToggle } from '@/features/editorial/theme-toggle';
+import { ReadlineWordmark } from '@/features/editorial/wordmark';
 import { createClient } from '@/lib/supabase/server';
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -11,5 +13,20 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     const { redirect } = await import('next/navigation');
     redirect(data.url);
   }
-  return <main><h1>Acesso privado</h1>{error && <p role="alert">A conta não está autorizada.</p>}<form action={signIn}><button type="submit">Entrar com Google</button></form></main>;
+  return <div className="studio-surface login-surface">
+    <a className="studio-skip" href="#login-content">Pular para o conteúdo</a>
+    <div className="login-panel">
+      <header className="login-panel-header">
+        <ReadlineWordmark href="/pt" />
+        <ThemeToggle locale="pt" />
+      </header>
+      <main className="login-content" id="login-content" tabIndex={-1}>
+        <h1>Acesso privado</h1>
+        {error && <p className="login-alert" role="alert">A conta não está autorizada.</p>}
+        <form action={signIn}>
+          <button className="studio-button studio-button--primary" type="submit">Entrar com Google</button>
+        </form>
+      </main>
+    </div>
+  </div>;
 }

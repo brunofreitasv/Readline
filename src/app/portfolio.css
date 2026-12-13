@@ -1,35 +1,4 @@
-@font-face {
-  font-family: Geist;
-  src: url('/fonts/geist.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'Geist Mono';
-  src: url('/fonts/geist-mono.woff2') format('woff2');
-  font-weight: 100 900;
-  font-display: swap;
-}
-@font-face {
-  font-family: 'JetBrains Mono';
-  src: url('/fonts/jetbrains-mono.woff2') format('woff2');
-  font-weight: 100 800;
-  font-display: swap;
-}
-
 .portfolio {
-  color-scheme: light dark;
-  --editorial-page: light-dark(#fafaf8, #171719);
-  --editorial-surface: light-dark(#ffffff, #202023);
-  --editorial-text: light-dark(#18181b, #f4f4f5);
-  --editorial-secondary: light-dark(#71717a, #a1a1aa);
-  --editorial-nav: light-dark(#52525b, #c4c4cb);
-  --editorial-border: light-dark(#e4e4e7, #35353b);
-  --editorial-accent: light-dark(#3455db, #9cafff);
-  --editorial-sans: Geist, system-ui, sans-serif;
-  --editorial-serif: 'Source Serif 4', Georgia, serif;
-  --editorial-mono: 'Geist Mono', monospace;
-  --editorial-code: 'JetBrains Mono', monospace;
   --editorial-gutter: clamp(20px, 5vw, 48px);
   display: flex;
   flex-direction: column;
@@ -38,8 +7,6 @@
   color: var(--editorial-text);
   font: 400 16px/1.55 var(--editorial-sans);
 }
-html[data-editorial-theme='light'] .portfolio { color-scheme: light; }
-html[data-editorial-theme='dark'] .portfolio { color-scheme: dark; }
 
 .portfolio > :is(header, main, footer) {
   width: min(calc(100% - 2 * var(--editorial-gutter)), 960px);
@@ -75,17 +42,6 @@ html[data-editorial-theme='dark'] .portfolio { color-scheme: dark; }
   min-height: 72px;
   border-bottom: 1px solid var(--editorial-border);
 }
-.portfolio .portfolio-brand {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  color: var(--editorial-text);
-  font-size: 28px;
-  font-weight: 750;
-  letter-spacing: -.065em;
-  text-decoration: none;
-}
-.portfolio-brand span { color: var(--editorial-accent); }
 .portfolio-toolbar, .portfolio-nav, .portfolio-utilities, .portfolio .language-switcher {
   display: flex;
   flex-wrap: wrap;
@@ -127,19 +83,6 @@ html[data-editorial-theme='dark'] .portfolio { color-scheme: dark; }
   text-align: center;
 }
 .portfolio-language-unavailable small { font-size: 10px; }
-.portfolio-theme {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--editorial-nav);
-  cursor: pointer;
-}
-.portfolio-theme:hover { color: var(--editorial-accent); }
-
 .portfolio-hero { padding-block: clamp(36px, 6vw, 64px) clamp(24px, 4vw, 36px); }
 .portfolio-label {
   margin: 0;
