@@ -1,0 +1,112 @@
+# Local testing
+
+Use fictitious data and a separate test database. Do not use production keys, articles, or social accounts.
+
+## Quick checks
+
+From the repository root, after `npm ci`:
+
+| Command | What it checks | Requirements |
+| --- | --- | --- |
+| `npm run lint` / `npm run typecheck` | ESLint and TypeScript types | None |
+| `npm test` | Unit tests for Markdown, AI, translation, export, and LinkedIn logic | None; no live provider calls |
+| `npm run test:sql` | Migrations, authorization, PT/EN publication, jobs, and distribution in embedded PostgreSQL (PGlite) | No Docker |
+| `npm run build` | Next.js production build | Does not replace a smoke test against Supabase |
+| `npm run test:integration` | Workflows and permissions against local Supabase | Docker, Supabase CLI, and two local accounts |
+| `npm run test:e2e` | Public blog smoke test in Chromium | Playwright and local Supabase configured for Next.js |
+
+If `npm ci` fails because it cannot write to the cache, try `npm ci --cache .npm-cache`. Do not change the lockfile to work around a cache error.
+
+## Integration tests with local Supabase
+
+1. Start a **disposable** stack and apply the migrations from [local setup](deployment.md#1-run-locally). If you do not need OAuth, disable Google in your local config without committing the change. Leave the worker stopped and use a database with no queued or running jobs.
+2. In the local Studio under **Authentication → Users**, create two confirmed email/password test users. Use the [provisioning SQL](deployment.md#3-configure-google-sign-in-and-the-owner) to insert **only the first user's UUID** in `public.owners`. The second user must not have owner access.
+3. The suite reads these variables from the **process environment**, not from `.env.local`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `TEST_OWNER_USER_ID`, `TEST_OWNER_ACCESS_TOKEN`, and `TEST_OTHER_ACCESS_TOKEN`. The tokens are the users' session `access_token` values, not project keys. Export all six variables and run `npm run test:integration`, or use the helper below to avoid copying tokens.
+
+### Run without copying tokens
+
+Create an ignored local file named `.env.integration`:
+
+```dotenv
+NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+NEXT_PUBLIC_SUPABASE_ANON_KEY=<local-public-key>
+SUPABASE_SERVICE_ROLE_KEY=<local-admin-key>
+TEST_OWNER_EMAIL=owner@example.test
+TEST_OWNER_PASSWORD=<local-password>
+TEST_OTHER_EMAIL=other@example.test
+TEST_OTHER_PASSWORD=<local-password>
+```
+
+Save the following as `.env.integration-runner.mjs` (also ignored by Git). It accepts only the local stack API URL, signs in as both users, and passes the tokens only to the Vitest process:
+
+```js
+import { spawnSync } from 'node:child_process';
+import { createClient } from '@supabase/supabase-js';
+
+const url = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
+if (!['http://127.0.0.1:54321', 'http://localhost:54321'].includes(url.origin)
+    || url.pathname !== '/' || url.username || url.password || url.search || url.hash) {
+  throw new Error('Use the API URL of a disposable local stack.');
+}
+
+async function session(email, password) {
+  const client = createClient(url.origin, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: (input, init) => fetch(input, { ...init, redirect: 'error' }) },
+  });
+  const { data, error } = await client.auth.signInWithPassword({ email, password });
+  if (error || !data.session) throw new Error('Check the local credentials and confirm the test account.');
+  return data.session;
+}
+
+const owner = await session(process.env.TEST_OWNER_EMAIL, process.env.TEST_OWNER_PASSWORD);
+const other = await session(process.env.TEST_OTHER_EMAIL, process.env.TEST_OTHER_PASSWORD);
+if (owner.user.id === other.user.id) throw new Error('Use two distinct test accounts.');
+const env = { ...process.env };
+delete env.TEST_OWNER_PASSWORD;
+delete env.TEST_OTHER_PASSWORD;
+const result = spawnSync(process.execPath, [
+  'node_modules/vitest/vitest.mjs', 'run', 'tests/integration', '--no-file-parallelism',
+], { stdio: 'inherit', env: {
+  ...env,
+  TEST_OWNER_USER_ID: owner.user.id,
+  TEST_OWNER_ACCESS_TOKEN: owner.access_token,
+  TEST_OTHER_ACCESS_TOKEN: other.access_token,
+} });
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;
+```
+
+Run `node --env-file=.env.integration .env.integration-runner.mjs`. If a previous run was interrupted and the queue is no longer empty, recreate **only the disposable stack**, reapply migrations, and provision the test accounts again. Do not run this suite while a worker is consuming the queue.
+
+## Browser smoke test
+
+Start local Supabase and configure `.env.local`. Stop any existing Next.js server that points to a different environment, then run:
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+If system libraries are missing on Linux, see [Playwright's system dependency guide](https://playwright.dev/docs/browsers#install-system-dependencies). The configuration starts or reuses a local server on port 3000. The suite checks public navigation in both languages, theme switching, and the absence of an unpublished probe from the article route, feeds, and sitemap. To run the tests that seed publications or profile data, export the local Supabase URL and keys, including `SUPABASE_SERVICE_ROLE_KEY`, and provision a test owner. Use the manual checklist for the signed-in publishing workflow.
+
+## Manual smoke test
+
+1. In a private browsing window, open `/pt`, `/en`, `/pt/rss.xml`, and `/sitemap.xml`. Confirm that `/studio` requires sign-in.
+2. Sign in as the owner and save a draft with a unique slug. In a private window, verify that the article URL returns 404 and the text is absent from listings, RSS, and the sitemap. If a second Google account exists in Auth but not in `owners`, confirm that it cannot enter the studio.
+3. With test Gemini and Tavily credentials, request a review, process the queue, and check references if the review ran a search. Generate a translation, reopen the page, and confirm that the progress or result was saved.
+4. Approve and publish the test article. As an anonymous visitor, verify the title and content, the language switch after publishing both versions, and the entries in the corresponding feeds. Save a new revision without approving it and verify that the previously published version stays live. Generate a channel adaptation from the published revision.
+5. Download and check the Substack export without publishing it. To test LinkedIn OAuth in staging, connect an authorized account and check the studio connection status. Do not confirm a real send during this smoke test.
+6. Withdraw the test publication and verify that its URL and listings no longer expose it.
+7. Follow the [résumé publishing smoke test](deployment.md#6-verify-résumé-publishing) to verify the bilingual release in staging.
+
+### Run the worker locally
+
+The repository's Cron configuration requires HTTPS. On localhost, enqueue a job in the studio, then make a manual POST. Load the same `WORKER_SECRET` as the server into your shell without recording the value in shell history. POSIX example:
+
+```sh
+curl --fail-with-body -sS -X POST http://localhost:3000/api/internal/worker \
+  -H "Authorization: Bearer ${WORKER_SECRET}"
+```
+
+In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Each authenticated POST processes at most one eligible step. `processed: true` means the worker picked up work, not that the job succeeded. A review can take multiple POSTs; check the job's status in the studio. Do not call the worker during integration tests.

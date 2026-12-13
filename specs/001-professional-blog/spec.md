@@ -10,13 +10,12 @@
 
 ## Clarifications
 
-### Session 2026-12-12 
- 
- - Q: O que o proprietário deve poder remover no editor do currículo? → A: Somente o rascunho bilíngue inteiro.
+### Session 2026-12-12
 
-- Q: Cada projeto deve continuar sendo um artigo marcado como projeto ou ganhar cadastro próprio com descrição, ano e links de demonstração/código? → A: Continuar usando artigos publicados com tag de projeto, sem cadastros independentes nem campos de demonstração/código.
-- Q: Quando o proprietário salva uma alteração no currículo, ela deve ficar pública imediatamente ou aguardar uma ação explícita de publicação? → A: Salvar como rascunho e publicar explicitamente depois; alterações salvas não substituem a versão pública até a publicação.
-- Q: As versões em português e inglês do currículo podem ser publicadas separadamente, ou precisam ser publicadas juntas? → A: Publicar as duas línguas juntas; nenhuma versão nova fica pública até que ambas estejam prontas.
+- **What can the owner remove in the résumé editor?** They can discard the entire bilingual draft.
+- **Should projects remain tagged articles or get separate records with descriptions, years, and demo or source links?** Keep published articles with project tags. Separate project records and demo or source fields are out of scope.
+- **Does saving a résumé draft update the public pages?** The owner saves the draft privately and publishes it explicitly. Saving preserves the current public release.
+- **Can the owner publish the Portuguese and English résumés independently?** Publish both languages together once both versions are ready.
 
 ## User Scenarios & Testing *(mandatory)*
 
