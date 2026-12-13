@@ -114,7 +114,7 @@
   width: min(100%, 28rem);
   border: 1px solid var(--editorial-border);
   border-radius: 8px;
-  padding: clamp(24px, 6vw, 32px);
+  padding: 24px;
   background: var(--editorial-surface);
 }
 
@@ -142,4 +142,8 @@
   border-inline-start: 2px solid var(--studio-danger);
   padding-inline-start: 12px;
   color: var(--studio-danger);
+}
+
+@media (min-width: 512px) {
+  .login-panel { padding: 32px; }
 }
