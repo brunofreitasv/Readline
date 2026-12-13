@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, useState, useTransition, type KeyboardEvent } from 'react';
+import { useCallback, useId, useRef, useState, useTransition, type KeyboardEvent } from 'react';
 import type { Locale } from '@/features/articles/types';
 import { updateResume } from './actions';
 import { publishSchema, resumeLimits, type LocalizedResume, type ResumeDraft } from './schema';
@@ -136,6 +136,9 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
   const [message, setMessage] = useState<{ text: string; error: boolean; focus: boolean }>();
   const [confirmation, setConfirmation] = useState<'discard' | 'withdraw'>();
   const confirmationTrigger = useRef<HTMLButtonElement>(null);
+  const focusFeedback = useCallback((feedback: HTMLParagraphElement | null) => {
+    if (message?.focus) feedback?.focus();
+  }, [message]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(state.content);
   const ready = publishSchema.safeParse(state.content).success;
   const liveRelease = state.release && !state.release.withdrawnAt ? state.release : null;
@@ -198,7 +201,7 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
             : !state.reviewed ? 'Compare os dois idiomas na prévia e confirme a revisão do inglês. A publicação atualiza as duas páginas públicas.'
               : 'Revisão confirmada. A publicação atualiza as duas páginas públicas.'}</p>
         {message && <p className="studio-feedback" role={message.error ? 'alert' : 'status'} tabIndex={message.focus ? -1 : undefined}
-          ref={message.focus ? (feedback) => feedback?.focus() : undefined}>{message.text}</p>}
+          ref={focusFeedback}>{message.text}</p>}
       </div>
     </form>
     <PrivatePreview content={state.content} />

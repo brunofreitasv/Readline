@@ -258,7 +258,7 @@ test.describe('owner Studio shell', () => {
       await review.click();
       await expect(page.getByRole('status').filter({ hasText: 'Revisão do inglês confirmada.' })).toBeVisible();
       await publish.click();
-      await expect(page.getByRole('status').filter({ hasText: 'Currículo publicado nos dois idiomas.' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'Currículo publicado nos dois idiomas.' })).toBeFocused();
 
       const expectRelease = async () => {
         await publicPage.goto(new URL('/pt/resume', page.url()).href);
@@ -268,6 +268,11 @@ test.describe('owner Studio shell', () => {
       };
       await expectRelease();
       await pt.fill('Uma mudança privada.');
+      await expect(pt).toBeFocused();
+      await page.keyboard.press('End');
+      await page.keyboard.type(' Apenas na prévia.');
+      await expect(pt).toHaveValue('Uma mudança privada. Apenas na prévia.');
+      await expect(pt).toBeFocused();
       await expect(publish).toBeDisabled();
       await save.click();
       await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
@@ -281,7 +286,7 @@ test.describe('owner Studio shell', () => {
       await expect(discard).toBeFocused();
       await discard.press('Enter');
       await page.getByRole('button', { name: 'Confirmar descarte' }).click();
-      await expect(page.getByRole('status').filter({ hasText: 'Rascunho descartado.' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'Rascunho descartado.' })).toBeFocused();
       await expect(pt).toBeEmpty();
       await expect(en).toBeEmpty();
       await expectRelease();
@@ -289,7 +294,7 @@ test.describe('owner Studio shell', () => {
       await withdraw.click();
       await expect(page.getByText('Retirar o currículo público nos dois idiomas?')).toBeVisible();
       await page.getByRole('button', { name: 'Confirmar retirada' }).click();
-      await expect(page.getByRole('status').filter({ hasText: 'Currículo retirado nos dois idiomas.' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'Currículo retirado nos dois idiomas.' })).toBeFocused();
       await publicPage.goto(new URL('/pt/resume', page.url()).href);
       await expect(publicPage.getByText('O currículo ainda não está disponível.')).toBeVisible();
       await publicPage.goto(new URL('/en/resume', page.url()).href);
