@@ -31,7 +31,7 @@ export default async function SettingsPage() {
   await requireOwner();
   const [profile, monthlyUsage] = await Promise.all([getSiteProfile(), getMonthlyUsage()]);
   const config = readAiConfig();
-  return <main className="shell">
+  return <main className="shell studio-main" id="studio-content" tabIndex={-1}>
     <Link href="/studio">Estúdio</Link>
     <h1>Configurações</h1>
     <form action={saveProfile}>

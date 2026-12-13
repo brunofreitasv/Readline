@@ -131,7 +131,7 @@ export function ArticleEditor({ initial, current, history: initialHistory }: Pro
   }
 
   const originalLocked = translationUnsaved || switchingLocale || applyingReview;
-  return <main className="shell studio-editor">
+  return <main className="shell studio-main studio-editor" id="studio-content" tabIndex={-1}>
     <h1>Editor de artigo</h1>
     <label>Título <input disabled={originalLocked} value={draft.title} maxLength={1000} onChange={(e) => change('title', e.target.value)} /></label>
     <label>Slug <input disabled={originalLocked} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} /></label>

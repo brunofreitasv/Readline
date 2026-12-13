@@ -19,27 +19,30 @@ export async function LinkedInConnectionPanel({ owner, notice }: { owner: Owner;
   const [connection, unresolved] = await Promise.all([getLinkedInConnection(owner), getUnresolvedLinkedInPublications(owner)]);
   const message = typeof notice === 'string' && Object.hasOwn(connectionNotices, notice) ? connectionNotices[notice] : null;
   return (
-    <section aria-labelledby="linkedin-connection-title">
+    <section className="studio-connection" aria-labelledby="linkedin-connection-title">
       <h2 id="linkedin-connection-title">LinkedIn</h2>
       {message && <p role="status">{message}</p>}
       {connection.status === 'connected' && <p>Perfil conectado <code>{connection.memberUrn}</code></p>}
       {connection.status === 'expired' && <p>A autorização expirou. Reconecte seu perfil para publicar.</p>}
+      {configured && connection.status === 'disconnected' && <p>Perfil não conectado.</p>}
       {!configured && notice !== 'not_configured' && <p>A conexão do LinkedIn ainda precisa ser configurada.</p>}
-      {configured && <form action="/api/linkedin/connect" method="post">
-        <button type="submit">{connection.status === 'disconnected' ? 'Conectar LinkedIn' : 'Reconectar LinkedIn'}</button>
-      </form>}
-      {connection.status !== 'disconnected' && (
-        <form action={disconnectLinkedInAction}><button type="submit">Desconectar LinkedIn</button></form>
-      )}
+      {(configured || connection.status !== 'disconnected') && <div className="studio-connection-actions">
+        {configured && <form action="/api/linkedin/connect" method="post">
+          <button className="studio-button" type="submit">{connection.status === 'disconnected' ? 'Conectar LinkedIn' : 'Reconectar LinkedIn'}</button>
+        </form>}
+        {connection.status !== 'disconnected' && <form action={disconnectLinkedInAction}>
+          <button className="studio-button studio-button--danger" type="submit">Desconectar LinkedIn</button>
+        </form>}
+      </div>}
       {unresolved.length > 0 && (
-        <>
+        <div className="studio-connection-pending">
           <h3>Envios a confirmar</h3>
           <p>Confira o perfil indicado e informe o link de cada publicação que encontrar.</p>
-          <ul>{unresolved.map((item) => <li key={item.job_id}>
+          <ul role="list">{unresolved.map((item) => <li key={item.job_id}>
             <p><a href={item.blog_url}>{item.blog_url}</a> · <code>{item.member_urn}</code></p>
             <LinkedInConfirmationForm jobId={item.job_id} />
           </li>)}</ul>
-        </>
+        </div>
       )}
     </section>
   );

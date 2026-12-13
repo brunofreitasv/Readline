@@ -28,7 +28,7 @@ export default async function MetricsPage() {
   const percent = limit ? Math.round(100 * total / limit) : 0;
   const month = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(new Date(`${metrics.month}-01T00:00:00Z`));
-  return <main className="shell metrics">
+  return <main className="shell studio-main metrics" id="studio-content" tabIndex={-1}>
     <nav aria-label="Estúdio"><Link href="/studio">Estúdio</Link><Link href="/studio/settings">Configurações</Link></nav>
     <h1>Métricas do estúdio</h1>
     <p className="metrics-muted">Consumo de {month} · UTC</p>
