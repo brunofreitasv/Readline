@@ -9,6 +9,10 @@ import { deleteDraftAction, loadLocaleAction, renderMarkdownAction, saveRevision
 
 type Props = { initial: RevisionInput; current: Revision | null; history: Revision[] };
 
+const revisionTime = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
+});
+
 export function ArticleEditor({ initial, current, history: initialHistory }: Props) {
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
@@ -131,21 +135,50 @@ export function ArticleEditor({ initial, current, history: initialHistory }: Pro
   }
 
   const originalLocked = translationUnsaved || switchingLocale || applyingReview;
-  return <main className="shell studio-main studio-editor" id="studio-content" tabIndex={-1}>
+  return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
     <h1>Editor de artigo</h1>
-    <label>Título <input disabled={originalLocked} value={draft.title} maxLength={1000} onChange={(e) => change('title', e.target.value)} /></label>
-    <label>Slug <input disabled={originalLocked} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} /></label>
-    <label>Idioma <select disabled={originalLocked || busy || hasUnsavedChanges || !draft.articleId} value={draft.locale} onChange={(e) => void changeLocale(e.target.value as 'pt' | 'en')}><option value="pt">Português</option><option value="en">English</option></select></label>
-    <label>Tags <input disabled={originalLocked} value={tagText} onChange={(e) => changeTags(e.target.value)} /></label>
-    <label>Markdown<textarea disabled={originalLocked} value={draft.body} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} /></label>
-    {translationUnsaved && <p>Salve ou descarte as alterações em inglês para voltar ao texto em português.</p>}
-    <p role="status">{status}</p><button type="button" disabled={busy || !hasUnsavedChanges} onClick={() => void save()}>Salvar</button>
-    {draft.articleId && <button type="button" disabled={originalLocked || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>Remover artigo</button>}
-    <section><h2>Prévia</h2><article dangerouslySetInnerHTML={{ __html: preview }} /></section>
-    <section><h2>Histórico</h2><ol>{history.map((revision) => <li key={revision.id}>{revision.title} · {new Date(revision.createdAt).toLocaleString()} <button type="button" disabled={originalLocked} onClick={() => restore(revision)}>Restaurar</button></li>)}</ol></section>
-    {head && <ReviewPanel key={head.id} revision={head} editorBusy={originalLocked || busy || hasUnsavedChanges}
+    <div className="studio-panel">
+      <div className="studio-editor-fields">
+        <label className="studio-field studio-field--wide">Título
+          <input className="studio-control" disabled={originalLocked} value={draft.title} maxLength={1000} onChange={(e) => change('title', e.target.value)} />
+        </label>
+        <label className="studio-field">Slug
+          <input className="studio-control" disabled={originalLocked} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} />
+        </label>
+        <label className="studio-field">Idioma
+          <select className="studio-control" disabled={originalLocked || busy || hasUnsavedChanges || !draft.articleId} value={draft.locale} onChange={(e) => void changeLocale(e.target.value as 'pt' | 'en')}>
+            <option value="pt">Português</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label className="studio-field studio-field--wide">Tags
+          <input className="studio-control" disabled={originalLocked} value={tagText} onChange={(e) => changeTags(e.target.value)} />
+        </label>
+        <label className="studio-field studio-field--wide">Markdown
+          <textarea className="studio-control studio-control--code" disabled={originalLocked} value={draft.body} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
+        </label>
+      </div>
+      {translationUnsaved && <p className="studio-feedback" role="status">Salve ou descarte as alterações em inglês para voltar ao texto em português.</p>}
+      <div className="studio-actions studio-panel-divider">
+        <p className="studio-save-status" role="status">{status}</p>
+        <button className="studio-button studio-button--primary" type="button" disabled={busy || !hasUnsavedChanges} onClick={() => void save()}>Salvar</button>
+        {draft.articleId && <button className="studio-button studio-button--danger" type="button" disabled={originalLocked || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>Remover artigo</button>}
+      </div>
+    </div>
+    <section className="studio-panel" aria-labelledby="article-preview-title">
+      <h2 id="article-preview-title">Prévia</h2>
+      <article className="markdown studio-article-preview" dangerouslySetInnerHTML={{ __html: preview }} />
+    </section>
+    <section className="studio-panel" aria-labelledby="article-history-title">
+      <h2 id="article-history-title">Histórico</h2>
+      <ol className="studio-history">{history.map((revision) => <li key={revision.id}>
+        <span>{revision.title} · <time className="studio-meta" dateTime={revision.createdAt}>{revisionTime.format(new Date(revision.createdAt))} UTC</time></span>
+        <button className="studio-button" type="button" disabled={originalLocked} onClick={() => restore(revision)}>Restaurar</button>
+      </li>)}</ol>
+    </section>
+    {head && <ReviewPanel key={`review-${head.id}`} revision={head} editorBusy={originalLocked || busy || hasUnsavedChanges}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview} />}
-    {head?.locale === 'pt' && <TranslationWorkflow key={head.id} source={head}
+    {head?.locale === 'pt' && <TranslationWorkflow key={`translation-${head.id}`} source={head}
       editorBusy={switchingLocale || applyingReview || busy || hasUnsavedChanges} onDirtyChange={setTranslationUnsaved} />}
   </main>;
 }

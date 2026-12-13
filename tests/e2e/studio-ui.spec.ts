@@ -175,4 +175,139 @@ test.describe('owner Studio shell', () => {
       await removeArticleFixture(admin, articleId);
     }
   });
+
+  test('article editor enables Save for dirty content and keeps feedback next to the action', async ({ page }) => {
+    test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
+    const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
+    const title = `Rascunho de teste ${randomUUID()}`;
+    await page.goto('/studio/articles/new');
+    const main = page.getByRole('main');
+    const save = main.getByRole('button', { name: 'Salvar', exact: true });
+    const status = main.getByRole('status').filter({ hasText: /^(Salvo|Alterações pendentes|Salvando…)$/ });
+    await expect(save).toBeDisabled();
+    await expect(status).toHaveText('Salvo');
+    await main.getByRole('textbox', { name: 'Título' }).fill(title);
+    await expect(save).toBeEnabled();
+    await expect(status).toHaveText('Alterações pendentes');
+
+    try {
+      await main.getByRole('textbox', { name: 'Markdown' }).fill('Um rascunho para verificar **Markdown**.');
+      await save.click();
+      await expect(status).toHaveText('Salvo');
+      await expect(save).toBeDisabled();
+      await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
+      await expect(main.getByRole('region', { name: 'Prévia', exact: true })).toContainText('Um rascunho para verificar Markdown.');
+      await expect(save).toHaveClass(/studio-button--primary/);
+      await expect(main.getByRole('button', { name: 'Remover artigo' })).toHaveClass(/studio-button--danger/);
+      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
+      await expect(main.getByRole('textbox', { name: 'Markdown' })).toHaveCSS('font-family', /JetBrains Mono/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    } finally {
+      const articleId = page.url().match(/\/studio\/articles\/([0-9a-f-]{36})$/)?.[1];
+      if (articleId) await removeArticleFixture(admin, articleId);
+    }
+  });
+
+  test('article workflows preserve stale translation, blog approval and disconnected distribution', async ({ page }) => {
+    test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
+    const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
+    await requireIdleIntegrationQueue(admin);
+    const { data: owner, error: ownerError } = await admin.from('owners').select('user_id').single();
+    if (ownerError) throw ownerError;
+    const articleId = randomUUID();
+    const revisionId = randomUUID();
+    const olderRevisionId = randomUUID();
+    const translationId = randomUUID();
+    const slug = `studio-workflows-${articleId}`;
+    const title = `Artigo ${'extraordinariamente'.repeat(8)}`;
+    const common = { article_id: articleId, tags: [], hash: 'a'.repeat(64) };
+    const pt = { ...common, id: revisionId, locale: 'pt', title, slug, body: 'Uma afirmação para revisar.' };
+    const article = await admin.from('articles').insert({ id: articleId, owner_id: owner.user_id });
+    if (article.error) throw article.error;
+
+    try {
+      const originals = await admin.from('article_revisions').insert([pt, { ...pt, id: olderRevisionId }]);
+      if (originals.error) throw originals.error;
+      const translation = await admin.from('article_revisions').insert({ ...common,
+        id: translationId, locale: 'en', title: 'Previous translation', slug: `en-${slug}`,
+        body: 'A previous English draft.', source_pt_revision_id: olderRevisionId,
+      });
+      if (translation.error) throw translation.error;
+      const heads = await admin.from('article_heads').insert([
+        { article_id: articleId, revision_id: revisionId, locale: 'pt' },
+        { article_id: articleId, revision_id: translationId, locale: 'en' },
+      ]);
+      if (heads.error) throw heads.error;
+      const finding = await admin.from('review_findings').insert({ revision_id: revisionId, status: 'inconclusive',
+        category: 'fact', quote: pt.body, explanation: 'Um apontamento para o teste.',
+        evidence: [{ title: 'Fonte de teste', url: 'https://example.com/source', consultedAt: '2026-01-01T00:00:00Z', relation: 'qualifies' }],
+      });
+      if (finding.error) throw finding.error;
+
+      await page.goto(`/studio/distribution/${revisionId}`);
+      await expect(page.getByText('Publique esta revisão no blog para preparar os canais externos.')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Voltar ao estúdio' })).toHaveAttribute('href', '/studio');
+
+      await page.goto(`/studio/articles/${articleId}`);
+      const review = page.getByRole('region', { name: 'Revisão fundamentada' });
+      await expect(review.getByText('Afirmação factual · Inconclusivo')).toBeVisible();
+      await expect(review.getByRole('link', { name: 'Fonte de teste' })).toHaveAttribute('href', 'https://example.com/source');
+      await expect(review.getByRole('button', { name: 'Recusar apontamento' })).toBeEnabled();
+      await review.getByRole('button', { name: 'Recusar apontamento' }).click();
+      await expect(review.getByRole('status').filter({ hasText: 'Apontamento recusado' })).toBeVisible();
+      const translationPanel = page.getByRole('region', { name: 'Português → English' });
+      await expect(translationPanel.getByRole('status')).toContainText('Esta tradução está desatualizada.');
+      const translationTitle = translationPanel.getByRole('textbox', { name: 'Title', exact: true });
+      await translationTitle.fill('Revised English draft');
+      await expect(page.getByRole('textbox', { name: 'Título', exact: true })).toBeDisabled();
+      await page.getByRole('button', { name: 'Salvar versão em inglês' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Tradução salva.' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Título', exact: true })).toBeEnabled();
+      await expect(translationPanel.getByRole('status').filter({ hasText: 'Esta tradução está desatualizada.' })).toBeVisible();
+
+      const publish = page.getByRole('button', { name: 'Aprovar e publicar no blog' });
+      await expect(publish).toBeDisabled();
+      await page.getByRole('checkbox', { name: /Reconheço o apontamento/ }).check();
+      await expect(publish).toBeEnabled();
+      await publish.click();
+      await expect(page.getByRole('status').filter({ hasText: 'Publicado no blog.' })).toBeVisible();
+      const versions = [
+        { id: randomUUID(), channel: 'linkedin', body: 'Resumo de teste para o LinkedIn.' },
+        { id: randomUUID(), channel: 'substack', body: 'Rascunho de teste para o Substack.' },
+      ];
+      const drafts = await admin.from('channel_versions').insert(versions.map((version) => ({ ...version,
+        revision_id: revisionId, locale: 'pt', hash: 'c'.repeat(64), blog_url: `https://example.com/pt/artigos/${slug}`,
+      })));
+      if (drafts.error) throw drafts.error;
+      const draftHeads = await admin.from('channel_version_heads').insert(versions.map(({ id, channel }) => ({
+        revision_id: revisionId, version_id: id, channel,
+      })));
+      if (draftHeads.error) throw draftHeads.error;
+
+      const columns = translationPanel.locator('.translation-columns > article');
+      const first = await columns.first().boundingBox();
+      const second = await columns.last().boundingBox();
+      expect(second!.y).toBeGreaterThanOrEqual(first!.y + first!.height);
+      expect(second!.x).toBe(first!.x);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+      await page.getByRole('link', { name: 'Preparar LinkedIn e Substack' }).click();
+      await expect(page).toHaveURL(`/studio/distribution/${revisionId}`);
+      await expect(page.getByRole('link', { name: 'Voltar ao editor' })).toHaveAttribute('href', `/studio/articles/${articleId}`);
+      const linkedIn = page.getByRole('region', { name: 'Publicação no LinkedIn' });
+      await expect(linkedIn.getByText(/publicação automática está indisponível|Conecte seu perfil no estúdio/)).toBeVisible();
+      await expect(linkedIn.getByRole('button', { name: 'Aprovar e publicar no LinkedIn' })).toHaveCount(0);
+      await expect(page.getByRole('textbox', { name: 'Editar rascunho' })).toHaveCount(2);
+      await expect(page.getByRole('link', { name: 'Baixar Markdown' }).first()).toHaveAttribute('href', /\?format=md$/);
+      await expect(page.getByRole('link', { name: 'Baixar HTML' }).first()).toHaveAttribute('href', /\?format=html$/);
+      await page.getByRole('textbox', { name: 'URL publicada' }).fill('https://example.com/publicacao-manual');
+      await page.getByRole('button', { name: 'Registrar publicação manual' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Publicação manual registrada' })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Gerar rascunho para LinkedIn' })).toHaveClass(/studio-button--primary/);
+      await expect(page.getByRole('link', { name: 'Baixar Markdown' }).first()).toHaveClass(/studio-button/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    } finally {
+      await removeArticleFixture(admin, articleId);
+    }
+  });
 });

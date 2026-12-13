@@ -18,27 +18,44 @@ export async function ChannelPanel({ owner, revision }: { owner: Owner; revision
   ]);
   const manualByVersion = new Map((records ?? []).map((record) => [record.version_id, record]));
   const canGenerate = Boolean(readAiConfig());
-  return <section aria-labelledby="channel-title">
-    <h2 id="channel-title">Canais externos</h2>
-    <p>Exporte rascunhos do Substack. A exportação não publica. Registre a URL depois da publicação manual.</p>
-    <p>LinkedIn: {linkedinJob?.status ?? 'sem solicitação'}{linkedinJob?.errorCode ? ` (${linkedinJob.errorCode})` : ''} · Substack: {substackJob?.status ?? 'sem solicitação'}{substackJob?.errorCode ? ` (${substackJob.errorCode})` : ''}</p>
-    <a href={`/studio/distribution/${revision.id}`}>Atualizar estado</a>
-    {!canGenerate && <p>Configure a IA para gerar rascunhos de canais.</p>}
-    <div>
-      <ChannelGenerationForm revisionId={revision.id} channel="linkedin" disabled={!canGenerate} />
-      <ChannelGenerationForm revisionId={revision.id} channel="substack" disabled={!canGenerate} />
+  return <section className="studio-stack" aria-labelledby="channel-title">
+    <div className="studio-panel">
+      <h2 id="channel-title">Canais externos</h2>
+      <p>Exporte rascunhos do Substack. A exportação não publica. Registre a URL depois da publicação manual.</p>
+      <dl className="studio-channel-status">
+        <div>
+          <dt>LinkedIn</dt>
+          <dd className="studio-meta">{linkedinJob?.status ?? 'sem solicitação'}{linkedinJob?.errorCode ? ` (${linkedinJob.errorCode})` : ''}</dd>
+        </div>
+        <div>
+          <dt>Substack</dt>
+          <dd className="studio-meta">{substackJob?.status ?? 'sem solicitação'}{substackJob?.errorCode ? ` (${substackJob.errorCode})` : ''}</dd>
+        </div>
+      </dl>
+      {!canGenerate && <p className="studio-feedback" role="status">Configure a IA para gerar rascunhos de canais.</p>}
+      <div className="studio-actions">
+        <a className="studio-button" href={`/studio/distribution/${revision.id}`}>Atualizar estado</a>
+        <ChannelGenerationForm revisionId={revision.id} channel="linkedin" disabled={!canGenerate} />
+        <ChannelGenerationForm revisionId={revision.id} channel="substack" disabled={!canGenerate} />
+      </div>
+      {!versions.length && <p className="studio-feedback">Nenhum rascunho de canal ainda.</p>}
     </div>
-    {!versions.length ? <p>Nenhum rascunho de canal ainda.</p> : <ul>
-      {versions.map((version: ChannelVersion) => <li key={version.id}>
-        <h3>{version.channel === 'linkedin' ? 'LinkedIn' : 'Substack'} · {version.locale.toUpperCase()}</h3>
+    {versions.map((version: ChannelVersion) => {
+      const manualRecord = manualByVersion.get(version.id);
+      return <section key={version.id} className="studio-panel" aria-labelledby={`channel-${version.id}`}>
+        <h3 id={`channel-${version.id}`}>
+          {version.channel === 'linkedin' ? 'LinkedIn' : 'Substack'} · <span className="studio-meta">{version.locale.toUpperCase()}</span>
+        </h3>
         <ChannelDraftForm versionId={version.id} initialBody={version.body} />
-        <a href={`/api/exports/${version.id}?format=md`}>Baixar Markdown</a>{' · '}
-        <a href={`/api/exports/${version.id}?format=html`}>Baixar HTML</a>
-        {version.channel === 'substack' && (manualByVersion.has(version.id)
-          ? <p>Publicação manual registrada pelo autor: <a href={manualByVersion.get(version.id)!.url}>{manualByVersion.get(version.id)!.url}</a></p>
+        <div className="studio-actions">
+          <a className="studio-button" href={`/api/exports/${version.id}?format=md`}>Baixar Markdown</a>
+          <a className="studio-button" href={`/api/exports/${version.id}?format=html`}>Baixar HTML</a>
+        </div>
+        {version.channel === 'substack' && (manualRecord
+          ? <p className="studio-feedback" role="status">Publicação manual registrada pelo autor: <a href={manualRecord.url}>{manualRecord.url}</a></p>
           : <ManualPublicationForm versionId={version.id} />)}
-      </li>)}
-    </ul>}
-    {latestLinkedIn && <LinkedInPublicationPanel owner={owner} version={latestLinkedIn} />}
+        {version === latestLinkedIn && <LinkedInPublicationPanel owner={owner} version={version} />}
+      </section>;
+    })}
   </section>;
 }

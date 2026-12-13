@@ -246,38 +246,6 @@
   line-height: 1.1;
   letter-spacing: -.045em;
 }
-.portfolio .markdown { font: 400 18px/1.75 var(--editorial-serif); }
-.portfolio .markdown :first-child { margin-top: 0; }
-.portfolio .markdown :is(h2, h3, h4, h5, h6) { margin-block: 1.5em .5em; line-height: 1.25; }
-.portfolio .markdown h2 { font-size: 28px; }
-.portfolio .markdown img { max-width: 100%; height: auto; }
-.portfolio .markdown :is(pre, table) { max-width: 100%; overflow-x: auto; }
-.portfolio .markdown pre {
-  padding: 16px;
-  border: 1px solid var(--editorial-border);
-  border-radius: 6px;
-  background: var(--editorial-surface);
-  font: 400 14px/1.6 var(--editorial-code);
-  white-space: pre;
-  overflow-wrap: normal;
-}
-.portfolio .markdown code { font-family: var(--editorial-code); }
-.portfolio .markdown pre code { font-size: inherit; }
-.portfolio .markdown :not(pre) > code {
-  border: 1px solid var(--editorial-border);
-  border-radius: 4px;
-  background: var(--editorial-surface);
-}
-.portfolio .markdown table { display: block; border-collapse: collapse; font: 400 15px/1.5 var(--editorial-sans); }
-.portfolio .markdown :is(td, th) { padding: 8px 12px; border: 1px solid var(--editorial-border); text-align: start; }
-.portfolio .markdown th { background: var(--editorial-surface); font-weight: 600; }
-.portfolio .markdown blockquote {
-  margin-inline: 0;
-  border-left: 2px solid var(--editorial-border);
-  padding-left: 16px;
-  color: var(--editorial-nav);
-}
-.portfolio .markdown hr { border: 0; border-top: 1px solid var(--editorial-border); }
 .portfolio .resume-content section { border-color: var(--editorial-border); }
 .portfolio .resume-dates { color: var(--editorial-secondary); font-family: var(--editorial-mono); }
 .portfolio .resume-skills > li { background: var(--editorial-surface); }

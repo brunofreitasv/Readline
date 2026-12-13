@@ -57,24 +57,24 @@ export async function LinkedInPublicationPanel({ owner, version }: { owner: Owne
   const error = publication.current?.jobs.error_code;
   const canApprove = !publication.unresolved && (!status || status === 'failed' || status === 'cancelled');
   return (
-    <section aria-labelledby="linkedin-publication-title">
-      <h3 id="linkedin-publication-title">Publicação no LinkedIn</h3>
-      <p>Visibilidade pública · {version.locale.toUpperCase()}{connection.memberUrn ? ` · ${connection.memberUrn}` : ''}</p>
-      <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{preview}</pre>
-      {publication.current?.external_id && <p role="status">Publicado no LinkedIn. <code>{publication.current.external_id}</code></p>}
-      {publication.current?.manual_post_url && <p role="status">Publicação confirmada por você. <a href={publication.current.manual_post_url}>Ver publicação</a></p>}
+    <section className="studio-stack studio-panel-divider" aria-labelledby="linkedin-publication-title">
+      <h4 id="linkedin-publication-title">Publicação no LinkedIn</h4>
+      <p className="studio-meta">Visibilidade pública · {version.locale.toUpperCase()}{connection.memberUrn ? ` · ${connection.memberUrn}` : ''}</p>
+      <pre className="studio-inset studio-plain-preview">{preview}</pre>
+      {publication.current?.external_id && <p className="studio-feedback" role="status">Publicado no LinkedIn. <code>{publication.current.external_id}</code></p>}
+      {publication.current?.manual_post_url && <p className="studio-feedback" role="status">Publicação confirmada por você. <a href={publication.current.manual_post_url}>Ver publicação</a></p>}
       {publication.unresolved && (
         <>
-          <p role="status">O LinkedIn pode ter recebido o envio. Confira seu perfil e informe o link se a publicação estiver lá.</p>
+          <p className="studio-feedback" role="status">O LinkedIn pode ter recebido o envio. Confira seu perfil e informe o link se a publicação estiver lá.</p>
           <LinkedInConfirmationForm jobId={publication.unresolved.job_id} />
         </>
       )}
-      {(status === 'queued' || status === 'running') && <p role="status">Envio aprovado. Atualize a página para ver o resultado.</p>}
-      {status === 'failed' && <p role="status">{error === 'LINKEDIN_RECONNECT_REQUIRED'
+      {(status === 'queued' || status === 'running') && <p className="studio-feedback" role="status">Envio aprovado. Atualize a página para ver o resultado.</p>}
+      {status === 'failed' && <p className="studio-feedback" role="status">{error === 'LINKEDIN_RECONNECT_REQUIRED'
         ? 'Reconecte o LinkedIn no estúdio antes de aprovar de novo.' : 'O envio falhou.'}</p>}
-      {canApprove && (!configured ? <p>A publicação automática está indisponível. O resumo está disponível para exportação.</p>
-        : connection.status !== 'connected' || !connection.memberUrn ? <p><Link href="/studio">Conecte seu perfil no estúdio</Link> para publicar.</p>
-          : preview.length > LINKEDIN_TEXT_LIMIT ? <p>O resumo com o link deve ter até 3.000 caracteres.</p>
+      {canApprove && (!configured ? <p className="studio-feedback" role="status">A publicação automática está indisponível. O resumo está disponível para exportação.</p>
+        : connection.status !== 'connected' || !connection.memberUrn ? <p className="studio-feedback"><Link href="/studio">Conecte seu perfil no estúdio</Link> para publicar.</p>
+          : preview.length > LINKEDIN_TEXT_LIMIT ? <p className="studio-feedback" role="status">O resumo com o link deve ter até 3.000 caracteres.</p>
             : <LinkedInApproveButton versionId={version.id} hash={version.hash} memberUrn={connection.memberUrn} />)}
     </section>
   );
