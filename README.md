@@ -1,15 +1,24 @@
 # Readline
 
-Readline is a bilingual technical blog and a private editorial studio. Write in Markdown, review claims with AI and external sources, translate articles, and approve individual revisions before publishing.
+**Independent publishing for technical ideas.**
 
-- **Public blog:** `/pt` and `/en`, with RSS feeds and article pages. Only published revisions appear on the blog.
-- **Studio:** `/studio`, with Google sign-in. Edit your public profile and links at `/studio/settings`. Tag a published article `projeto` or `project` to feature it in your portfolio.
-- **Distribution:** After publishing on the blog, prepare versions for LinkedIn and Substack. Posting to LinkedIn requires a connected account and explicit approval. Publish to Substack manually after exporting.
-- **Private metrics:** `/studio/metrics` tracks estimated costs, budget, tokens, searches, and editorial activity.
+Readline gives engineers a home for the work worth writing about. Publish essays on software engineering and AI, share the projects behind them, and reach readers in English and Portuguese from one private editorial studio.
+
+## The reading experience
+
+- **A publication readers can follow.** Lead with a featured essay, help readers find the rest through a searchable archive, and offer an RSS feed in each language.
+- **A home for your work.** Give projects a dedicated index and share your background through an About page and a bilingual résumé.
+- **Built for long-form writing.** Give code samples, tables, and technical explanations room to breathe in light and dark themes.
+
+## The editorial studio
+
+- **Take a draft from idea to publication.** Write in Markdown, review claims against external sources, prepare a translation, and approve the revision you want readers to see.
+- **Take published work further.** Adapt an article for LinkedIn or export it for Substack. LinkedIn posting requires explicit approval. Substack publishing happens on Substack after export.
+- **Manage your publication in one place.** Set your publication name and bilingual homepage tagline, update your profile and links, publish both résumé languages together, and track editorial costs privately.
 
 ## Run locally
 
-Use Node.js **22.14 or later in the 22.x series, or 24.x**, and npm **10 or 11**. To run the app against a local database, also install Docker and the Supabase CLI.
+Use Node.js **22.14 or later in the 22.x series, or 24.x**, and npm **10 or 11**. Install Docker and the Supabase CLI to run the local database.
 
 ```sh
 git clone https://github.com/brunofreitasv/Readline.git
@@ -18,11 +27,11 @@ npm ci
 cp .env.example .env.local
 ```
 
-In PowerShell, use `Copy-Item .env.example .env.local`. Before running `npm run dev`, follow the [local setup guide](docs/operations/deployment.md#1-run-locally) to start Supabase, apply migrations, and configure keys. Open `http://localhost:3000/pt` for the blog. To access the studio, set up OAuth and provision the owner account.
+In PowerShell, use `Copy-Item .env.example .env.local` to copy the environment file. Follow the [local setup guide](docs/operations/deployment.md#1-run-locally) to start Supabase, apply migrations, and configure keys. Run `npm run dev`, then open the [English edition](http://localhost:3000/en) or the [Portuguese edition](http://localhost:3000/pt). Set up Google sign-in and provision the owner account to access `/studio`.
 
-## Test and deploy
+## Documentation
 
-- **Quick checks without Docker or external keys:** `npm run lint`, `npm run typecheck`, `npm test`, and `npm run test:sql`.
-- [Local testing](docs/operations/testing.md): integration tests, Playwright, and a manual publishing checklist.
-- [Setup and Vercel deployment](docs/operations/deployment.md): environment variables, OAuth, migrations, Preview and Production, and the worker.
-- [LinkedIn integration](docs/operations/integrations.md) · [Backup and restore](docs/operations/restore.md).
+- [Setup and deployment](docs/operations/deployment.md) covers OAuth, migrations, Vercel, and the worker.
+- [Local testing](docs/operations/testing.md) covers unit, SQL, integration, and browser checks.
+- [LinkedIn integration](docs/operations/integrations.md) covers account setup and publishing approval.
+- [Editorial backup and restore](docs/operations/restore.md) covers backup scope and recovery.

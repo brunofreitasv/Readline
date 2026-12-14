@@ -2,7 +2,7 @@ import type { NextConfig } from 'next';
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  experimental: { serverActions: { allowedOrigins: [] } },
+  experimental: { serverActions: { allowedOrigins: [], bodySizeLimit: '2mb' } },
 };
 
 export default nextConfig;

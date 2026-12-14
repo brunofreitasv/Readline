@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Revision } from '@/features/articles/types';
+import { jobStatusLabels } from '@/features/jobs/types';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import { REVIEW_LIMITS } from './contracts';
 import { cancelReviewAction, decideFindingAction, loadReviewAction, requestReviewAction } from './review-actions';
-import { safeEvidenceUrl } from './review';
+import { findingStatusLabels, safeEvidenceUrl } from './review';
 
 type Props = {
   revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
@@ -13,11 +14,6 @@ type Props = {
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 
-const jobLabels = {
-  queued: 'Em fila', running: 'Em andamento', succeeded: 'Concluída', failed: 'Falhou',
-  cancelled: 'Cancelada', uncertain: 'Resultado incerto',
-};
-const findingLabels = { supported: 'Com suporte', contradicted: 'Contradito', inconclusive: 'Inconclusivo' };
 const categoryLabels = { fact: 'Afirmação factual', experiment: 'Resultado experimental', opinion: 'Opinião' };
 const relationLabels = { supports: 'Apoio', challenges: 'Contraponto', qualifies: 'Ressalva' };
 
@@ -26,7 +22,7 @@ function findingLabel(finding: ReviewState['findings'][number]) {
       finding.evidence.some((source) => source.relation === 'challenges')) return 'Perspectivas divergentes';
   if (finding.category !== 'fact' && finding.status === 'supported') return 'Alinhamento com fontes consultadas';
   if (finding.category !== 'fact' && finding.status === 'contradicted') return 'Divergência com fontes consultadas';
-  return findingLabels[finding.status];
+  return findingStatusLabels[finding.status];
 }
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange }: Props) {
@@ -83,37 +79,49 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   }
 
   return <>
-    <section aria-labelledby="review-heading">
+    <section className="studio-panel" aria-labelledby="review-heading">
       <h2 id="review-heading">Revisão fundamentada</h2>
       <p>A revisão busca referências, contrapontos e ressalvas para até {REVIEW_LIMITS.claims} ideias ou afirmações.</p>
-      {state && !state.enabled && <p>Configure Gemini, Tavily e o orçamento para ativar a revisão com pesquisa.</p>}
-      <button type="button" disabled={busy || editorBusy || active || !state?.enabled} onClick={() => void perform(async () => {
-        const result = await requestReviewAction(revision.id);
-        if (!result.ok) throw new Error(result.code);
-      })}>Solicitar revisão</button>
-      {active && currentJob && <button type="button" disabled={busy}
-        onClick={() => void perform(() => cancelReviewAction(currentJob.id))}>Cancelar revisão</button>}
-      {state?.job && <p role="status">{jobLabels[state.job.status]} · {state.job.steps} etapas concluídas{state.job.errorCode ? ` (${state.job.errorCode})` : ''}</p>}
-      {message && <p role="status">{message}</p>}
-      {state?.findings.length ? <ol>{state.findings.map((finding) => <li key={finding.id}>
-        <p>{categoryLabels[finding.category]} · {findingLabel(finding)}</p>
-        {finding.quote && <blockquote>{finding.quote}</blockquote>}
-        {finding.explanation && <p>{finding.explanation}</p>}
-        {finding.suggestion && <p>Sugestão de substituição: {finding.suggestion}</p>}
-        {finding.evidence.length > 0 && <ul>{finding.evidence.map((source) => {
-          const url = safeEvidenceUrl(source.url);
-          return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>{' '}
-            <time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString('pt-BR')}</time>
-            {source.relation && <p>{relationLabels[source.relation]}</p>}
-            {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
-          </li>;
-        })}</ul>}
-        {finding.decision ? <p>{finding.decision === 'accepted' ? 'Sugestão aceita' : 'Apontamento recusado'}</p> : <>
-          {finding.suggestion && <button type="button" disabled={busy || editorBusy}
-            onClick={() => void decide(finding.id, 'accepted')}>Aceitar sugestão</button>}
-          <button type="button" disabled={busy} onClick={() => void decide(finding.id, 'rejected')}>Recusar apontamento</button>
-        </>}
-      </li>)}</ol> : null}
+      {state && !state.enabled && <p className="studio-feedback" role="status">Configure Gemini, Tavily e o orçamento para ativar a revisão com pesquisa.</p>}
+      <div className="studio-actions">
+        <button className="studio-button studio-button--primary" type="button" disabled={busy || editorBusy || active || !state?.enabled} onClick={() => void perform(async () => {
+          const result = await requestReviewAction(revision.id);
+          if (!result.ok) throw new Error(result.code);
+        })}>Solicitar revisão</button>
+        {active && currentJob && <button className="studio-button" type="button" disabled={busy}
+          onClick={() => void perform(() => cancelReviewAction(currentJob.id))}>Cancelar revisão</button>}
+      </div>
+      {state?.job && <p className="studio-feedback" role="status">{jobStatusLabels[state.job.status]} · {state.job.steps} etapas concluídas{state.job.errorCode ? ` (${state.job.errorCode})` : ''}</p>}
+      {message && <p className="studio-feedback" role="status">{message}</p>}
+      {state?.findings.length ? <div className="studio-stack studio-panel-divider">
+        <h3>Apontamentos</h3>
+        <ol className="studio-findings">
+          {state.findings.map((finding) => <li key={finding.id}>
+            <div className="studio-stack">
+              <p>{categoryLabels[finding.category]} · {findingLabel(finding)}</p>
+              {finding.quote && <blockquote>{finding.quote}</blockquote>}
+              {finding.explanation && <p>{finding.explanation}</p>}
+              {finding.suggestion && <p>Sugestão de substituição: {finding.suggestion}</p>}
+              {finding.evidence.length > 0 && <div className="studio-stack">
+                <h4>Fontes</h4>
+                <ul className="studio-sources">{finding.evidence.map((source) => {
+                  const url = safeEvidenceUrl(source.url);
+                  return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>{' '}
+                    <time className="studio-meta" dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString('pt-BR')}</time>
+                    {source.relation && <p>{relationLabels[source.relation]}</p>}
+                    {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
+                  </li>;
+                })}</ul>
+              </div>}
+              {finding.decision ? <p className="studio-feedback" role="status">{finding.decision === 'accepted' ? 'Sugestão aceita' : 'Apontamento recusado'}</p> : <div className="studio-actions">
+                {finding.suggestion && <button className="studio-button studio-button--primary" type="button" disabled={busy || editorBusy}
+                  onClick={() => void decide(finding.id, 'accepted')}>Aceitar sugestão</button>}
+                <button className="studio-button" type="button" disabled={busy} onClick={() => void decide(finding.id, 'rejected')}>Recusar apontamento</button>
+              </div>}
+            </div>
+          </li>)}
+        </ol>
+      </div> : null}
     </section>
     {state?.preview && !editorBusy && <ApprovalPanel preview={state.preview} />}
   </>;

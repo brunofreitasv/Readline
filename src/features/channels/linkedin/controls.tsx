@@ -25,9 +25,9 @@ export function LinkedInApproveButton({ versionId, hash, memberUrn }: { versionI
     return error ? approvalMessages[error] ?? 'Não foi possível aprovar o envio.' : 'Aprovação registrada.';
   }, '');
   return (
-    <form action={action}>
-      <button type="submit" disabled={pending}>Aprovar e publicar no LinkedIn</button>
-      {message && <p role="status">{message}</p>}
+    <form className="studio-stack" action={action}>
+      <button className="studio-button studio-button--primary" type="submit" disabled={pending}>Aprovar e publicar no LinkedIn</button>
+      {message && <p className="studio-feedback" role="status">{message}</p>}
     </form>
   );
 }
@@ -41,10 +41,10 @@ export function LinkedInConfirmationForm({ jobId }: { jobId: string }) {
       error ? 'Não foi possível registrar a confirmação.' : 'Publicação confirmada por você.';
   }, '');
   return (
-    <form action={action}>
-      <label>URL da publicação no LinkedIn <input type="url" name="url" required maxLength={2000} /></label>
-      <button type="submit" disabled={pending}>Confirmar publicação manualmente</button>
-      {message && <p role="status">{message}</p>}
+    <form className="studio-stack" action={action}>
+      <label className="studio-field">URL da publicação no LinkedIn <input className="studio-control" type="url" name="url" required maxLength={2000} /></label>
+      <button className="studio-button" type="submit" disabled={pending}>Confirmar publicação manualmente</button>
+      {message && <p className="studio-feedback" role="status">{message}</p>}
     </form>
   );
 }

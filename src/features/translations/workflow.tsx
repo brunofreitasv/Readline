@@ -64,7 +64,8 @@ export function TranslationWorkflow({ source, editorBusy, onDirtyChange }: {
     }
   }
 
-  return <>
+  return <section className="studio-panel" aria-labelledby="translation-heading">
+    <h2 id="translation-heading">Português → Inglês</h2>
     <TranslationPanel source={source} translation={draft} currentPtId={source.id}
       generating={active} disabled={working || changed || editorBusy}
       editingDisabled={working || active || editorBusy}
@@ -75,14 +76,14 @@ export function TranslationWorkflow({ source, editorBusy, onDirtyChange }: {
         setChanged(true);
         onDirtyChange(true);
       }} />
-    {changed && <div>
-      <button type="button" disabled={working || active} onClick={() => void save()}>Salvar versão em inglês</button>{' '}
-      <button type="button" disabled={working || active} onClick={() => {
+    {changed && <div className="studio-actions studio-panel-divider">
+      <button className="studio-button studio-button--primary" type="button" disabled={working || active} onClick={() => void save()}>Salvar versão em inglês</button>
+      <button className="studio-button studio-button--danger" type="button" disabled={working || active} onClick={() => {
         if (!window.confirm('Descartar as alterações da tradução?')) return;
         setChanged(false);
         onDirtyChange(false);
       }}>Descartar alterações</button>
     </div>}
-    {message && <p role="status">{message}</p>}
-  </>;
+    {message && <p className="studio-feedback" role="status">{message}</p>}
+  </section>;
 }

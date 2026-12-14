@@ -1,6 +1,6 @@
 # Editorial backup and restore
 
-The backup includes articles, revisions, PT/EN translation links, approved blog snapshots, and the public profile. It includes private drafts: store it in private, encrypted storage. Credentials, jobs, review results, and distribution records are not part of this backup.
+The backup includes articles, revisions, PT/EN translation links, approved blog snapshots, and the public profile. It includes private drafts: store it in private, encrypted storage. The backup excludes credentials, jobs, review results, distribution records, résumé drafts, and résumé releases.
 
 Use PostgreSQL client tools compatible with the server. Set `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, and the PostgreSQL password file for the source database. In PowerShell, create the archive with `./scripts/backup.ps1 -Archive editorial.dump`.
 

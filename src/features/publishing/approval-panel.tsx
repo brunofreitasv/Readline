@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { findingStatusLabels } from '@/features/ai/review';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
 
@@ -41,39 +42,41 @@ export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
   }
 
   return (
-    <section aria-labelledby="publication-preview-title">
+    <section className="studio-panel" aria-labelledby="publication-preview-title">
       <h2 id="publication-preview-title">Prévia exata da publicação</h2>
-      <p>Idioma: {preview.locale.toUpperCase()} · URL: /{preview.locale}/{preview.locale === 'pt' ? 'artigos' : 'articles'}/{preview.slug}</p>
-      <article>
-        <h3>{preview.title}</h3>
+      <p className="studio-meta">Idioma: {preview.locale.toUpperCase()} · URL: /{preview.locale}/{preview.locale === 'pt' ? 'artigos' : 'articles'}/{preview.slug}</p>
+      <article className="studio-inset">
+        <h3 lang={preview.locale}>{preview.title}</h3>
         <p>Tags: {preview.tags.length ? preview.tags.join(', ') : 'nenhuma'}</p>
-        <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{preview.body}</pre>
+        <pre className="studio-plain-preview" lang={preview.locale}>{preview.body}</pre>
       </article>
       {preview.findings.length > 0 && (
-        <fieldset>
+        <fieldset className="studio-checklist">
           <legend>Reconheça cada apontamento antes de publicar</legend>
           {preview.findings.map((finding) => (
-            <label key={finding.id} style={{ display: 'block', marginBlock: '0.75rem' }}>
+            <label key={finding.id} className="studio-check">
               <input
                 type="checkbox"
                 checked={acknowledged.includes(finding.id)}
                 onChange={(event) => setAcknowledged((current) => event.target.checked
                   ? [...current, finding.id]
                   : current.filter((id) => id !== finding.id))}
-              />{' '}
-              Reconheço o apontamento {finding.status} ({finding.id})
+              />
+              <span>Reconheço o apontamento {findingStatusLabels[finding.status].toLocaleLowerCase('pt-BR')} ({finding.id})</span>
             </label>
           ))}
         </fieldset>
       )}
-      <button type="button" disabled={busy || !allAcknowledged} onClick={publish}>
-        {busy ? 'Publicando…' : 'Aprovar e publicar no blog'}
-      </button>
-      <p role="status" aria-live="polite">{message}</p>
-      {publishedRevision && <p>
-        <a href={`/studio/distribution/${publishedRevision}`}>Preparar LinkedIn e Substack</a>{' '}
-        <button type="button" disabled={busy} onClick={() => void withdraw()}>Retirar do blog</button>
-      </p>}
+      <div className="studio-actions studio-panel-divider">
+        <button className="studio-button studio-button--primary" type="button" disabled={busy || !allAcknowledged} onClick={publish}>
+          {busy ? 'Publicando…' : 'Aprovar e publicar no blog'}
+        </button>
+        {publishedRevision && <>
+          <a className="studio-button" href={`/studio/distribution/${publishedRevision}`}>Preparar LinkedIn e Substack</a>
+          <button className="studio-button studio-button--danger" type="button" disabled={busy} onClick={() => void withdraw()}>Retirar do blog</button>
+        </>}
+      </div>
+      <p className="studio-feedback" role="status" aria-live="polite">{message}</p>
     </section>
   );
 }

@@ -1,5 +1,9 @@
 import type { Finding, Usage } from './contracts';
 
+export const findingStatusLabels = {
+  supported: 'Com suporte', contradicted: 'Contradito', inconclusive: 'Inconclusivo',
+} satisfies Record<Finding['status'], string>;
+
 export type ReviewCheckpoint = {
   findings: Finding[];
   nextFinding: number;

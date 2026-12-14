@@ -1,0 +1,11 @@
+.resume-content { overflow-wrap: anywhere; }
+.resume-content .resume-summary { margin-top: 0; white-space: pre-wrap; font-size: 1.12rem; }
+.resume-content section { margin-top: 2rem; border-top: 1px solid #d7ddd1; padding-top: 1rem; }
+.resume-content h2 { margin: 0 0 1rem; }
+.resume-content h3 { margin: 0; line-height: 1.28; }
+.resume-entries, .resume-skills { list-style: none; padding: 0; margin: 0; }
+.resume-entries > li + li { margin-top: 1.25rem; }
+.resume-entries p { margin: .18rem 0; }
+.resume-entries .resume-dates { font-size: .9rem; color: #536158; }
+.resume-skills { display: flex; flex-wrap: wrap; gap: .4rem; padding-top: .35rem; }
+.resume-skills > li { padding: .15rem .55rem; border-radius: .45rem; background: #f0f3eb; }

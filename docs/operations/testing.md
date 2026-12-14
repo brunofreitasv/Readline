@@ -88,7 +88,13 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-If system libraries are missing on Linux, see [Playwright's system dependency guide](https://playwright.dev/docs/browsers#install-system-dependencies). The configuration starts or reuses a local server on port 3000. The test opens `/pt`, checks navigation, and verifies that a probe slug is absent from the article route, RSS feed, and sitemap. It **does not** create a real draft or test the signed-in studio. Use the manual checklist for the full workflow.
+If system libraries are missing on Linux, see [Playwright's system dependency guide](https://playwright.dev/docs/browsers#install-system-dependencies). The configuration starts or reuses a local server on port 3000. The suite checks public navigation in both languages, theme switching, and the absence of an unpublished probe from the article route, feeds, and sitemap. To run the tests that seed publications or profile data, export the local Supabase URL and keys, including `SUPABASE_SERVICE_ROLE_KEY`, and provision a test owner. Use the manual checklist for the signed-in publishing workflow.
+
+### Authenticated Studio browser checks
+
+Use a disposable local Supabase stack and two confirmed local email/password users. Add only the owner user's UUID to `public.owners`; the second account must remain a non-owner. Configure `.env.local` with the local `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY`, and set `TEST_OWNER_EMAIL`, `TEST_OWNER_PASSWORD`, `TEST_OTHER_EMAIL`, and `TEST_OTHER_PASSWORD`. Use disposable local keys and accounts, never production credentials. Keep the worker stopped while checking the studio.
+
+For visual review, sign in as the owner and inspect all eight screens: Login, Articles, Article editor, Curriculum, Metrics, Settings, Distribution, and public article preview. Check each screen at 1440×900, 768×1024, and 390×844 in both light and dark themes. Confirm content fits the viewport, controls remain usable, navigation and dialogs are visible, and there is no horizontal overflow or clipped content.
 
 ## Manual smoke test
 
@@ -98,6 +104,7 @@ If system libraries are missing on Linux, see [Playwright's system dependency gu
 4. Approve and publish the test article. As an anonymous visitor, verify the title and content, the language switch after publishing both versions, and the entries in the corresponding feeds. Save a new revision without approving it and verify that the previously published version stays live. Generate a channel adaptation from the published revision.
 5. Download and check the Substack export without publishing it. To test LinkedIn OAuth in staging, connect an authorized account and check the studio connection status. Do not confirm a real send during this smoke test.
 6. Withdraw the test publication and verify that its URL and listings no longer expose it.
+7. Follow the [résumé publishing smoke test](deployment.md#6-verify-résumé-publishing) to verify the bilingual release in staging.
 
 ### Run the worker locally
 

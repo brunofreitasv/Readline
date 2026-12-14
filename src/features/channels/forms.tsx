@@ -2,6 +2,7 @@
 
 import { useActionState, useState } from 'react';
 import type { AdaptationChannel } from '@/features/ai/contracts';
+import type { Locale } from '@/features/articles/types';
 import { editChannelDraftAction, recordManualPublicationAction, requestAdaptationAction } from './actions';
 
 type Feedback = { kind: 'success' | 'error'; text: string };
@@ -19,7 +20,7 @@ function failure(code: string, fallback: string): Feedback {
 }
 
 function FormFeedback({ value }: { value: Feedback | null }) {
-  return value && <p role={value.kind === 'error' ? 'alert' : 'status'}>{value.text}</p>;
+  return value && <p className="studio-feedback" role={value.kind === 'error' ? 'alert' : 'status'}>{value.text}</p>;
 }
 
 export function ChannelGenerationForm({ revisionId, channel, disabled }: {
@@ -34,14 +35,14 @@ export function ChannelGenerationForm({ revisionId, channel, disabled }: {
       return failure('', 'Não foi possível colocar o rascunho na fila.');
     }
   }, null);
-  return <form action={action}>
-    <button type="submit" disabled={pending || disabled}>{pending ? 'Solicitando…'
+  return <form className="studio-stack" action={action}>
+    <button className="studio-button studio-button--primary" type="submit" disabled={pending || disabled}>{pending ? 'Solicitando…'
       : `Gerar rascunho para ${channel === 'linkedin' ? 'LinkedIn' : 'Substack'}`}</button>
     <FormFeedback value={feedback} />
   </form>;
 }
 
-export function ChannelDraftForm({ versionId, initialBody }: { versionId: string; initialBody: string }) {
+export function ChannelDraftForm({ versionId, initialBody, locale }: { versionId: string; initialBody: string; locale: Locale }) {
   const [body, setBody] = useState(initialBody);
   const [feedback, action, pending] = useActionState<Feedback | null, FormData>(async (_previous, form) => {
     const fallback = 'Não foi possível salvar. Seu texto continua neste campo.';
@@ -54,10 +55,10 @@ export function ChannelDraftForm({ versionId, initialBody }: { versionId: string
       return failure('', fallback);
     }
   }, null);
-  return <form action={action}>
-    <label>Editar rascunho <textarea name="body" value={body} onChange={(event) => setBody(event.target.value)}
+  return <form className="studio-stack" action={action}>
+    <label className="studio-field">Editar rascunho <textarea className="studio-control studio-control--code" name="body" lang={locale} value={body} onChange={(event) => setBody(event.target.value)}
       maxLength={100000} rows={10} required readOnly={pending} /></label>
-    <button type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Salvar nova versão'}</button>
+    <button className="studio-button studio-button--primary" type="submit" disabled={pending}>{pending ? 'Salvando…' : 'Salvar nova versão'}</button>
     <FormFeedback value={feedback} />
   </form>;
 }
@@ -73,10 +74,10 @@ export function ManualPublicationForm({ versionId }: { versionId: string }) {
       return failure('', 'Não foi possível registrar a publicação.');
     }
   }, null);
-  return <form action={action}>
-    <label>URL publicada <input type="url" name="url" value={url} onChange={(event) => setUrl(event.target.value)}
+  return <form className="studio-stack studio-panel-divider" action={action}>
+    <label className="studio-field">URL publicada <input className="studio-control" type="url" name="url" value={url} onChange={(event) => setUrl(event.target.value)}
       required placeholder="https://..." readOnly={pending} /></label>
-    <button type="submit" disabled={pending}>{pending ? 'Registrando…' : 'Registrar publicação manual'}</button>
+    <button className="studio-button" type="submit" disabled={pending}>{pending ? 'Registrando…' : 'Registrar publicação manual'}</button>
     <FormFeedback value={feedback} />
   </form>;
 }
