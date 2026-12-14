@@ -86,6 +86,6 @@ The function declares `maxDuration = 60`. Check the [Vercel function limits](htt
 
 ## 6. Verify résumé publishing
 
-Apply `0011_professional_blog.sql` before deploying the public redesign. The migration generates summaries for existing article publications and adds private résumé drafts and public releases.
+Apply `0011_professional_blog.sql` before deploying the public redesign. The migration generates summaries for existing article publications and adds private résumé drafts and public releases. Apply `0012_site_identity.sql` before deploying the editable site identity. It keeps the current wordmark, browser title suffix, and bilingual homepage slogans as defaults.
 
 In staging, sign in as the owner and open `/studio/resume`. Save a draft in Portuguese and English, preview both versions, and confirm the English review. Publish and verify `/pt/resume` and `/en/resume` in a private browsing window. Edit and discard a later draft and verify that the published release stays visible. Withdraw the release and confirm that both pages show the unavailable state and disappear from the sitemap. Confirm that a signed-in account without owner access cannot open the editor.

@@ -14,7 +14,7 @@ Readline gives engineers a home for the work worth writing about. Publish essays
 
 - **Take a draft from idea to publication.** Write in Markdown, review claims against external sources, prepare a translation, and approve the revision you want readers to see.
 - **Take published work further.** Adapt an article for LinkedIn or export it for Substack. LinkedIn posting requires explicit approval. Substack publishing happens on Substack after export.
-- **Manage your publication in one place.** Update your profile and links, preview and publish both résumé languages together, and track estimated editorial costs privately.
+- **Manage your publication in one place.** Set your publication name and bilingual homepage tagline, update your profile and links, publish both résumé languages together, and track editorial costs privately.
 
 ## Run locally
 
