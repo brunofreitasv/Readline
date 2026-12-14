@@ -100,11 +100,13 @@ test('owner edits site identity without losing profile settings', async ({ page,
 test('site identity settings fit desktop, tablet, and mobile in both color schemes', async ({ page, context, baseURL }) => {
   test.skip(!process.env.TEST_OWNER_EMAIL, 'Requires the isolated local owner account');
   await signInStudio(context, baseURL!, 'owner');
-  for (const width of [1440, 768, 390]) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width, height] of [[1440, 900], [768, 1024], [390, 844]]) {
+    await page.setViewportSize({ width, height });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto('/studio/settings');
+      await expect(page.locator('.studio-surface')).toHaveCSS('background-color',
+        scheme === 'dark' ? 'rgb(23, 23, 25)' : 'rgb(250, 250, 248)');
       const identity = page.locator('form[aria-labelledby="settings-identity"]');
       for (const label of ['Título do site', 'Nome na aba do navegador', 'Slogan em português', 'Slogan em inglês']) {
         await expect(identity.getByLabel(label)).toBeVisible();
