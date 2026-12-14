@@ -23,7 +23,7 @@ describe('article revisions (local Supabase)', () => {
   });
 
   it('preserves_conflicting_edits', async () => {
-    const initial = await saveRevision(owner, { articleId: '', locale: 'pt', title: 'Primeiro', slug: `teste-${crypto.randomUUID()}`, body: 'Base', tags: [], sourcePtRevisionId: null }, null);
+    const initial = await saveRevision(owner, { articleId: '', locale: 'pt', title: 'Primeiro', slug: `teste-${crypto.randomUUID()}`, body: 'Base', tags: [], sourceRevisionId: null }, null);
     articleId = initial.articleId;
     const savedA = await saveRevision(owner, { ...initial, title: 'A' }, initial.id);
     await expect(saveRevision(owner, { ...initial, title: 'B' }, initial.id)).rejects.toMatchObject({ code: 'CONFLICT' });

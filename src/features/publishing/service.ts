@@ -4,9 +4,10 @@ import type { Locale, Revision } from '@/features/articles/types';
 import type { Owner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
 
-export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 'title' | 'slug' | 'body' | 'tags' | 'hash' | 'sourcePtRevisionId'> & {
+export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 'title' | 'slug' | 'body' | 'tags' | 'hash' | 'sourceRevisionId'> & {
   findings: Array<{ id: string; status: 'supported' | 'contradicted' | 'inconclusive' }>;
   publishedRevisionId: string | null;
+  pairReviewed: boolean;
 };
 
 export class PublicationError extends Error {
@@ -15,7 +16,7 @@ export class PublicationError extends Error {
 
 function raise(error: { message?: string; code?: string }): never {
   const message = error.message ?? '';
-  const code = ['STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'NOT_FOUND', 'INVALID_LOCALE'].find((value) => message.includes(value))
+  const code = ['STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'REVIEW_REQUIRED', 'NOT_FOUND', 'INVALID_LOCALE'].find((value) => message.includes(value))
     ?? (error.code === '42501' ? 'UNAUTHORIZED' : 'PUBLICATION_FAILED');
   throw new PublicationError(code);
 }
@@ -23,7 +24,7 @@ function raise(error: { message?: string; code?: string }): never {
 export async function getPublicationPreview(owner: Owner, revisionId: string): Promise<PublicationPreview> {
   const supabase = await createClient();
   const { data: revision, error: revisionError } = await supabase.from('article_revisions')
-    .select('id,article_id,locale,title,slug,body,tags,hash,source_pt_revision_id')
+    .select('id,article_id,locale,title,slug,body,tags,hash,source_revision_id')
     .eq('id', revisionId).single();
   if (revisionError || !revision) raise(revisionError ?? { message: 'NOT_FOUND' });
   const { data: article, error: articleError } = await supabase.from('articles')
@@ -38,7 +39,14 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   const { data: publication, error: publicationError } = await supabase.from('publications').select('revision_id')
     .eq('article_id', revision.article_id).eq('locale', revision.locale).is('withdrawn_at', null).maybeSingle();
   if (publicationError) raise(publicationError);
+  const sourceId = revision.source_revision_id ?? revisionId;
+  const { data: pair, error: pairError } = await supabase.rpc('read_article_preparation', {
+    p_article_id: revision.article_id, p_source_revision_id: sourceId,
+  });
+  if (pairError && !pairError.message.includes('STALE_TRANSLATION')) raise(pairError);
+  const pairReviewed = pair?.reviewed === true && (sourceId === revisionId || pair.target?.id === revisionId);
   return {
+    pairReviewed,
     id: revision.id,
     articleId: revision.article_id,
     locale: revision.locale as Locale,
@@ -47,7 +55,7 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     body: revision.body,
     tags: revision.tags,
     hash: revision.hash,
-    sourcePtRevisionId: revision.source_pt_revision_id,
+    sourceRevisionId: revision.source_revision_id,
     findings: (findings ?? []) as PublicationPreview['findings'],
     publishedRevisionId: publication?.revision_id ?? null,
   };

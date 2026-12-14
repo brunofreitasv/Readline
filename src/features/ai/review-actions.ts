@@ -1,8 +1,8 @@
 'use server';
 
-import { createHash } from 'node:crypto';
 import { requireOwner } from '@/features/auth/owner';
-import { getCurrentRevision } from '@/features/articles/repository';
+import { ArticleError, getArticleSourceLocale, getCurrentRevision, revisionHash, validateTargetRevision } from '@/features/articles/repository';
+import { TranslationError } from '@/features/translations/integrity';
 import type { Revision } from '@/features/articles/types';
 import { getPublicationPreview } from '@/features/publishing/service';
 import { cancelJob, enqueue, latestJob } from '@/features/jobs/queue';
@@ -56,7 +56,7 @@ export async function decideFindingAction(id: string, decision: 'accepted' | 're
   let newHash: string | undefined;
   let current: Revision | null = null;
   if (decision === 'accepted') {
-    const { data: finding } = await client.from('review_findings').select('revision_id,quote,suggestion,article_revisions(article_id,locale)')
+    const { data: finding } = await client.from('review_findings').select('revision_id,quote,suggestion,article_revisions!review_findings_revision_id_fkey(article_id,locale)')
       .eq('id', id).maybeSingle();
     const source = finding?.article_revisions as unknown as { article_id: string; locale: Revision['locale'] } | null;
     if (!finding?.suggestion || !source) return { ok: false as const, code: 'NOT_FOUND' };
@@ -68,13 +68,27 @@ export async function decideFindingAction(id: string, decision: 'accepted' | 're
       return { ok: false as const, code: 'AMBIGUOUS_QUOTE' };
     }
     if (newBody.length > 100000) return { ok: false as const, code: 'INPUT_TOO_LARGE' };
-    newHash = createHash('sha256').update(JSON.stringify({ articleId: current.articleId, locale: current.locale,
-      title: current.title, slug: current.slug, body: newBody, tags: current.tags, sourcePtRevisionId: current.sourcePtRevisionId })).digest('hex');
+    const update = { ...current, body: newBody };
+    try {
+      // Also detect unlinked legacy targets; only the current original may edit
+      // its own facts independently of the other locale.
+      const sourceLocale = await getArticleSourceLocale(owner, current.articleId);
+      if (current.locale !== sourceLocale) await validateTargetRevision(owner, update, sourceLocale);
+    } catch (error) {
+      if (error instanceof TranslationError && error.code === 'TRANSLATION_INTEGRITY') {
+        return { ok: false as const, code: 'TRANSLATION_INTEGRITY' };
+      }
+      if (error instanceof ArticleError && error.code === 'INVALID_TRANSLATION_SOURCE') {
+        return { ok: false as const, code: 'STALE' };
+      }
+      return { ok: false as const, code: 'DECISION_FAILED' };
+    }
+    newHash = revisionHash(update);
   }
   const { data, error } = await client.rpc('decide_review_finding', {
     p_finding_id: id, p_decision: decision, p_new_body: newBody ?? null, p_new_hash: newHash ?? null,
   });
-  if (error) return { ok: false as const, code: error.message === 'CONFLICT' ? 'STALE' : 'DECISION_FAILED' };
+  if (error) return { ok: false as const, code: ['CONFLICT', 'INVALID_TRANSLATION_SOURCE'].includes(error.message) ? 'STALE' : 'DECISION_FAILED' };
   if (current && data && newBody !== undefined && newHash) {
     const { data: saved } = await client.from('article_revisions').select('created_at').eq('id', data).single();
     if (!saved) return { ok: false as const, code: 'REVISION_RELOAD_FAILED' };

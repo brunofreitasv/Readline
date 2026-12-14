@@ -12,9 +12,17 @@ Readline gives engineers a home for the work worth writing about. Publish essays
 
 ## The editorial studio
 
-- **Take a draft from idea to publication.** Write in Markdown, review claims against external sources, prepare a translation, and approve the revision you want readers to see.
+- **Take a draft from idea to publication.** Write in Markdown in Portuguese or English, review claims against external sources, prepare the translation when ready, review both versions, and explicitly approve each revision you want readers to see. To change a translation’s URL deliberately, switch to that language in the editor and choose **Alterar endereço da tradução**. The change stays in the draft until you review the exact pair and publish that edition.
 - **Take published work further.** Adapt an article for LinkedIn or export it for Substack. LinkedIn posting requires explicit approval. Substack publishing happens on Substack after export.
-- **Manage your publication in one place.** Set your publication name and bilingual homepage tagline, update your profile and links, publish both résumé languages together, and track editorial costs privately.
+- **Manage your publication in one place.** Write your homepage tagline, profile, and résumé in either language. Prepare the translation on demand, review both versions, and publish them together. You can publish changes to the publication name or links separately when the bilingual copy is unchanged.
+
+Choose an original language per item. **Preparar publicação** is when Gemini
+can generate a private draft; saving, reloading, or preparing an unchanged
+current pair does not trigger another translation. Review the exact two
+versions before publishing. The résumé publishes both together; the profile
+and site identity publish independently. If translation fails or the monthly
+budget is exhausted, edit the other language manually or retry when available.
+Gemini usage is metered; the app budget is not a provider billing cap.
 
 ## Run locally
 
@@ -34,4 +42,5 @@ In PowerShell, use `Copy-Item .env.example .env.local` to copy the environment f
 - [Setup and deployment](docs/operations/deployment.md) covers OAuth, migrations, Vercel, and the worker.
 - [Local testing](docs/operations/testing.md) covers unit, SQL, integration, and browser checks.
 - [LinkedIn integration](docs/operations/integrations.md) covers account setup and publishing approval.
+- [Bilingual authoring release evidence](docs/security/bilingual-authoring-validation.md) separates passing local checks from outstanding release gates.
 - [Editorial backup and restore](docs/operations/restore.md) covers backup scope and recovery.

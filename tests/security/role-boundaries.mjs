@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createChunks } from '@supabase/ssr';
 import { articleId, channelVersionId, privateMarker, publicMarker, revisionId } from './mock-auth.mjs';
 import { assertLocation, cookieHeader, request } from './http-fixture.mjs';
@@ -21,18 +22,29 @@ export async function checkRoleBoundaries(app, ownerJar) {
     ['POST', '/api/linkedin/connect', 303],
   ];
   const owner = { Cookie: cookieHeader(ownerJar) };
-  let profileAction;
+  const manifest = JSON.parse(readFileSync(new URL('../../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
+  const protectedActions = [
+    ['/studio/settings', 'src/features/settings/draft-actions.ts', 'updateSettingsDraft',
+      ['identity', 'prepare', 0]],
+    ['/studio/settings', 'src/features/settings/draft-actions.ts', 'updateSettingsDraft',
+      ['profile', 'save_shared', 0, { content: { github_url: '', linkedin_url: '' } }]],
+    ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume', ['prepare', 0]],
+    ['/studio/articles/' + articleId, 'src/features/translations/actions.ts', 'requestTranslationAction',
+      [revisionId, null, false]],
+  ].map(([path, file, name, args]) => {
+    const action = Object.entries(manifest.node).find(([, reference]) =>
+      reference.filename === file && reference.exportedName === name)?.[0];
+    assert.ok(action, 'Expected compiled owner action: ' + name);
+    return { path, name, action, args };
+  });
   for (const path of studioPaths) {
     const response = await request(path, { headers: owner });
     assert.equal(response.status, 200, path);
     assert.match(response.headers.get('cache-control') ?? '', /no-store/, path);
     const body = await response.text();
     assert.match(body, /<button\b[^>]*>\s*Sair\s*<\/button>/i, path);
-    if (path === '/studio/settings') {
-      profileAction = body.match(/<form\b[^>]*aria-labelledby="settings-profile"[^>]*>[\s\S]*?<input\b[^>]*\bname="(\$ACTION_ID_[^"]+)"/)?.[1];
-    }
+    if (path === '/studio/settings') assert.ok(body.includes('Perfil público'), 'Expected the owner settings screen');
   }
-  assert.ok(profileAction, 'Expected the rendered profile save form');
   for (const [method, path, status] of apiPaths) {
     const response = await request(path, { method, headers: owner });
     assert.equal(response.status, status, path);
@@ -56,16 +68,22 @@ export async function checkRoleBoundaries(app, ownerJar) {
       assert.ok(!(await response.text()).includes(privateMarker), label + ' ' + path);
     }
 
-    const form = new FormData();
-    form.set(profileAction, '');
-    for (const [name, value] of Object.entries({
-      title_pt: 'Perfil de teste', title_en: 'Fixture profile', bio_pt: '', bio_en: '', github_url: '', linkedin_url: '',
-    })) form.set(name, value);
-    const save = await request('/studio/settings', {
-      method: 'POST', headers: { ...headers, Origin: app.appOrigin }, body: form,
-    });
-    assert.equal(save.status, 303, label + ' protected profile save');
-    assertLocation(save, destination);
+    for (const { path, name, action, args } of protectedActions) {
+      const save = await request(path, {
+        method: 'POST', headers: { ...headers, Origin: app.appOrigin, 'Next-Action': action, 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify(args),
+      });
+      const actionRedirect = save.headers.get('x-action-redirect');
+      // Hydrated Server Actions may return the redirect in Flight metadata.
+      const context = label + ' ' + name;
+      if (actionRedirect) {
+        assert.ok([200, 303].includes(save.status), context);
+        assert.equal(actionRedirect.split(';')[0], destination, context);
+      } else {
+        assert.equal(save.status, 303, context);
+        assertLocation(save, destination);
+      }
+    }
 
     const events = app.fixture.events().slice(before);
     assert.ok(events.every(({ path }) => !path.startsWith('/rest/v1/') || path === '/rest/v1/owners'),
@@ -91,5 +109,10 @@ export async function checkRoleBoundaries(app, ownerJar) {
   const unpublished = await request('/pt/artigos/fixture-private');
   assert.equal(unpublished.status, 404);
   assert.ok(!(await unpublished.text()).includes(privateMarker));
-  console.log('PASS: 4 identities × 7 Studio routes and 3 protected APIs; 3 denied profile saves, 2 denied worker requests, 2 public snapshot checks');
+  for (const path of ['/pt', '/en', '/pt/blog', '/en/blog', '/pt/rss.xml', '/en/rss.xml', '/sitemap.xml']) {
+    const response = await request(path);
+    assert.equal(response.status, 200, path);
+    assert.ok(!(await response.text()).includes(privateMarker), path);
+  }
+  console.log('PASS: 4 identities × 7 Studio routes and 3 protected APIs; 12 denied prepare/save actions, 2 denied worker requests, 9 public draft-exclusion checks');
 }

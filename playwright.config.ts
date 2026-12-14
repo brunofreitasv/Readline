@@ -21,6 +21,7 @@ export default defineConfig(isolatedStudio ? {
   },
 } : {
   testDir: './tests/e2e',
+  workers: 1, // Studio tests share the disposable database and job queue.
   testIgnore: '**/security-headers.spec.ts',
   use: { baseURL: 'http://127.0.0.1:3000' },
   webServer: {

@@ -136,12 +136,14 @@ test.describe('owner Studio shell', () => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto('/studio/settings');
     const main = page.getByRole('main');
-    const name = main.getByRole('textbox', { name: 'Nome em português' });
+    const profile = main.getByRole('region', { name: 'Perfil público' });
+    const name = profile.getByRole('group', { name: /^Original ·/ }).getByRole('textbox', { name: 'Nome' });
     await expect(name).toHaveCSS('background-color', 'rgb(32, 32, 35)');
     await expect(name).toHaveCSS('color', 'rgb(244, 244, 245)');
-    await expect(main.getByRole('group', { name: 'Perfil em inglês' }).getByRole('textbox', { name: 'Sobre em inglês' })).toBeVisible();
-    await expect(main.getByRole('group', { name: 'Links públicos' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
-    await expect(main.getByRole('button', { name: 'Salvar perfil público' })).toHaveClass(/studio-button--primary/);
+    await profile.getByRole('button', { name: 'Editar tradução manualmente' }).click();
+    await expect(profile.getByRole('group', { name: /^Tradução ·/ }).getByRole('textbox', { name: 'Sobre' })).toBeVisible();
+    await expect(profile.getByRole('group', { name: 'Campos compartilhados entre idiomas' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
+    await expect(profile.getByRole('button', { name: 'Publicar nos dois idiomas' })).toHaveClass(/studio-button--primary/);
     await page.getByRole('button', { name: 'Ativar tema claro' }).click();
     await expect(name).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(name).toHaveCSS('color', 'rgb(24, 24, 27)');
@@ -205,8 +207,8 @@ test.describe('owner Studio shell', () => {
   test('Studio currículo keeps the published pair during draft changes and withdraws both languages', async ({ page, browser }) => {
     test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
     await page.goto('/studio/resume');
-    const pt = page.getByRole('group', { name: 'Português', exact: true }).getByRole('textbox', { name: 'Resumo profissional' });
-    const en = page.getByRole('group', { name: 'Inglês', exact: true }).getByRole('textbox', { name: 'Resumo profissional' });
+    const pt = page.getByRole('group', { name: 'Original · Português', exact: true }).getByRole('textbox', { name: 'Resumo profissional' });
+    const en = page.getByRole('group', { name: 'Tradução · Inglês', exact: true }).getByRole('textbox', { name: 'Resumo profissional' });
     const ptContent = 'Um currículo para verificar a publicação em português.';
     const enContent = 'A résumé to check publication in English.';
     const publish = page.getByRole('button', { name: 'Publicar nos dois idiomas' });
@@ -215,29 +217,24 @@ test.describe('owner Studio shell', () => {
     const withdraw = page.getByRole('button', { name: 'Retirar publicação' });
     await expect(withdraw).toHaveCount(0);
     await expect(pt).toBeEmpty();
-    await expect(en).toBeEmpty();
+    await expect(en).toHaveCount(0);
     await expect(publish).toBeDisabled();
-    await expect(page.getByText('Preencha o resumo dos dois idiomas para revisar e publicar.')).toBeVisible();
-
-    const fieldsets = page.getByRole('group', { name: /^(Português|Inglês)$/ });
-    await expect(fieldsets.locator('legend').filter({ hasText: /^(Português|Inglês)$/ })).toHaveText(['Português', 'Inglês']);
-    const ptMobile = await pt.boundingBox();
-    const enMobile = await en.boundingBox();
-    expect(enMobile!.y).toBeGreaterThan(ptMobile!.y);
-    expect(enMobile!.x).toBe(ptMobile!.x);
+    await expect(page.getByText('Preencha os campos obrigatórios do original para preparar a publicação.')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.setViewportSize({ width: 1280, height: 900 });
-    const ptDesktop = await pt.boundingBox();
-    const enDesktop = await en.boundingBox();
-    expect(enDesktop!.x).toBeGreaterThan(ptDesktop!.x);
-    expect(enDesktop!.y).toBe(ptDesktop!.y);
+    await expect(page.getByRole('group', { name: /^Original · / })).toHaveCount(1);
+    await expect(en).toHaveCount(0);
 
     const publicPage = await browser.newPage();
     try {
       await pt.fill(ptContent);
-      await en.fill(enContent);
       await save.click();
       await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
+      await page.getByRole('button', { name: 'Editar tradução manualmente' }).click();
+      await en.fill(enContent);
+      await page.getByRole('button', { name: 'Salvar tradução' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Tradução salva.' })).toBeVisible();
+      await expect(en).toHaveCount(0);
       const tabs = page.getByRole('tablist', { name: 'Idioma da prévia' });
       const ptTab = tabs.getByRole('tab', { name: 'Português' });
       const enTab = tabs.getByRole('tab', { name: 'Inglês' });
@@ -255,9 +252,9 @@ test.describe('owner Studio shell', () => {
       await expect(ptTab).toBeFocused();
       await expect(page.getByRole('tabpanel', { name: 'Português' })).toHaveText(ptContent);
 
-      const review = page.getByRole('button', { name: 'Confirmar revisão do inglês' });
+      const review = page.getByRole('button', { name: 'Confirmar revisão da tradução' });
       await review.click();
-      await expect(page.getByRole('status').filter({ hasText: 'Revisão do inglês confirmada.' })).toBeVisible();
+      await expect(page.getByRole('status').filter({ hasText: 'Revisão da tradução confirmada.' })).toBeVisible();
       await publish.click();
       await expect(page.getByRole('status').filter({ hasText: 'Currículo publicado nos dois idiomas.' })).toBeFocused();
 
@@ -289,7 +286,7 @@ test.describe('owner Studio shell', () => {
       await page.getByRole('button', { name: 'Confirmar descarte' }).click();
       await expect(page.getByRole('status').filter({ hasText: 'Rascunho descartado.' })).toBeFocused();
       await expect(pt).toBeEmpty();
-      await expect(en).toBeEmpty();
+      await expect(en).toHaveCount(0);
       await expectRelease();
 
       await withdraw.click();
@@ -308,7 +305,7 @@ test.describe('owner Studio shell', () => {
         await page.getByRole('button', { name: 'Confirmar retirada' }).click();
         await expect(page.getByRole('status').filter({ hasText: 'Currículo retirado nos dois idiomas.' })).toBeVisible();
       }
-      if (await pt.inputValue() || await en.inputValue()) {
+      if (await pt.inputValue()) {
         await discard.click();
         await page.getByRole('button', { name: 'Confirmar descarte' }).click();
         await expect(page.getByRole('status').filter({ hasText: 'Rascunho descartado.' })).toBeVisible();
@@ -416,7 +413,7 @@ test.describe('owner Studio shell', () => {
       if (originals.error) throw originals.error;
       const translation = await admin.from('article_revisions').insert({ ...common,
         id: translationId, locale: 'en', title: 'Previous translation', slug: `en-${slug}`,
-        body: 'A previous English draft.', source_pt_revision_id: olderRevisionId,
+        body: 'A previous English draft.', source_pt_revision_id: olderRevisionId, source_revision_id: olderRevisionId,
       });
       if (translation.error) throw translation.error;
       const heads = await admin.from('article_heads').insert([
@@ -441,21 +438,37 @@ test.describe('owner Studio shell', () => {
       await expect(review.getByRole('button', { name: 'Recusar apontamento' })).toBeEnabled();
       await review.getByRole('button', { name: 'Recusar apontamento' }).click();
       await expect(review.getByRole('status').filter({ hasText: 'Apontamento recusado' })).toBeVisible();
-      const translationPanel = page.getByRole('region', { name: 'Português → Inglês' });
-      await expect(translationPanel.getByRole('status')).toContainText('Esta tradução está desatualizada.');
+      const translationPanel = page.getByRole('region', { name: 'Preparação · Português → Inglês' });
+      await expect(translationPanel.getByRole('status')).toContainText('A tradução está desatualizada.');
       const translationTitle = translationPanel.getByRole('textbox', { name: 'Título em inglês', exact: true });
-      await expect(translationTitle).toHaveAttribute('lang', 'en');
-      await expect(translationPanel.getByRole('textbox', { name: 'Markdown em inglês' })).toHaveAttribute('lang', 'en');
+      await expect(translationPanel.getByText('Previous translation')).toBeVisible();
+      await expect(translationTitle).toHaveCount(0);
+      const currentTranslationId = randomUUID();
+      const candidate = await admin.from('article_revisions').insert({ ...common, id: currentTranslationId,
+        locale: 'en', title: 'Current translation', slug: `en-${slug}`, body: 'Current draft.',
+        source_pt_revision_id: revisionId, source_revision_id: revisionId,
+      });
+      if (candidate.error) throw candidate.error;
+      const headUpdate = await admin.from('article_heads').update({ revision_id: currentTranslationId })
+        .eq('article_id', articleId).eq('locale', 'en');
+      if (headUpdate.error) throw headUpdate.error;
+      await page.reload();
+      await translationPanel.getByRole('button', { name: 'Editar tradução manualmente' }).click();
+      await expect(translationTitle).toBeEnabled();
       await translationTitle.fill('Revised English draft');
       await expect(page.getByRole('textbox', { name: 'Título', exact: true })).toBeDisabled();
       await page.getByRole('button', { name: 'Salvar versão em inglês' }).click();
       await expect(page.getByRole('status').filter({ hasText: 'Tradução salva.' })).toBeVisible();
       await expect(page.getByRole('textbox', { name: 'Título', exact: true })).toBeEnabled();
-      await expect(translationPanel.getByRole('status').filter({ hasText: 'Esta tradução está desatualizada.' })).toBeVisible();
+      await expect(translationPanel.getByText('Revised English draft')).toBeVisible();
+      await translationPanel.getByRole('button', { name: 'Confirmar revisão das duas versões' }).click();
+      await expect(translationPanel.getByText('As duas versões foram revisadas.')).toBeVisible();
 
       const publish = page.getByRole('button', { name: 'Aprovar e publicar no blog' });
       await expect(publish).toBeDisabled();
-      await page.getByRole('checkbox', { name: /Reconheço o apontamento/ }).check();
+      const acknowledgment = page.getByRole('checkbox', { name: /Reconheço o apontamento/ });
+      await expect(acknowledgment).toBeVisible();
+      await acknowledgment.check();
       await expect(publish).toBeEnabled();
       await publish.click();
       await expect(page.getByRole('status').filter({ hasText: 'Publicado no blog.' })).toBeVisible();

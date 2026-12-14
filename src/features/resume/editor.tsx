@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useId, useRef, useState, useTransition, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useTransition, type KeyboardEvent } from 'react';
 import type { Locale } from '@/features/articles/types';
 import { updateResume } from './actions';
-import { publishSchema, resumeLimits, type LocalizedResume, type ResumeDraft } from './schema';
+import { archivedResumeForManualEdit, localizedPublishSchema, resumeLimits, resumePairCompatible, type LocalizedResume, type ResumeDraft } from './schema';
 import { ResumeContent } from './resume-content';
-import type { ResumeAction, ResumeStudioState } from './service';
+import { oppositeLocale } from '@/features/translations/direction';
+import type { ResumeAction, ResumeInput, ResumeStudioState } from './service';
 
 const languages = ['pt', 'en'] as const;
 const names = { pt: 'Português', en: 'Inglês' };
@@ -29,8 +30,8 @@ function Months({ start, end, onChange }: {
   </div>;
 }
 
-function ResumeFields({ locale, value, onChange, disabled }: {
-  locale: Locale; value: LocalizedResume; onChange: (value: LocalizedResume) => void; disabled: boolean;
+function ResumeFields({ locale, value, onChange, disabled, translation = false }: {
+  locale: Locale; value: LocalizedResume; onChange: (value: LocalizedResume) => void; disabled: boolean; translation?: boolean;
 }) {
   const change = (patch: Partial<LocalizedResume>) => onChange({ ...value, ...patch });
   const edit = <K extends 'experience' | 'education' | 'skills'>(key: K, index: number, patch: Partial<LocalizedResume[K][number]>) => {
@@ -38,7 +39,7 @@ function ResumeFields({ locale, value, onChange, disabled }: {
     change({ [key]: list });
   };
   return <fieldset disabled={disabled} className="studio-fieldset studio-panel studio-resume-fields">
-    <legend>{names[locale]}</legend>
+    <legend>{translation ? 'Tradução' : 'Original'} · {names[locale]}</legend>
     <label className="studio-field">Resumo profissional<textarea className="studio-control" lang={contentLanguages[locale]}
       rows={4} maxLength={1200} value={value.summary}
       onChange={(event) => change({ summary: event.target.value })} /></label>
@@ -48,38 +49,52 @@ function ResumeFields({ locale, value, onChange, disabled }: {
       <legend>Experiência {index + 1}</legend>
       <div className="studio-resume-pair">
         <TextField label="Cargo" value={entry.role} onChange={(role) => edit('experience', index, { role })} />
-        <TextField label="Organização" value={entry.organization} onChange={(organization) => edit('experience', index, { organization })} />
+        {!translation && <TextField label="Organização" value={entry.organization} onChange={(organization) => edit('experience', index, { organization })} />}
       </div>
-      <Months start={entry.start} end={entry.end} onChange={(patch) => edit('experience', index, patch)} />
-      <label className="studio-field">Destaques (um por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
-        rows={3} value={entry.highlights.join('\n')}
-        onChange={(event) => edit('experience', index, { highlights: event.target.value.split('\n') })} /></label>
+      {!translation && <Months start={entry.start} end={entry.end} onChange={(patch) =>
+        edit('experience', index, { ...patch, ...('start' in patch ? { start: patch.start ?? '' } : {}) })} />}
+      {translation ? entry.highlights.map((line, lineIndex) =>
+        <TextField key={lineIndex} label={`Destaque ${lineIndex + 1}`} value={line} maxLength={300}
+          onChange={(highlight) => edit('experience', index, { highlights: entry.highlights.map((current, position) =>
+            position === lineIndex ? highlight : current) })} />)
+        : <label className="studio-field">Destaques (um por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
+          rows={3} value={entry.highlights.join('\n')}
+          onChange={(event) => edit('experience', index, { highlights: event.target.value.split('\n') })} /></label>}
+      {!translation && <button type="button" className="studio-button" onClick={() =>
+        change({ experience: value.experience.filter((_, position) => index !== position) })}>Remover experiência {index + 1}</button>}
     </fieldset>)}
-    <button type="button" className="studio-button" disabled={value.experience.length >= resumeLimits.experience}
-      onClick={() => change({ experience: [...value.experience, { role: '', organization: '', start: '', highlights: [] }] })}>Adicionar experiência</button>
+    {!translation && <button type="button" className="studio-button" disabled={value.experience.length >= resumeLimits.experience}
+      onClick={() => change({ experience: [...value.experience, { role: '', organization: '', start: '', highlights: [] }] })}>Adicionar experiência</button>}
 
     <h2>Formação</h2>
     {value.education.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
       <legend>Formação {index + 1}</legend>
       <div className="studio-resume-pair">
         <TextField label="Qualificação" value={entry.qualification} onChange={(qualification) => edit('education', index, { qualification })} />
-        <TextField label="Instituição" value={entry.institution} onChange={(institution) => edit('education', index, { institution })} />
+        {!translation && <TextField label="Instituição" value={entry.institution} onChange={(institution) => edit('education', index, { institution })} />}
       </div>
-      <Months start={entry.start} end={entry.end} onChange={(patch) => edit('education', index, patch)} />
+      {!translation && <>
+        <Months start={entry.start} end={entry.end} onChange={(patch) => edit('education', index, patch)} />
+        <button type="button" className="studio-button" onClick={() =>
+          change({ education: value.education.filter((_, position) => index !== position) })}>Remover formação {index + 1}</button>
+      </>}
     </fieldset>)}
-    <button type="button" className="studio-button" disabled={value.education.length >= resumeLimits.education}
-      onClick={() => change({ education: [...value.education, { qualification: '', institution: '' }] })}>Adicionar formação</button>
+    {!translation && <button type="button" className="studio-button" disabled={value.education.length >= resumeLimits.education}
+      onClick={() => change({ education: [...value.education, { qualification: '', institution: '' }] })}>Adicionar formação</button>}
 
     <h2>Competências</h2>
     {value.skills.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
       <legend>Grupo de competências {index + 1}</legend>
       <TextField label="Nome do grupo" value={entry.label} onChange={(label) => edit('skills', index, { label })} />
-      <label className="studio-field">Competências (uma por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
+      {!translation && <><label className="studio-field">Competências (uma por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
         rows={3} value={entry.skills.join('\n')}
         onChange={(event) => edit('skills', index, { skills: event.target.value.split('\n') })} /></label>
+        <button type="button" className="studio-button" onClick={() =>
+          change({ skills: value.skills.filter((_, position) => index !== position) })}>Remover grupo {index + 1}</button>
+      </>}
     </fieldset>)}
-    <button type="button" className="studio-button" disabled={value.skills.length >= resumeLimits.skills}
-      onClick={() => change({ skills: [...value.skills, { label: '', skills: [] }] })}>Adicionar grupo</button>
+    {!translation && <button type="button" className="studio-button" disabled={value.skills.length >= resumeLimits.skills}
+      onClick={() => change({ skills: [...value.skills, { label: '', skills: [] }] })}>Adicionar grupo</button>}
   </fieldset>;
 }
 
@@ -112,8 +127,10 @@ function PrivatePreview({ content }: { content: ResumeDraft }) {
   </section>;
 }
 
-const notices: Record<ResumeAction, string> = {
-  save: 'Rascunho salvo.', discard: 'Rascunho descartado.', review: 'Revisão do inglês confirmada.',
+const notices: Partial<Record<ResumeAction, string>> = {
+  save_source: 'Rascunho salvo.', save_target: 'Tradução salva.', promote: 'Idioma original atualizado.',
+  apply_candidate: 'A tradução preparada foi salva no rascunho.',
+  discard: 'Rascunho descartado.', review: 'Revisão da tradução confirmada.',
   publish: 'Currículo publicado nos dois idiomas.', withdraw: 'Currículo retirado nos dois idiomas.',
 };
 
@@ -129,81 +146,258 @@ function cleanLocale(value: LocalizedResume): LocalizedResume {
   };
 }
 
+function emptyTranslation(source: LocalizedResume): LocalizedResume {
+  return {
+    summary: '',
+    experience: source.experience.map((entry) => ({ ...entry, role: '', highlights: entry.highlights.map(() => '') })),
+    education: source.education.map((entry) => ({ ...entry, qualification: '' })),
+    skills: source.skills.map((entry) => ({ ...entry, label: '' })),
+  };
+}
+
+function hasText(value: LocalizedResume) {
+  return Boolean(value.summary || value.experience.length || value.education.length || value.skills.length);
+}
+
+type Confirmation = 'discard' | 'withdraw' | 'replace' | 'promote';
+
 export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
   const [state, setState] = useState(initial);
-  const [draft, setDraft] = useState(initial.content);
+  const sourceLocale = state.sourceLocale;
+  const targetLocale = oppositeLocale(sourceLocale);
+  const [draft, setDraft] = useState(initial.content[initial.sourceLocale]);
+  const [targetDraft, setTargetDraft] = useState<LocalizedResume>();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<{ text: string; error: boolean; focus: boolean }>();
-  const [confirmation, setConfirmation] = useState<'discard' | 'withdraw'>();
-  const confirmationTrigger = useRef<HTMLButtonElement>(null);
+  const [confirmation, setConfirmation] = useState<Confirmation>();
+  const confirmationTrigger = useRef<HTMLElement>(null);
   const focusFeedback = useCallback((feedback: HTMLParagraphElement | null) => {
     if (message?.focus) feedback?.focus();
   }, [message]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(state.content);
-  const ready = publishSchema.safeParse(state.content).success;
+  const source = state.content[sourceLocale];
+  const target = state.content[targetLocale];
+  const dirty = JSON.stringify(draft) !== JSON.stringify(source);
+  const editingTarget = targetDraft !== undefined;
+  const status = state.preparationStatus;
+  const prepared = state.preparedCandidate;
+  const working = !prepared && (status === 'queued' || status === 'running');
+  const ready = status === 'ready';
+  const sourceReady = localizedPublishSchema.safeParse(source).success;
   const liveRelease = state.release && !state.release.withdrawnAt ? state.release : null;
-  function run(action: ResumeAction) {
+
+  useEffect(() => {
+    if (!working || pending || dirty || editingTarget || confirmation) return;
+    let current = true;
+    let timer: number;
+    const poll = async () => {
+      try {
+        const result = await updateResume('status', 0);
+        if (!current) return;
+        if (result.ok) {
+          if (result.state.revision !== state.revision) {
+            setMessage({ text: 'O currículo mudou em outra sessão. Recarregue o editor para conferir a versão mais recente.', error: true, focus: false });
+            return;
+          }
+          // Polling only refreshes server status. It never writes a candidate
+          // or replaces either text buffer, even if a local edit just began.
+          setState(result.state);
+        }
+      } catch {
+        // A temporary status error should not erase the saved draft.
+      }
+      if (current) timer = window.setTimeout(poll, 2500);
+    };
+    timer = window.setTimeout(poll, 1500);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [working, pending, dirty, editingTarget, confirmation, state.revision]);
+
+  useEffect(() => {
+    if (!dirty && !editingTarget) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    const guardNavigation = (event: MouseEvent) => {
+      if (!(event.target instanceof Element) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest('a[href]') as HTMLAnchorElement | null;
+      if (!link || link.target === '_blank' || link.href === window.location.href
+        || (link.pathname === window.location.pathname && link.search === window.location.search && link.hash)) return;
+      if (!window.confirm('Sair e perder as alterações não salvas?')) { event.preventDefault(); event.stopPropagation(); }
+    };
+    window.addEventListener('beforeunload', warn);
+    document.addEventListener('click', guardNavigation, true);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      document.removeEventListener('click', guardNavigation, true);
+    };
+  }, [dirty, editingTarget]);
+
+  function run(action: ResumeAction, input?: ResumeInput) {
     setConfirmation(undefined);
     setMessage(undefined);
     const focus = action === 'discard' || action === 'publish' || action === 'withdraw';
     startTransition(async () => {
       try {
-        const result = await updateResume(action, action === 'withdraw' && liveRelease ? liveRelease.revision : state.revision,
-          action === 'save' ? { pt: cleanLocale(draft.pt), en: cleanLocale(draft.en) } : undefined);
+        const result = await updateResume(action, action === 'withdraw' && liveRelease ? liveRelease.revision : state.revision, input);
         if (!result.ok) { setMessage({ text: result.message, error: true, focus }); return; }
         setState(result.state);
-        // Withdrawal operates on the published release and leaves local edits in place.
-        if (action !== 'withdraw') setDraft(result.state.content);
-        setMessage({ text: notices[action], error: false, focus });
+        // Withdrawal affects only the public release.
+        if (action !== 'withdraw') {
+          setDraft(result.state.content[result.state.sourceLocale]);
+          setTargetDraft(undefined);
+        }
+        const text = notices[action];
+        if (text) setMessage({ text, error: false, focus });
       } catch {
         setMessage({ text: 'Não foi possível atualizar o currículo. Tente novamente.', error: true, focus });
       }
     });
   }
 
+  function ask(value: Confirmation, trigger: HTMLElement) {
+    confirmationTrigger.current = trigger;
+    setConfirmation(value);
+  }
+
+  function confirm() {
+    if (confirmation === 'promote') run('promote', { type: 'promote', locale: targetLocale });
+    else if (confirmation === 'replace') run('prepare', { type: 'prepare', replaceTarget: true });
+    else if (confirmation) run(confirmation);
+  }
+
+  const confirmationText: Record<Confirmation, string> = {
+    discard: 'Descartar os rascunhos em português e inglês? A versão publicada permanece disponível.',
+    withdraw: 'Retirar o currículo público nos dois idiomas?',
+    replace: 'Preparar uma nova tradução para substituir o rascunho salvo? A versão publicada não será alterada.',
+    promote: `Usar ${names[targetLocale].toLowerCase()} como original? A outra versão precisará de nova preparação e revisão.`,
+  };
+  const confirmLabel: Record<Confirmation, string> = {
+    discard: 'Confirmar descarte', withdraw: 'Confirmar retirada',
+    replace: 'Confirmar substituição', promote: 'Confirmar novo original',
+  };
+  const failureText = state.preparationError === 'BUDGET_EXCEEDED' ? 'Limite de gastos da IA atingido.'
+    : state.preparationError === 'AI_DISABLED' ? 'A tradução automática está desativada.'
+      : 'A tradução automática falhou.';
+  const waitingText = {
+    missing: 'Ainda não há tradução.', stale: 'A tradução não corresponde ao original atual.',
+    needs_confirmation: 'O rascunho da tradução não corresponde ao original atual.',
+    queued: 'Tradução em fila.', running: prepared ? 'Há uma tradução preparada para conferir.' : 'Preparando tradução.',
+    ready: state.reviewed ? 'Revisão confirmada.' : 'A tradução está pronta para revisão.',
+    failed: failureText,
+  }[status];
+
   return <>
     {liveRelease ? <p className="studio-resume-status studio-feedback">Publicado em <time className="studio-meta" dateTime={liveRelease.publishedAt}>
       {new Date(liveRelease.publishedAt).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
     </time>.</p> : <p className="studio-resume-status studio-feedback">{state.release ? 'Currículo retirado.' : 'Nenhuma versão publicada.'}</p>}
-    <form className="studio-flow" onSubmit={(event) => { event.preventDefault(); if (!pending) run('save'); }}>
-      <div className="studio-form-columns">
-        {languages.map((locale) => <ResumeFields key={locale} locale={locale} value={draft[locale]}
-          onChange={(value) => setDraft((current) => ({ ...current, [locale]: value }))} disabled={pending} />)}
-      </div>
-      <div className="studio-panel">
-        <div className="studio-actions">
-          <button type="submit" className="studio-button studio-button--primary" disabled={pending}>Salvar rascunho</button>
-          <button type="button" className="studio-button studio-button--danger" disabled={pending}
-            onClick={(event) => { confirmationTrigger.current = event.currentTarget; setConfirmation('discard'); }}>Descartar rascunho</button>
-          <button type="button" className="studio-button" disabled={pending || dirty || !ready || state.reviewed}
-            onClick={() => run('review')}>Confirmar revisão do inglês</button>
-          <button type="button" className="studio-button studio-button--primary" aria-describedby="resume-publishing"
-            disabled={pending || dirty || !ready || !state.reviewed || state.release?.revision === state.revision}
-            onClick={() => run('publish')}>Publicar nos dois idiomas</button>
-          {liveRelease && <button type="button" className="studio-button studio-button--danger" disabled={pending}
-            onClick={(event) => { confirmationTrigger.current = event.currentTarget; setConfirmation('withdraw'); }}>Retirar publicação</button>}
-        </div>
-        {confirmation && <div className="studio-inset" role="group" aria-labelledby="resume-confirmation">
-          <p id="resume-confirmation">{confirmation === 'discard'
-            ? 'Descartar os rascunhos em português e inglês? A versão publicada permanece disponível.'
-            : 'Retirar o currículo público nos dois idiomas?'}</p>
-          <div className="studio-actions">
-            <button type="button" className="studio-button" autoFocus onClick={() => {
-              setConfirmation(undefined);
-              confirmationTrigger.current?.focus();
-            }}>Cancelar</button>
-            <button type="button" className="studio-button studio-button--danger"
-              onClick={() => run(confirmation)}>{confirmation === 'discard' ? 'Confirmar descarte' : 'Confirmar retirada'}</button>
-          </div>
-        </div>}
-        <p className="studio-feedback" id="resume-publishing">{dirty ? 'Salve as alterações antes de revisar e publicar.'
-          : !ready ? 'Preencha o resumo dos dois idiomas para revisar e publicar.'
-            : !state.reviewed ? 'Compare os dois idiomas na prévia e confirme a revisão do inglês. A publicação atualiza as duas páginas públicas.'
-              : 'Revisão confirmada. A publicação atualiza as duas páginas públicas.'}</p>
-        {message && <p className="studio-feedback" role={message.error ? 'alert' : 'status'} tabIndex={message.focus ? -1 : undefined}
-          ref={focusFeedback}>{message.text}</p>}
+    <form className="studio-flow" onSubmit={(event) => {
+      event.preventDefault();
+      if (!pending && !editingTarget && !confirmation) run('save_source', { type: 'save_source', locale: sourceLocale, content: cleanLocale(draft) });
+    }}>
+      <label className="studio-field">Idioma original
+        <select className="studio-control" value={sourceLocale} disabled={pending || dirty || editingTarget || Boolean(confirmation)}
+          onChange={(event) => {
+            if (event.target.value === sourceLocale) return;
+            if (hasText(source) || hasText(target)) ask('promote', event.currentTarget);
+            else run('promote', { type: 'promote', locale: targetLocale });
+          }}>
+          {languages.map((locale) => <option value={locale} key={locale}
+            disabled={locale === targetLocale && hasText(source) && !hasText(target)}>{names[locale]}</option>)}
+        </select>
+      </label>
+      <ResumeFields key={sourceLocale} locale={sourceLocale} value={draft} onChange={setDraft}
+        disabled={pending || editingTarget || Boolean(confirmation)} />
+      <div className="studio-actions">
+        <button type="submit" className="studio-button studio-button--primary"
+          disabled={pending || editingTarget || Boolean(confirmation)}>Salvar rascunho</button>
+        <button type="button" className="studio-button studio-button--danger" disabled={pending || Boolean(confirmation)}
+          onClick={(event) => ask('discard', event.currentTarget)}>Descartar rascunho</button>
       </div>
     </form>
+    <section className="studio-panel studio-flow" aria-labelledby="resume-preparation">
+      <h2 id="resume-preparation">Preparação · {names[sourceLocale]} → {names[targetLocale]}</h2>
+      <p className="studio-feedback" role="status">{waitingText}</p>
+      <div className="studio-actions">
+        <button type="button" className="studio-button" disabled={pending || dirty || editingTarget || Boolean(confirmation) || working || Boolean(prepared) || ready || !sourceReady}
+          onClick={(event) => {
+            if (status === 'needs_confirmation' || status === 'stale') ask('replace', event.currentTarget);
+            else run('prepare', { type: 'prepare', requestId: state.activeRequestId ?? undefined });
+          }}>{status === 'failed' ? 'Tentar preparar novamente' : 'Preparar publicação'}</button>
+        <button type="button" className="studio-button" disabled={pending || dirty || editingTarget || Boolean(confirmation) || !sourceReady}
+          onClick={() => setTargetDraft(resumePairCompatible(source, target) ? target : emptyTranslation(source))}>Editar tradução manualmente</button>
+      </div>
+      {prepared && <>
+        <details className="studio-inset">
+          <summary>Prévia da tradução preparada</summary>
+          <div lang={contentLanguages[targetLocale]}><ResumeContent content={prepared} locale={targetLocale} /></div>
+        </details>
+        <div className="studio-actions">
+          <button type="button" className="studio-button studio-button--primary"
+            disabled={pending || dirty || editingTarget || Boolean(confirmation) || !state.activeRequestId}
+            onClick={() => {
+              if (state.activeRequestId) run('apply_candidate', { type: 'apply_candidate', requestId: state.activeRequestId });
+            }}>Usar tradução preparada</button>
+        </div>
+      </>}
+      {editingTarget && <form id="resume-target-editor" tabIndex={-1} aria-label="Editar tradução" className="studio-flow" onSubmit={(event) => {
+        event.preventDefault();
+        if (!pending && !confirmation && resumePairCompatible(source, targetDraft)) {
+          run('save_target', { type: 'save_target', locale: targetLocale, content: targetDraft });
+        }
+      }}>
+        <ResumeFields locale={targetLocale} value={targetDraft} onChange={setTargetDraft} disabled={pending || Boolean(confirmation)} translation />
+        {(working || prepared) && <p className="studio-feedback">Salvar a tradução manual descarta a preparação automática deste rascunho.</p>}
+        {hasText(target) && !ready && <p className="studio-feedback">Salvar substitui a tradução anterior. Ela ainda aparece na prévia enquanto você edita.</p>}
+        <div className="studio-actions">
+          <button type="submit" className="studio-button studio-button--primary"
+            disabled={pending || Boolean(confirmation) || !resumePairCompatible(source, targetDraft)}>Salvar tradução</button>
+          <button type="button" className="studio-button" disabled={pending || Boolean(confirmation)}
+            onClick={() => { if (!window.confirm('Descartar as alterações não salvas na tradução?')) return; setTargetDraft(undefined); }}>
+            Cancelar edição da tradução
+          </button>
+        </div>
+      </form>}
+      <div className="studio-actions">
+        <button type="button" className="studio-button" disabled={pending || dirty || editingTarget || Boolean(confirmation) || !ready || state.reviewed}
+          onClick={() => run('review')}>Confirmar revisão da tradução</button>
+        <button type="button" className="studio-button studio-button--primary" aria-describedby="resume-publishing"
+          disabled={pending || dirty || editingTarget || Boolean(confirmation) || !ready || !state.reviewed || state.release?.revision === state.revision}
+          onClick={() => run('publish')}>Publicar nos dois idiomas</button>
+        {liveRelease && <button type="button" className="studio-button studio-button--danger" disabled={pending || Boolean(confirmation)}
+          onClick={(event) => ask('withdraw', event.currentTarget)}>Retirar publicação</button>}
+      </div>
+      {confirmation && <div className="studio-inset" role="group" aria-labelledby="resume-confirmation">
+        <p id="resume-confirmation">{confirmationText[confirmation]}</p>
+        <div className="studio-actions">
+          <button type="button" className="studio-button" autoFocus onClick={() => {
+            setConfirmation(undefined);
+            window.requestAnimationFrame(() => confirmationTrigger.current?.focus());
+          }}>Cancelar</button>
+          <button type="button" className="studio-button studio-button--danger"
+            onClick={confirm}>{confirmLabel[confirmation]}</button>
+        </div>
+      </div>}
+      <p className="studio-feedback" id="resume-publishing">{dirty || editingTarget ? 'Salve as alterações antes de revisar e publicar.'
+        : !sourceReady ? 'Preencha os campos obrigatórios do original para preparar a publicação.'
+          : 'Compare os dois idiomas na prévia. A publicação atualiza as duas páginas públicas.'}</p>
+      {message && <p className="studio-feedback" role={message.error ? 'alert' : 'status'} tabIndex={message.focus ? -1 : undefined}
+        ref={focusFeedback}>{message.text}</p>}
+    </section>
     <PrivatePreview content={state.content} />
+    {state.history.length > 0 && <section className="studio-panel studio-flow" aria-labelledby="resume-history">
+      <h2 id="resume-history">Versões anteriores da tradução</h2>
+      <p className="studio-feedback">Estas versões estão guardadas no estúdio. Nada é publicado ao consultá-las ou reutilizá-las.</p>
+      {state.history.map((entry) => {
+        const restored = archivedResumeForManualEdit(sourceLocale, source, entry);
+        return <details className="studio-inset" key={entry.id}>
+          <summary>{names[entry.locale]} · {new Date(entry.createdAt).toLocaleString('pt-BR', { timeZone: 'UTC' })} (UTC)</summary>
+          <div lang={contentLanguages[entry.locale]}><ResumeContent content={entry.content} locale={entry.locale} /></div>
+          {restored ? <button type="button" className="studio-button"
+            disabled={pending || dirty || editingTarget || Boolean(confirmation)}
+            onClick={() => {
+              setTargetDraft(restored);
+              window.requestAnimationFrame(() => document.getElementById('resume-target-editor')?.focus());
+            }}>Usar como rascunho manual</button>
+            : <p className="studio-feedback">O idioma ou a estrutura não corresponde ao original atual. Você ainda pode copiar o texto acima.</p>}
+        </details>;
+      })}
+    </section>}
   </>;
 }

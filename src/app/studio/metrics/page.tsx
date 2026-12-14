@@ -4,7 +4,7 @@ import { getStudioMetrics } from '@/features/settings/metrics';
 import './metrics.css';
 
 const taskNames: Record<string, string> = {
-  review: 'Revisão com fontes', translation: 'Tradução',
+  review: 'Revisão com fontes', translation: 'Tradução', content_translation: 'Tradução de currículo e perfil',
   adaptation_linkedin: 'Adaptação para LinkedIn', adaptation_substack: 'Adaptação para Substack',
   linkedin_publish: 'Publicação no LinkedIn', other: 'Outras tarefas',
 };

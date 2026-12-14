@@ -35,8 +35,8 @@ test('articles identify an unavailable translation in both languages and link pu
       articleIds.push(articleId);
       const hash = 'a'.repeat(64);
       const common = { article_id: articleId, body: 'Fixture body', title: 'Translation fixture', tags: [], hash };
-      const pt = { ...common, id: ptId, locale: 'pt', slug: 'pt-' + articleId, source_pt_revision_id: null };
-      const en = { ...common, id: enId, locale: 'en', slug: 'en-' + articleId, source_pt_revision_id: ptId };
+      const pt = { ...common, id: ptId, locale: 'pt', slug: 'pt-' + articleId, source_pt_revision_id: null, source_revision_id: null };
+      const en = { ...common, id: enId, locale: 'en', slug: 'en-' + articleId, source_pt_revision_id: ptId, source_revision_id: ptId };
       const inserted = await admin.from('articles').insert({ id: articleId, owner_id: owner.user_id });
       if (inserted.error) throw inserted.error;
       for (const revision of [pt, en]) {

@@ -1,10 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { saveRevision } from '@/features/articles/repository';
+import { confirmArticlePair } from '@/features/translations/service';
 import type { Owner } from '@/features/auth/owner';
 import { integrationClient, removeArticleFixture, requiredIntegrationEnv } from './fixtures';
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => client }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => admin }));
 
 let client: SupabaseClient;
 let admin: SupabaseClient;
@@ -21,6 +23,13 @@ async function publish(id: string, hash: string, findings: string[] = []) {
   return data as string;
 }
 
+async function reviewPair(revision: Awaited<ReturnType<typeof saveRevision>>) {
+  const target = await saveRevision(owner, {
+    ...revision, locale: 'en', title: 'Translated title', body: 'Translated body', sourceRevisionId: revision.id,
+  }, null);
+  await confirmArticlePair(owner, revision.id, target.id, revision.hash, target.hash);
+}
+
 describe('explicit blog publication (local Supabase)', () => {
   beforeAll(async () => {
     client = integrationClient('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'TEST_OWNER_ACCESS_TOKEN');
@@ -28,11 +37,13 @@ describe('explicit blog publication (local Supabase)', () => {
     owner = { id: requiredIntegrationEnv('TEST_OWNER_USER_ID') };
     const revision = await saveRevision(owner, {
       articleId: '', locale: 'pt', title: 'Publicável', slug: `publicavel-${crypto.randomUUID()}`,
-      body: 'Snapshot original', tags: ['teste'], sourcePtRevisionId: null,
+      body: 'Snapshot original', tags: ['teste'], sourceRevisionId: null,
     }, null);
     articleId = revision.articleId;
     revisionId = revision.id;
     articleFixtures.push(articleId);
+    await expect(publish(revision.id, revision.hash)).rejects.toThrow('REVIEW_REQUIRED');
+    await reviewPair(revision);
   });
 
   afterAll(async () => {
@@ -55,7 +66,7 @@ describe('explicit blog publication (local Supabase)', () => {
     expect((await client.from('publications').select('id').eq('revision_id', revisionId)).data).toHaveLength(1);
     const later = await saveRevision(owner, {
       articleId, locale: 'pt', title: 'Rascunho posterior', slug: 'rascunho-posterior',
-      body: 'Novo rascunho', tags: [], sourcePtRevisionId: null,
+      body: 'Novo rascunho', tags: [], sourceRevisionId: null,
     }, revisionId);
     expect(later.id).not.toBe(revisionId);
     const { data: snapshot } = await client.from('publications').select('title,body').eq('revision_id', revisionId).single();
@@ -65,9 +76,10 @@ describe('explicit blog publication (local Supabase)', () => {
   it('requires_acknowledged_findings', async () => {
     const findingRevision = await saveRevision(owner, {
       articleId: '', locale: 'pt', title: 'Com apontamento', slug: `com-apontamento-${crypto.randomUUID()}`,
-      body: 'Texto sujeito a revisão', tags: [], sourcePtRevisionId: null,
+      body: 'Texto sujeito a revisão', tags: [], sourceRevisionId: null,
     }, null);
     articleFixtures.push(findingRevision.articleId);
+    await reviewPair(findingRevision);
     const finding = crypto.randomUUID();
     const { error: insertError } = await client.from('review_findings').insert({ id: finding, revision_id: findingRevision.id, status: 'inconclusive' });
     if (insertError) throw insertError;

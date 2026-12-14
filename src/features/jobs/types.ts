@@ -1,4 +1,5 @@
-export type JobKind = 'review' | 'translation' | 'adaptation_linkedin' | 'adaptation_substack' | 'linkedin_publish';
+export type ArticleJobKind = 'review' | 'translation' | 'adaptation_linkedin' | 'adaptation_substack' | 'linkedin_publish';
+export type JobKind = ArticleJobKind | 'content_translation';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
 
 export const jobStatusLabels = {
@@ -10,11 +11,9 @@ export const jobStatusLabels = {
   uncertain: 'Resultado incerto',
 } satisfies Record<JobStatus, string>;
 
-export type Job = {
+type JobFields = {
   id: string;
   ownerId: string;
-  revisionId: string;
-  kind: JobKind;
   status: JobStatus;
   payload: Record<string, unknown>;
   checkpoint: Record<string, unknown>;
@@ -25,4 +24,10 @@ export type Job = {
   updatedAt: string;
 };
 
-export type LeasedJob = Job & { status: 'running'; leaseToken: string };
+export type ArticleJob = JobFields & { kind: ArticleJobKind; revisionId: string; contentRequestId?: null };
+export type ContentJob = JobFields & { kind: 'content_translation'; revisionId: null; contentRequestId: string };
+export type Job = ArticleJob | ContentJob;
+type Lease = { status: 'running'; leaseToken: string };
+export type ArticleLeasedJob = ArticleJob & Lease;
+export type ContentLeasedJob = ContentJob & Lease;
+export type LeasedJob = ArticleLeasedJob | ContentLeasedJob;

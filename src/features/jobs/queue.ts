@@ -4,12 +4,13 @@ import type { Owner } from '@/features/auth/owner';
 import type { Finding } from '@/features/ai/contracts';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import type { Job, JobKind, LeasedJob } from './types';
+import type { ArticleJobKind, Job, JobKind, LeasedJob } from './types';
 
 type JobRow = {
   id: string;
   owner_id: string;
-  revision_id: string;
+  revision_id: string | null;
+  content_request_id?: string | null;
   kind: JobKind;
   status: Job['status'];
   payload: Job['payload'];
@@ -21,12 +22,18 @@ type JobRow = {
   updated_at: string;
 };
 
-function mapJob(row: JobRow): Job {
-  return {
-    id: row.id, ownerId: row.owner_id, revisionId: row.revision_id, kind: row.kind, status: row.status,
+export function mapJob(row: JobRow): Job {
+  const fields = {
+    id: row.id, ownerId: row.owner_id, status: row.status,
     payload: row.payload, checkpoint: row.checkpoint, attempts: row.attempts, leaseToken: row.lease_token,
     errorCode: row.error_code, createdAt: row.created_at, updatedAt: row.updated_at,
   };
+  if (row.kind === 'content_translation') {
+    if (!row.content_request_id || row.revision_id !== null) throw new Error('INVALID_JOB_SUBJECT');
+    return { ...fields, kind: row.kind, revisionId: null, contentRequestId: row.content_request_id };
+  }
+  if (!row.revision_id || row.content_request_id) throw new Error('INVALID_JOB_SUBJECT');
+  return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null };
 }
 
 async function ownerClient(owner: Owner) {
@@ -36,7 +43,7 @@ async function ownerClient(owner: Owner) {
   return client;
 }
 
-export async function enqueue(owner: Owner, kind: JobKind, revisionId: string, payload: Job['payload'] = {}): Promise<Job> {
+export async function enqueue(owner: Owner, kind: ArticleJobKind, revisionId: string, payload: Job['payload'] = {}): Promise<Job> {
   const client = await ownerClient(owner);
   const { data, error } = await client.rpc('enqueue_job', { p_kind: kind, p_revision_id: revisionId, p_payload: payload });
   if (error || !data) throw new Error(error?.message ?? 'QUEUE_FAILED');
@@ -49,7 +56,7 @@ export async function cancelJob(owner: Owner, id: string): Promise<void> {
   if (error) throw new Error(error.message);
 }
 
-export async function latestJob(owner: Owner, kind: JobKind, revisionId: string): Promise<Job | null> {
+export async function latestJob(owner: Owner, kind: ArticleJobKind, revisionId: string): Promise<Job | null> {
   const client = await createClient();
   const { data, error } = await client.from('jobs').select('*').eq('owner_id', owner.id).eq('kind', kind)
     .eq('revision_id', revisionId).order('created_at', { ascending: false }).limit(1).maybeSingle();

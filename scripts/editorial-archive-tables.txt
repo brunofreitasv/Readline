@@ -1,0 +1,13 @@
+articles
+article_revisions
+article_heads
+publication_approvals
+publications
+site_settings
+article_pair_reviews
+content_translation_requests
+resume_draft
+resume_release
+resume_translation_history
+settings_drafts
+settings_translation_history
