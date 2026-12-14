@@ -169,10 +169,16 @@
 }
 
 .studio-identity,
-.studio-navigation {
+.studio-navigation,
+.studio-session-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+}
+
+.studio-session-controls {
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 .studio-identity {

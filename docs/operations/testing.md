@@ -79,6 +79,28 @@ process.exitCode = result.status ?? 1;
 
 Run `node --env-file=.env.integration .env.integration-runner.mjs`. If a previous run was interrupted and the queue is no longer empty, recreate **only the disposable stack**, reapply migrations, and provision the test accounts again. Do not run this suite while a worker is consuming the queue.
 
+## Isolated Studio security checks
+
+Use the [loopback-only security harness](../../tests/security/README.md) to
+exercise login and owner routes with a Next.js production build and synthetic
+Auth/Data API. The harness does not write data. Its optional Chromium mode
+never reuses the normal development server. This does not replace validation
+against disposable Supabase. Run the production-build scripts sequentially
+in a dedicated worktree without Next.js environment files. See the
+[Studio release evidence](../security/studio-hardening-validation.md) for the
+candidate results and remaining release gates.
+
+| Command | Coverage and limits |
+| --- | --- |
+| `node --test tests/security/fixture.test.mjs` | Fixture confinement, session lifecycle and teardown. |
+| `node tests/security/smoke-http.mjs` | Synthetic Auth/Data API; application route/role matrix, denied profile save and worker requests, public published/draft boundary. |
+| `node tests/security/auth-cookies.mjs` | Synthetic PKCE, callback rejection, cookie refresh/rotation, chunk deletion. |
+| `node tests/security/logout.mjs` | Real app logout form; synthetic refresh revocation, current-session scope, retries, cookie deletion, and protected URLs. Issued access JWTs may remain valid until expiry. |
+| `node tests/security/headers.mjs` | Production nonce policy, header and cache-control assertions, RSC responses, published routes, and exports. Not browser enforcement. |
+| `node tests/security/headers.mjs --https-site --local-tls` | HTTPS configured while Next listens on loopback HTTP; OpenSSL creates a temporary certificate for a separately checked TLS response. Checks HSTS, anti-framing headers and Secure cookie flags on synthetic refresh. |
+| `READLINE_SECURITY_TEST=1 npm run test:e2e` | Chromium against the isolated production fixture: actual policy enforcement, theme, hydration/navigation, cookie visibility and logout. No Google or real Supabase. |
+| `npm run test:integration` / `CI=1 npm run test:e2e` | Use the [disposable-stack setup](#integration-tests-with-local-supabase) for real local Supabase integration and separate browser workflow coverage. `--list` only discovers tests. |
+
 ## Browser smoke test
 
 Start local Supabase and configure `.env.local`. Stop any existing Next.js server that points to a different environment, then run:

@@ -1,0 +1,389 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
+
+const host = '127.0.0.1';
+const appPort = 3039;
+const mockPort = 54389;
+export const appOrigin = 'http://localhost:' + appPort;
+export const mockOrigin = 'http://' + host + ':' + mockPort;
+export const articleId = '00000000-0000-4000-8000-000000000003';
+export const revisionId = '00000000-0000-4000-8000-000000000005';
+export const channelVersionId = '00000000-0000-4000-8000-000000000004';
+export const privateMarker = 'Synthetic Studio article marker';
+export const publicMarker = 'Synthetic published article marker';
+const fixtureDate = '2026-01-01T00:00:00.000Z';
+const draft = { id: revisionId, article_id: articleId, locale: 'pt', title: privateMarker,
+  slug: 'fixture-private', body: privateMarker, tags: [], hash: 'fixture', created_at: fixtureDate };
+const snapshot = { ...draft, title: publicMarker, slug: 'fixture-published', body: publicMarker,
+  revision_id: revisionId, published_at: fixtureDate };
+const resumeLocale = { summary: '', experience: [], education: [], skills: [] };
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const ownerUuid = '00000000-0000-4000-8000-000000000001';
+const otherUuid = '00000000-0000-4000-8000-000000000002';
+
+export function readFixtureConfig(env = process.env) {
+  for (const [key, origin] of [['NEXT_PUBLIC_SUPABASE_URL', mockOrigin], ['SITE_URL', appOrigin]]) {
+    if (env[key] !== undefined && env[key] !== origin) {
+      throw new Error(key + ' must be the dedicated loopback origin ' + origin);
+    }
+  }
+  return { appOrigin, mockOrigin };
+}
+
+async function listen(server, port) {
+  server.listen({ port, host, exclusive: true });
+  await once(server, 'listening');
+}
+
+function close(server) {
+  return new Promise((resolve, reject) => {
+    server.close((error) => error ? reject(error) : resolve());
+    server.closeAllConnections();
+  });
+}
+
+export async function assertPortAvailable(port) {
+  const probe = createServer();
+  try {
+    await listen(probe, port);
+  } catch (error) {
+    if (error.code === 'EADDRINUSE') throw new Error('Loopback port ' + port + ' is occupied.');
+    throw error;
+  }
+  await close(probe);
+}
+
+function json(response, status, payload) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json',
+    'Cache-Control': 'no-store',
+  });
+  response.end(JSON.stringify(payload));
+}
+
+async function readBody(request) {
+  let body = '';
+  for await (const chunk of request) {
+    body += chunk.toString();
+    if (body.length > 16_384) throw new Error('Fixture request body is too large.');
+  }
+  return JSON.parse(body || '{}');
+}
+
+export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, otherId = otherUuid } = {}) {
+  if (ownerId === otherId) throw new Error('Fixture identities must be distinct.');
+  const users = Object.fromEntries([['owner', ownerId], ['other', otherId]].map(([role, id]) => [role, {
+    id, aud: 'authenticated', role: 'authenticated', email: role + '@example.test',
+    app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00.000Z',
+  }]));
+  const codes = new Map();
+  const access = new Map();
+  const refresh = new Map();
+  const events = [];
+  let nextLogin = 'owner';
+  let nextLogoutRejection;
+
+  function issueSession(role, options = {}) {
+    if (!Object.hasOwn(users, role)) throw new Error('Unknown fixture identity.');
+    const expires_in = options.expired ? -120 : 3600;
+    const expires_at = Math.floor(Date.now() / 1000) + expires_in;
+    const access_token = randomUUID();
+    const refresh_token = randomUUID();
+    access.set(access_token, { role, refresh_token, expires_at });
+    refresh.set(refresh_token, { role, large: options.largeOnRefresh });
+    const user = options.large
+      ? { ...users[role], user_metadata: { fixturePadding: 'x'.repeat(3500) } }
+      : users[role];
+    return { access_token, refresh_token, user, expires_in, expires_at, token_type: 'bearer' };
+  }
+
+  const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+      if (!response.headersSent) json(response, 400, { message: 'Invalid fixture request.' });
+      else response.end();
+    });
+  });
+
+  async function handle(request, response) {
+    const url = new URL(request.url, mockOrigin);
+    const path = url.pathname;
+    const method = request.method;
+    const token = request.headers.authorization?.replace(/^Bearer /i, '');
+    const current = access.get(token);
+    const role = current && current.expires_at > Date.now() / 1000 ? current.role : 'anonymous';
+    const record = (operation, identity = role) => events.push({ operation, method, path, identity });
+
+    // Only the isolated Playwright runner needs to select a non-owner in
+    // another process. This endpoint is on the disposable loopback fixture.
+    if (method === 'POST' && path === '/__fixture/next-sign-in-other') {
+      nextLogin = 'other';
+      response.writeHead(204);
+      return response.end();
+    }
+    if (method === 'GET' && path === '/auth/v1/authorize') {
+      record('authorize', nextLogin);
+      if (url.searchParams.get('provider') !== 'google'
+        || url.searchParams.get('redirect_to') !== appOrigin + '/auth/callback'
+        || url.searchParams.get('code_challenge_method')?.toLowerCase() !== 's256'
+        || !url.searchParams.get('code_challenge')) {
+        return json(response, 400, { message: 'Use the local PKCE callback.' });
+      }
+      const code = randomUUID();
+      codes.set(code, { challenge: url.searchParams.get('code_challenge'), role: nextLogin });
+      nextLogin = 'owner';
+      const callback = new URL('/auth/callback', appOrigin);
+      callback.searchParams.set('code', code);
+      response.writeHead(303, { Location: callback.href, 'Cache-Control': 'no-store' });
+      return response.end();
+    }
+    if (method === 'POST' && path === '/auth/v1/token') {
+      const body = await readBody(request);
+      if (url.searchParams.get('grant_type') === 'pkce') {
+        const recordForCode = codes.get(body.auth_code);
+        record('pkce', recordForCode?.role);
+        if (recordForCode && typeof body.code_verifier === 'string' &&
+          createHash('sha256').update(body.code_verifier).digest('base64url') === recordForCode.challenge) {
+          codes.delete(body.auth_code);
+          return json(response, 200, issueSession(recordForCode.role));
+        }
+        return json(response, 400, { code: 'validation_failed', message: 'Invalid fixture PKCE exchange.' });
+      }
+      if (url.searchParams.get('grant_type') === 'refresh_token') {
+        const nextSession = refresh.get(body.refresh_token);
+        record('refresh', nextSession?.role);
+        if (nextSession) {
+          refresh.delete(body.refresh_token);
+          return json(response, 200, issueSession(nextSession.role, { large: nextSession.large }));
+        }
+        return json(response, 400, { code: 'refresh_token_not_found', message: 'Fixture refresh token not found.' });
+      }
+    }
+    if (method === 'GET' && path === '/auth/v1/user') {
+      record('user');
+      if (role !== 'anonymous') return json(response, 200, users[role]);
+      return json(response, 403, { code: 'bad_jwt', message: 'No valid fixture user.' });
+    }
+    if (method === 'POST' && path === '/auth/v1/logout') {
+      const requestedScope = url.searchParams.get('scope');
+      const scope = ['local', 'global', 'others'].includes(requestedScope) ? requestedScope : 'unknown';
+      events.push({ operation: 'logout', method, path, identity: role, scope });
+      if (role === 'anonymous') return json(response, 403, { code: 'session_not_found', message: 'No fixture session.' });
+      if (nextLogoutRejection) {
+        const status = nextLogoutRejection;
+        nextLogoutRejection = undefined;
+        if (status !== 500) refresh.delete(current.refresh_token);
+        return json(response, status, { message: 'Synthetic logout failure detail' });
+      }
+      refresh.delete(current.refresh_token);
+      response.writeHead(204);
+      return response.end();
+    }
+    if (path.startsWith('/rest/v1/')) {
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/get_studio_metrics') {
+        record('read');
+        return json(response, 200, {
+          month: '2026-01', costs: { settled: 0, reserved: 0, uncertain: 0,
+            inputTokens: 0, outputTokens: 0, searchRequests: 0, meteredResponses: 0 },
+          costByKind: [], editorial: { articles: 0, drafts: 0, publishedPt: 0, publishedEn: 0 },
+          jobs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, uncertain: 0 }, recent: [],
+        });
+      }
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume'
+        && (await readBody(request)).p_action === 'status') {
+        record('read');
+        return json(response, 200, { content: { pt: resumeLocale, en: resumeLocale },
+          revision: 0, reviewed: false, release: null });
+      }
+      if (method !== 'GET' && method !== 'HEAD') {
+        record('write-refused');
+        return json(response, 405, { message: 'The fixture Data API is read-only.' });
+      }
+      record('read');
+      if (path === '/rest/v1/owners') {
+        const matches = role === 'owner' && url.searchParams.get('user_id') === 'eq.' + ownerId;
+        return json(response, 200, matches ? [{ user_id: ownerId }] : []);
+      }
+      if (path === '/rest/v1/articles' && role === 'owner') {
+        return json(response, 200, [{
+          id: articleId, updated_at: fixtureDate,
+          article_heads: [{ locale: 'pt', article_revisions: { title: privateMarker } }],
+        }]);
+      }
+      if (path === '/rest/v1/article_heads' && role === 'owner'
+        && url.searchParams.get('article_id') === 'eq.' + articleId) {
+        return json(response, 200, [{ revision: draft }]);
+      }
+      if (path === '/rest/v1/article_revisions' && role === 'owner'
+        && url.searchParams.get('article_id') === 'eq.' + articleId) {
+        return json(response, 200, [draft]);
+      }
+      if (path === '/rest/v1/publications' && url.searchParams.get('withdrawn_at') === 'is.null'
+        && [...url.searchParams.entries()].filter(([key]) => ['slug', 'locale', 'revision_id', 'article_id'].includes(key))
+          .every(([key, value]) => value === 'eq.' + snapshot[key])) {
+        return json(response, 200, [snapshot]);
+      }
+      if (path === '/rest/v1/channel_versions' && role === 'owner'
+        && url.searchParams.get('id') === null) {
+        return json(response, 200, []);
+      }
+      if (path === '/rest/v1/channel_versions' && role === 'owner'
+        && url.searchParams.get('id') === 'eq.' + channelVersionId) {
+        return json(response, 200, {
+          id: channelVersionId, revision_id: '00000000-0000-4000-8000-000000000005',
+          channel: 'substack', locale: 'en', body: 'Synthetic export draft.',
+          hash: 'fixture', blog_url: appOrigin + '/en',
+          created_at: '2026-01-01T00:00:00.000Z',
+        });
+      }
+      if (['articles', 'ai_usage_reservations', 'publications', 'site_settings', 'resume_release', 'linkedin_connections', 'linkedin_publications', 'channel_version_heads', 'manual_channel_publications', 'review_findings', 'publication_approvals', 'jobs'].includes(path.split('/').at(-1))) {
+        return json(response, 200, []);
+      }
+    }
+    return json(response, 404, { message: 'Unsupported fixture endpoint.' });
+  }
+
+  await listen(server, port);
+  const origin = 'http://' + host + ':' + server.address().port;
+  return {
+    origin,
+    issueSession,
+    nextSignIn(role) {
+      if (!Object.hasOwn(users, role)) throw new Error('Unknown fixture identity.');
+      nextLogin = role;
+    },
+    rejectNextLogout(status) {
+      if (![401, 403, 404, 500].includes(status)) throw new Error('Unsupported fixture logout status.');
+      nextLogoutRejection = status;
+    },
+    events: () => events.map((event) => ({ ...event })),
+    close: () => close(server),
+    async request(path, { method, body, session } = {}) {
+      if (!path.startsWith('/') || new URL(path, origin).origin !== origin) {
+        throw new Error('Fixture requests must be loopback.');
+      }
+      return fetch(origin + path, {
+        method: method ?? (body === undefined ? 'GET' : 'POST'),
+        headers: {
+          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(session ? { Authorization: 'Bearer ' + session.access_token } : {}),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: 'manual',
+      });
+    },
+  };
+}
+
+const timedOut = Symbol('timed out');
+
+async function waitWithin(promise, timeoutMs) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, timedOut); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function waitForFixtureBuild(child, { timeoutMs = 120_000, signal } = {}) {
+  const result = await waitWithin(once(child, 'exit', { signal }), timeoutMs);
+  if (result === timedOut) throw new Error('Fixture production build timed out.');
+  if (result[0] !== 0) throw new Error('Fixture production build failed.');
+}
+
+export async function stopFixtureChild(child, { graceMs = 1500, forceMs = 1500 } = {}) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  child.kill('SIGTERM');
+  if (await waitWithin(exited, graceMs) !== timedOut) return;
+  child.kill('SIGKILL');
+  if (await waitWithin(exited, forceMs) === timedOut) {
+    child.unref();
+    throw new Error('Fixture child did not exit after forced shutdown.');
+  }
+}
+
+export async function startFixtureApp({ signal, httpsSite = false } = {}) {
+  readFixtureConfig();
+  for (const name of ['.env', '.env.local', '.env.production', '.env.production.local']) {
+    if (existsSync(new URL('../../' + name, import.meta.url))) {
+      throw new Error('Use a dedicated worktree without Next.js production env files.');
+    }
+  }
+  signal?.throwIfAborted();
+  await assertPortAvailable(appPort);
+  const fixture = await startMockAuth();
+  const env = {
+    // Inherit only environment needed to start Node/Next; no secrets, proxies, or injected flags.
+    ...Object.fromEntries(['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'WINDIR', 'TMPDIR', 'TMP', 'TEMP']
+      .filter((key) => process.env[key] !== undefined).map((key) => [key, process.env[key]])),
+    NEXT_PUBLIC_SUPABASE_URL: fixture.origin,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: 'local-test-fixture-public-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'local-test-fixture-admin-key',
+    SITE_URL: httpsSite ? appOrigin.replace(/^http:/, 'https:') : appOrigin,
+    WORKER_SECRET: 'local-test-fixture-worker',
+    NEXT_TELEMETRY_DISABLED: '1',
+  };
+  const next = fileURLToPath(new URL('../../node_modules/next/dist/bin/next', import.meta.url));
+  const run = (args) => spawn(process.execPath, [next, ...args], { cwd: root, env, stdio: 'inherit' });
+  let child;
+  const stop = async () => {
+    try {
+      await stopFixtureChild(child);
+    } finally {
+      await fixture.close();
+    }
+  };
+  let stopping;
+  const closeApp = () => stopping ??= stop();
+  try {
+    signal?.throwIfAborted();
+    child = run(['build']);
+    await waitForFixtureBuild(child, { signal });
+    await assertPortAvailable(appPort);
+    signal?.throwIfAborted();
+    child = run(['start', '-H', host, '-p', String(appPort)]);
+    const done = once(child, 'exit');
+    return { fixture, appOrigin, done, close: closeApp };
+  } catch (error) {
+    await closeApp();
+    throw error;
+  }
+}
+
+export async function runWithFixtureApp(task, { gracefulSignalShutdown = false, httpsSite = false } = {}) {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const signals = ['SIGINT', 'SIGTERM'];
+  for (const signal of signals) process.on(signal, abort);
+  const interrupted = once(controller.signal, 'abort');
+  let app;
+  try {
+    app = await startFixtureApp({ signal: controller.signal, httpsSite });
+    controller.signal.throwIfAborted();
+    await Promise.race([interrupted, task(app)]);
+    controller.signal.throwIfAborted();
+  } catch (error) {
+    if (!gracefulSignalShutdown || !controller.signal.aborted || error.name !== 'AbortError') throw error;
+  } finally {
+    try {
+      await app?.close();
+    } finally {
+      for (const signal of signals) process.removeListener(signal, abort);
+    }
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  await runWithFixtureApp(async (app) => {
+    const [status, signal] = await app.done;
+    process.exitCode = status ?? (signal ? 0 : 1);
+  }, { gracefulSignalShutdown: true });
+}

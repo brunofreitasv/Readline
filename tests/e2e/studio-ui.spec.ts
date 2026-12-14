@@ -117,7 +117,8 @@ test.describe('owner Studio shell', () => {
     await expect(theme).toBeEnabled();
     await expect(header.getByRole('link', { name: 'Ver publicação' })).toHaveAttribute('href', '/pt');
     for (const link of [skip, header.getByRole('link', { name: 'readline', exact: true }),
-      header.getByRole('link', { name: 'Ver publicação' }), ...await header.getByRole('navigation').getByRole('link').all(), theme]) {
+      header.getByRole('link', { name: 'Ver publicação' }), ...await header.getByRole('navigation').getByRole('link').all(),
+      theme, header.getByRole('button', { name: 'Sair', exact: true })]) {
       await page.keyboard.press('Tab');
       await expect(link).toBeFocused();
     }
