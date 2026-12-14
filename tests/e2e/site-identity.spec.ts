@@ -50,7 +50,10 @@ test('owner edits site identity without losing profile settings', async ({ page,
     await page.goto('/studio/settings');
     const profile = page.locator('form[aria-labelledby="settings-profile"]');
     await profile.getByLabel('Nome em português').fill('Perfil atualizado');
+    const profileSave = page.waitForResponse((response) => response.request().method() === 'POST'
+      && response.request().headers()['next-action'] !== undefined);
     await profile.getByRole('button', { name: 'Salvar perfil público' }).click();
+    expect((await profileSave).ok()).toBeTruthy();
     await page.goto('/studio/settings');
     await expect(page.locator('form[aria-labelledby="settings-profile"]').getByLabel('Nome em português')).toHaveValue('Perfil atualizado');
     await expect(page.locator('form[aria-labelledby="settings-identity"]').getByLabel('Título do site')).toHaveValue('Linha Editorial');
