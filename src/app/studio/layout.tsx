@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { ThemeToggle } from '@/features/editorial/theme-toggle';
 import { ReadlineWordmark } from '@/features/editorial/wordmark';
 import { StudioNavigation } from './navigation';
+import { signOutAction } from '@/features/auth/actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -16,7 +17,12 @@ export default function StudioLayout({ children }: { children: ReactNode }) {
           <Link className="studio-publication-link" href="/pt">Ver publicação</Link>
         </div>
         <StudioNavigation />
-        <ThemeToggle locale="pt" />
+        <div className="studio-session-controls">
+          <ThemeToggle locale="pt" />
+          <form action={signOutAction}>
+            <button className="studio-button" type="submit">Sair</button>
+          </form>
+        </div>
       </div>
     </header>
     {children}

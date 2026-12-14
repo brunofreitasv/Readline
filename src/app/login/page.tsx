@@ -1,6 +1,7 @@
 import { ThemeToggle } from '@/features/editorial/theme-toggle';
 import { ReadlineWordmark } from '@/features/editorial/wordmark';
 import { createClient } from '@/lib/supabase/server';
+import Link from 'next/link';
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
@@ -22,7 +23,10 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       </header>
       <main className="login-content" id="login-content" tabIndex={-1}>
         <h1>Acesso privado</h1>
-        {error && <p className="login-alert" role="alert">A conta não está autorizada.</p>}
+        {error === 'logout' ? <p className="login-alert" role="alert">
+          Não foi possível confirmar o encerramento da sessão. Volte ao estúdio e tente novamente.{' '}
+          <Link href="/studio">Ir para o estúdio</Link>
+        </p> : error && <p className="login-alert" role="alert">A conta não está autorizada.</p>}
         <form action={signIn}>
           <button className="studio-button studio-button--primary" type="submit">Entrar com Google</button>
         </form>
