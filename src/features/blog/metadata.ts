@@ -1,14 +1,16 @@
 import type { Metadata } from 'next';
 import type { Locale, Revision } from '@/features/articles/types';
+import { getPublicSiteProfile } from '@/features/settings/service';
 
 export function siteUrl(): string {
   return (process.env.SITE_URL || 'http://localhost:3000').replace(/\/$/, '');
 }
 
-export function articleMetadata(revision: Revision, translated?: Revision | null): Metadata {
+export async function articleMetadata(revision: Revision, translated?: Revision | null): Promise<Metadata> {
+  const profile = await getPublicSiteProfile();
   const path = revision.locale === 'pt' ? `/pt/artigos/${revision.slug}` : `/en/articles/${revision.slug}`;
   return {
-    title: revision.title,
+    title: { absolute: `${revision.title} · ${profile.browser_title}` },
     description: revision.body.replace(/[#*`>\[\]()]/g, '').slice(0, 160),
     alternates: {
       canonical: `${siteUrl()}${path}`,
@@ -50,10 +52,11 @@ export function publicSectionPath(locale: Locale, section: PublicSection): strin
   return section === 'home' ? localePath(locale) : `/${locale}/${section}`;
 }
 
-export function sectionMetadata(locale: Locale, section: PublicSection): Metadata {
+export async function sectionMetadata(locale: Locale, section: PublicSection): Promise<Metadata> {
+  const profile = await getPublicSiteProfile();
   const canonical = siteUrl() + publicSectionPath(locale, section);
   return {
-    title: sectionLabel(locale, section),
+    title: { absolute: `${sectionLabel(locale, section)} · ${profile.browser_title}` },
     alternates: {
       canonical,
       languages: {

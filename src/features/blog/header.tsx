@@ -5,9 +5,9 @@ import { publicSectionPath, sectionLabel, type PublicSection } from './metadata'
 import { ThemeToggle } from '@/features/editorial/theme-toggle';
 import { ReadlineWordmark } from '@/features/editorial/wordmark';
 
-export function BlogHeader({ locale, section, article }: { locale: Locale; section: PublicSection; article?: Revision }) {
+export function BlogHeader({ locale, section, article, siteTitle }: { locale: Locale; section: PublicSection; article?: Revision; siteTitle: string }) {
   return <header className="portfolio-header">
-    <ReadlineWordmark href={publicSectionPath(locale, 'home')} current={section === 'home'} />
+    <ReadlineWordmark href={publicSectionPath(locale, 'home')} current={section === 'home'} title={siteTitle} />
     <div className="portfolio-toolbar">
       <nav className="portfolio-nav" aria-label={locale === 'pt' ? 'Navegação principal' : 'Main navigation'}>
         {(['blog', 'projects', 'about'] as const).map((item) =>

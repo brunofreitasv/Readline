@@ -42,6 +42,7 @@
   min-height: 72px;
   border-bottom: 1px solid var(--editorial-border);
 }
+.portfolio-brand { min-width: 0; overflow-wrap: anywhere; word-break: break-word; }
 .portfolio-toolbar, .portfolio-nav, .portfolio-utilities, .portfolio .language-switcher {
   display: flex;
   flex-wrap: wrap;
@@ -97,6 +98,7 @@
   font-size: clamp(38px, 6vw, 56px);
   line-height: 1.06;
   letter-spacing: -.052em;
+  overflow-wrap: anywhere;
 }
 .portfolio-hero-description {
   max-width: 40ch;

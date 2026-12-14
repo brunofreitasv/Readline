@@ -1,7 +1,7 @@
 import Link from 'next/link';
 
-export function ReadlineWordmark({ href, current }: { href: string; current?: boolean }) {
+export function ReadlineWordmark({ href, current, title = 'readline' }: { href: string; current?: boolean; title?: string }) {
   return <Link className="portfolio-brand" href={href} aria-current={current ? 'page' : undefined}>
-    readline<span aria-hidden="true">.</span>
+    {title}<span aria-hidden="true">.</span>
   </Link>;
 }

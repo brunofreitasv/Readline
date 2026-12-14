@@ -1,20 +1,21 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import type { Locale, Revision } from '@/features/articles/types';
-import type { getPublicSiteProfile } from '@/features/settings/service';
+import { getPublicSiteProfile } from '@/features/settings/service';
 import { BlogHeader } from './header';
 import { languageTag, publicSectionPath, sectionLabel, type PublicSection } from './metadata';
 import '@/app/portfolio.css';
 
 type Profile = Awaited<ReturnType<typeof getPublicSiteProfile>>;
 
-export function PublicShell({ children, locale, section, article }: {
+export async function PublicShell({ children, locale, section, article }: {
   children: ReactNode; locale: Locale; section: PublicSection; article?: Revision;
 }) {
   const pt = locale === 'pt';
+  const profile = await getPublicSiteProfile();
   return <div className="portfolio" lang={languageTag(locale)}>
     <a href="#portfolio-content" className="portfolio-skip">{pt ? 'Ir para o conteúdo' : 'Skip to content'}</a>
-    <BlogHeader locale={locale} section={section} article={article} />
+    <BlogHeader locale={locale} section={section} article={article} siteTitle={profile.site_title} />
     <main id="portfolio-content" tabIndex={-1}>{children}</main>
     <footer className="portfolio-footer">
       <p>{pt ? 'Publicação independente sobre software, inteligência e engenharia.'

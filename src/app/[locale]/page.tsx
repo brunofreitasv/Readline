@@ -41,7 +41,7 @@ function featuredExcerpt(summary: string, locale: keyof typeof copy) {
 
 export async function generateMetadata({ params }: Props) {
   const { locale } = await params;
-  return isLocale(locale) ? { ...sectionMetadata(locale, 'home'), description: copy[locale].description } : {};
+  return isLocale(locale) ? { ...(await sectionMetadata(locale, 'home')), description: copy[locale].description } : {};
 }
 
 export default async function Home({ params, searchParams }: Props) {
@@ -66,7 +66,7 @@ export default async function Home({ params, searchParams }: Props) {
   return <PublicShell locale={locale} section="home">
     <section className="portfolio-hero">
       <p className="portfolio-label">{labels.eyebrow}</p>
-      <h1>{labels.headline}</h1>
+      <h1>{locale === 'pt' ? profile.slogan_pt : profile.slogan_en}</h1>
       <p className="portfolio-hero-description">{labels.description}</p>
       <SocialLinks locale={locale} profile={profile} includeRss />
     </section>

@@ -4,6 +4,8 @@ import { requireOwner } from '@/features/auth/owner';
 import { readAiConfig } from '@/features/ai/budget';
 import { getMonthlyUsage, getSiteProfile } from '@/features/settings/service';
 import { createClient } from '@/lib/supabase/server';
+import { siteIdentityInput } from '@/features/settings/site-identity';
+import { SiteIdentityForm, type SiteIdentityFormState } from '@/features/settings/site-identity-form';
 
 const profileInput = z.object({
   title_pt: z.string().trim().min(1).max(100),
@@ -22,6 +24,22 @@ async function saveProfile(form: FormData) {
   const { error } = await client.from('site_settings').upsert({ singleton: true, ...profile });
   if (error) throw new Error('PROFILE_SAVE_FAILED');
   revalidatePath('/studio/settings');
+}
+
+export async function saveSiteIdentity(previous: SiteIdentityFormState, form: FormData): Promise<SiteIdentityFormState> {
+  'use server';
+  await requireOwner();
+  const values = {
+    site_title: form.get('site_title'), browser_title: form.get('browser_title'),
+    slogan_pt: form.get('slogan_pt'), slogan_en: form.get('slogan_en'),
+  };
+  const parsed = siteIdentityInput.safeParse(values);
+  if (!parsed.success) return { status: 'invalid', values: previous.values, message: 'Confira os campos e tente novamente.' };
+  const client = await createClient();
+  const { error } = await client.from('site_settings').upsert({ singleton: true, ...parsed.data });
+  if (error) return { status: 'error', values: parsed.data, message: 'Não foi possível salvar a identidade do site.' };
+  revalidatePath('/', 'layout');
+  return { status: 'saved', values: parsed.data, message: 'Identidade do site salva.' };
 }
 
 const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
@@ -63,6 +81,7 @@ export default async function SettingsPage() {
         <button className="studio-button studio-button--primary">Salvar perfil público</button>
       </div>
     </form>
+    <SiteIdentityForm identity={profile} action={saveSiteIdentity} />
     <section className="studio-panel" aria-labelledby="settings-ai">
       <h2 id="settings-ai">Consumo de IA</h2>
       <p>Este mês, em UTC, incluindo reservas pendentes: {usd.format(monthlyUsage / 1_000_000)}.</p>
