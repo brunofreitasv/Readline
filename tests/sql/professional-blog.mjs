@@ -10,6 +10,34 @@ export async function checkProfessionalBlog(db, owner, other, article) {
   const release = async () => (await db.query('select content, published_at, withdrawn_at from public.resume_release')).rows;
 
   await impersonate(owner);
+  const identity = {
+    site_title: 'Linha Editorial', browser_title: 'Engineering Notes',
+    slogan_pt: 'Construindo com IA', slogan_en: 'Building with AI',
+  };
+  // Identity can create the singleton first; profile partial writes preserve it.
+  await db.query('insert into public.site_settings (singleton,site_title,browser_title,slogan_pt,slogan_en) values (true,$1,$2,$3,$4)',
+    [identity.site_title, identity.browser_title, identity.slogan_pt, identity.slogan_en]);
+  await db.query("update public.site_settings set title_pt='Perfil', title_en='Profile' where singleton");
+  assert.deepEqual((await db.query('select site_title,browser_title,slogan_pt,slogan_en from public.site_settings')).rows[0], identity);
+  await anonymous();
+  await assert.rejects(db.query("update public.site_settings set site_title='Anonymous'"), /permission denied/);
+  await impersonate(other);
+  await db.query("update public.site_settings set site_title='Other'");
+  assert.equal((await db.query('select site_title from public.site_settings')).rows[0].site_title, identity.site_title);
+  await db.exec('set role service_role');
+  await db.query('delete from public.site_settings');
+  await impersonate(owner);
+  // The existing profile form can create the singleton first; identity writes preserve profile fields.
+  await db.query("insert into public.site_settings (singleton,title_pt,title_en) values (true,'Perfil','Profile')");
+  assert.deepEqual((await db.query('select site_title,browser_title,slogan_pt,slogan_en from public.site_settings')).rows[0], {
+    site_title: 'readline', browser_title: 'Readline', slogan_pt: 'Engenharia na fronteira.', slogan_en: 'Engineering at the frontier.',
+  });
+  await db.query('update public.site_settings set site_title=$1,browser_title=$2,slogan_pt=$3,slogan_en=$4 where singleton',
+    [identity.site_title, identity.browser_title, identity.slogan_pt, identity.slogan_en]);
+  assert.deepEqual((await db.query('select title_pt,title_en,site_title,browser_title,slogan_pt,slogan_en from public.site_settings')).rows[0], {
+    title_pt: 'Perfil', title_en: 'Profile', ...identity,
+  });
+
   const hash = 'c'.repeat(64);
   const save = async (name, slug, tags, publish) => {
     const row = (await db.query("select public.save_article_revision(null,'pt',$1,$2,$3,$4,$5,null,null) as id",
