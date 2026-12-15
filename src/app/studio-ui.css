@@ -602,3 +602,51 @@
   .studio-flow .translation-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .studio-form-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Focused bilingual editors. Keep layout and disclosure scoped to these pages. */
+.studio-edit-workspace { gap: 32px; }
+.studio-edit-tabs { display: grid; gap: 24px; min-width: 0; }
+.studio-edit-tabs [hidden] { display: none !important; }
+.studio-edit-tabpanel { display: grid; gap: 24px; min-width: 0; }
+.studio-edit-tablist { display: flex; flex-wrap: wrap; gap: 4px 20px; border-block-end: 1px solid var(--editorial-border); }
+.studio-edit-tablist > button {
+  min-height: 44px; padding: 10px 4px; border: 0; border-block-end: 2px solid transparent;
+  background: transparent; color: var(--editorial-nav); font: 600 14px/1.4 var(--editorial-sans); cursor: pointer;
+}
+.studio-edit-tablist > button[aria-selected='true'] { color: var(--editorial-accent); border-block-end-color: var(--editorial-accent); }
+.studio-edit-heading { display: grid; gap: 8px; }
+.studio-edit-heading p { margin: 0; color: var(--editorial-nav); }
+.studio-edit-group { display: grid; gap: 20px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.studio-edit-group > legend { padding: 0; margin-block-end: 16px; }
+.studio-edit-section + .studio-edit-section {
+  margin-block-start: 12px; padding-block-start: 28px; border-block-start: 1px solid var(--editorial-border);
+}
+.studio-edit-section { display: grid; gap: 20px; min-width: 0; }
+.studio-edit-section h2, .studio-edit-section h3 { margin: 0; }
+.studio-edit-section .studio-inset { gap: 16px; }
+.studio-edit-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 12px 24px; padding-block-start: 20px; border-block-start: 1px solid var(--editorial-border);
+}
+.studio-edit-actions > p { flex: 1 1 16rem; margin: 0; }
+.studio-edit-actions .studio-actions { margin: 0; }
+.studio-surface .studio-edit-quiet {
+  --studio-button-border: transparent; --studio-button-background: transparent; padding-inline: 8px;
+}
+.studio-surface .studio-edit-quiet.studio-button--danger { --studio-button-text: var(--studio-danger); }
+.studio-edit-details { min-width: 0; }
+.studio-edit-details > summary { min-height: 44px; padding-block: 10px; cursor: pointer; font-weight: 550; color: var(--editorial-nav); }
+.studio-edit-details[open] > summary { margin-block-end: 12px; }
+.studio-edit-details > :not(summary) { margin-block-start: 12px; }
+.studio-edit-status { padding: 12px 16px; border-inline-start: 3px solid var(--editorial-accent); background: var(--editorial-page); }
+.studio-edit-status p { margin: 0; }
+.studio-edit-status p + p { margin-block-start: 8px; }
+.studio-edit-confirmation { grid-column: 1 / -1; }
+.studio-edit-confirmation p { margin: 0; }
+@media (min-width: 768px) {
+  .studio-edit-workspace { gap: 36px; }
+  .studio-edit-workspace .studio-panel { padding: 28px; }
+  .studio-edit-section + .studio-edit-section { margin-block-start: 20px; padding-block-start: 32px; }
+}
+.studio-edit-section > .studio-button { justify-self: start; }
+.studio-edit-section .studio-inset > .studio-edit-quiet { justify-self: end; }

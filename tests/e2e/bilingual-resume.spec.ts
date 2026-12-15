@@ -18,7 +18,15 @@ test('English résumé prepares once, accepts a reviewed Portuguese correction, 
     if (error) throw error;
     return data;
   };
+  const select = (view: 'Editar original' | 'Tradução e revisão') =>
+    page.getByRole('tab', { name: view, exact: true }).click();
+  const more = async () => {
+    const details = page.locator('details').filter({ hasText: 'Idioma original e mais opções' });
+    if (await details.getAttribute('open') === null) await details.locator('summary').click();
+  };
   const discard = async () => {
+    await select('Editar original');
+    await more();
     await page.getByRole('button', { name: 'Descartar rascunho' }).click();
     await page.getByRole('button', { name: 'Confirmar descarte' }).click();
     await expect(page.getByText('Rascunho descartado.', { exact: true })).toBeVisible();
@@ -35,10 +43,18 @@ test('English résumé prepares once, accepts a reviewed Portuguese correction, 
   await expect(source).toBeEmpty();
   try {
     await source.fill('Synthetic systems engineer.');
+    await select('Tradução e revisão');
+    await expect(publish).toBeHidden();
+    await select('Editar original');
+    await expect(source).toHaveValue('Synthetic systems engineer.');
+    await expect(page.locator('.studio-edit-actions .studio-button--primary:visible')).toHaveCount(1);
+    for (const heading of ['Resumo', 'Experiência', 'Formação', 'Competências']) {
+      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+    }
     await page.getByRole('button', { name: 'Salvar rascunho' }).click();
     await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
     expect(await requests()).toEqual([]);
-    await expect(publish).toBeDisabled();
+    await expect(publish).toBeHidden();
     await prepare.click();
     await expect(page.getByText('Tradução em fila.', { exact: true })).toBeVisible();
     await page.reload();
@@ -58,8 +74,9 @@ test('English résumé prepares once, accepts a reviewed Portuguese correction, 
     expect(await snapshot()).toEqual(previous);
     await expect(page.getByText('Há uma tradução preparada para conferir.')).toBeVisible({ timeout: 15000 });
     await page.reload();
+    await select('Tradução e revisão');
     await expect(page.getByRole('tabpanel', { name: 'Português' })).toContainText('Ainda não há conteúdo neste rascunho.');
-    await expect(page.getByRole('button', { name: 'Confirmar revisão da tradução' })).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Confirmar revisão da tradução' })).toBeHidden();
     await page.getByText('Prévia da tradução preparada', { exact: true }).click();
     await expect(page.getByText('Engenharia de sistemas.', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'Usar tradução preparada' }).click();
@@ -70,7 +87,7 @@ test('English résumé prepares once, accepts a reviewed Portuguese correction, 
     const target = page.getByRole('group', { name: 'Tradução · Português' }).getByRole('textbox', { name: 'Resumo profissional' });
     await target.fill('Engenharia de sistemas revisada.');
     await page.getByRole('button', { name: 'Salvar tradução' }).click();
-    await expect(publish).toBeDisabled();
+    await expect(publish).toBeHidden();
     await page.getByRole('button', { name: 'Confirmar revisão da tradução' }).click();
     await publish.click();
     await expect(page.getByText('Currículo publicado nos dois idiomas.', { exact: true })).toBeVisible();
@@ -79,6 +96,7 @@ test('English résumé prepares once, accepts a reviewed Portuguese correction, 
       en: { summary: 'Synthetic systems engineer.' }, pt: { summary: 'Engenharia de sistemas revisada.' },
     });
 
+    await select('Editar original');
     await source.fill('Unpublished edits.');
     await page.getByRole('button', { name: 'Salvar rascunho' }).click();
     await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
@@ -95,19 +113,21 @@ test('English résumé prepares once, accepts a reviewed Portuguese correction, 
     if (failureError) throw failureError;
     await expect(page.getByText('Limite de gastos da IA atingido.')).toBeVisible({ timeout: 15000 });
     expect(await snapshot()).toEqual(live);
-    await expect(publish).toBeDisabled();
+    await expect(publish).toBeHidden();
     const history = page.getByRole('region', { name: 'Versões anteriores da tradução' });
-    const archived = history.locator('details').filter({ hasText: 'Engenharia de sistemas.' }).first();
+    await history.getByText('Versões anteriores da tradução', { exact: true }).click();
+    const archived = history.locator('details.studio-inset').filter({ hasText: 'Engenharia de sistemas.' }).first();
     await archived.locator('summary').click();
     await archived.getByRole('button', { name: 'Usar como rascunho manual' }).click();
     await expect(target).toHaveValue('Engenharia de sistemas.');
-    await expect(publish).toBeDisabled();
+    await expect(publish).toBeHidden();
     expect(await snapshot()).toEqual(live);
     await page.getByRole('button', { name: 'Salvar tradução' }).click();
     await expect(page.getByText('Tradução salva.', { exact: true })).toBeVisible();
-    await expect(publish).toBeDisabled();
+    await expect(publish).toBeHidden();
   } finally {
     await page.goto('/studio/resume');
+    await more();
     const withdraw = page.getByRole('button', { name: 'Retirar publicação' });
     if (await withdraw.isVisible()) {
       await withdraw.click();
