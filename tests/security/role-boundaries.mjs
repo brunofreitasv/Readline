@@ -23,14 +23,16 @@ export async function checkRoleBoundaries(app, ownerJar) {
   ];
   const owner = { Cookie: cookieHeader(ownerJar) };
   const manifest = JSON.parse(readFileSync(new URL('../../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
+  const retiredActions = new Set(['readPublishedTranslationAction', 'requestPublishedTranslationAction', 'changePublishedTranslationAction']);
+  assert.ok(Object.values(manifest.node).every(({ exportedName }) => !retiredActions.has(exportedName)),
+    'a cached owner client cannot invoke a removed translation Server Action');
   const protectedActions = [
-    ['/studio/settings', 'src/features/settings/draft-actions.ts', 'updateSettingsDraft',
-      ['identity', 'prepare', 0]],
-    ['/studio/settings', 'src/features/settings/draft-actions.ts', 'updateSettingsDraft',
-      ['profile', 'save_shared', 0, { content: { github_url: '', linkedin_url: '' } }]],
-    ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume', ['prepare', 0]],
-    ['/studio/articles/' + articleId, 'src/features/translations/actions.ts', 'requestTranslationAction',
-      [revisionId, null, false]],
+    ['/studio/settings', 'src/features/settings/draft-actions.ts', 'saveSettingsSection',
+      [{ section: 'profile', revision: 0, locale: 'pt', localized: { title: 'Dados sintéticos', bio: '' },
+        shared: { github_url: '', linkedin_url: '' } }]],
+    ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume', [{ action: 'publish', revision: 0 }]],
+    ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume',
+      [{ action: 'withdraw', revision: 0, publishedAt: '2026-01-01T00:00:00.000001Z' }]],
   ].map(([path, file, name, args]) => {
     const action = Object.entries(manifest.node).find(([, reference]) =>
       reference.filename === file && reference.exportedName === name)?.[0];
@@ -42,8 +44,25 @@ export async function checkRoleBoundaries(app, ownerJar) {
     assert.equal(response.status, 200, path);
     assert.match(response.headers.get('cache-control') ?? '', /no-store/, path);
     const body = await response.text();
+    if (path === '/studio/articles/' + articleId) {
+      assert.match(body, /Private exact published Markdown/);
+      assert.match(body, /private-edition-url/);
+      assert.doesNotMatch(body, /Versão em|Gerar versão|Cancelar tradução|Configure o Gemini e o orçamento para gerar uma tradução/);
+      assert.match(body, /Revisão fundamentada/);
+      assert.equal((body.match(/<textarea\b/g) ?? []).length, 1, 'only the original Markdown editor is rendered');
+    }
+    if (path === '/studio/resume') {
+      assert.match(body, /Retired private CV candidate/);
+      assert.match(body, /Original · (?:<!-- -->)?Inglês/);
+      assert.doesNotMatch(body, /Preparar publicação|Tradução e revisão/);
+      assert.equal((body.match(/<textarea\b/g) ?? []).length, 1);
+    }
     assert.match(body, /<button\b[^>]*>\s*Sair\s*<\/button>/i, path);
-    if (path === '/studio/settings') assert.ok(body.includes('Perfil público'), 'Expected the owner settings screen');
+    if (path === '/studio/settings') {
+      assert.match(body, /Perfil público/);
+      assert.equal((body.match(/>Salvar e publicar<\/button>/g) ?? []).length, 2, 'one action in each mounted settings section');
+      assert.doesNotMatch(body, /Preparar publicação|Tradução e revisão|Histórico privado/);
+    }
   }
   for (const [method, path, status] of apiPaths) {
     const response = await request(path, { method, headers: owner });
@@ -94,6 +113,16 @@ export async function checkRoleBoundaries(app, ownerJar) {
         label + ' expected fixture Auth decision');
     }
   }
+  const settings = protectedActions.find(({ name }) => name === 'saveSettingsSection');
+  const beforeSettings = app.fixture.events().length;
+  const originless = await request(settings.path, {
+    method: 'POST', headers: { ...owner, 'Next-Action': settings.action, 'Content-Type': 'text/plain;charset=UTF-8' },
+    body: JSON.stringify(settings.args),
+  });
+  assert.equal(originless.status, 200);
+  assert.match(await originless.text(), /Apenas o proprietário pode alterar as configurações/);
+  assert.ok(app.fixture.events().slice(beforeSettings).every(({ path }) => path !== '/rest/v1/rpc/save_settings_section_v3'),
+    'originless request must never reach the settings publication RPC');
   for (const authorization of [undefined, 'Bearer invalid-fixture-worker']) {
     const before = app.fixture.events().length;
     const response = await request('/api/internal/worker', {
@@ -109,10 +138,10 @@ export async function checkRoleBoundaries(app, ownerJar) {
   const unpublished = await request('/pt/artigos/fixture-private');
   assert.equal(unpublished.status, 404);
   assert.ok(!(await unpublished.text()).includes(privateMarker));
-  for (const path of ['/pt', '/en', '/pt/blog', '/en/blog', '/pt/rss.xml', '/en/rss.xml', '/sitemap.xml']) {
+  for (const path of ['/pt', '/pt/blog', '/pt/rss.xml', '/sitemap.xml']) {
     const response = await request(path);
     assert.equal(response.status, 200, path);
     assert.ok(!(await response.text()).includes(privateMarker), path);
   }
-  console.log('PASS: 4 identities × 7 Studio routes and 3 protected APIs; 12 denied prepare/save actions, 2 denied worker requests, 9 public draft-exclusion checks');
+  console.log(`PASS: 4 identities × 7 Studio routes and 3 protected APIs; ${protectedActions.length * cases.length} denied Studio actions, 2 denied worker requests, 9 public draft-exclusion checks`);
 }

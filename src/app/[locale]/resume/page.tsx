@@ -1,28 +1,25 @@
-import { notFound } from 'next/navigation';
-import { isLocale, sectionMetadata } from '@/features/blog/metadata';
+import { languageTag, sectionMetadata } from '@/features/blog/metadata';
 import { PublicShell, SectionIntro } from '@/features/blog/public-shell';
+import { resumeOriginal } from '@/features/blog/section-language';
+import { requireCanonicalSection, type PublicSectionProps } from '@/features/blog/section-route';
 import { ResumeContent } from '@/features/resume/resume-content';
-import { getPublicResume } from '@/features/resume/service';
+import { getPublicResumeRelease } from '@/features/resume/service';
 import '@/app/resume.css';
 
-type Props = { params: Promise<{ locale: string }> };
 export const dynamic = 'force-dynamic';
 
-export async function generateMetadata({ params }: Props) {
-  const { locale } = await params;
-  return isLocale(locale) ? sectionMetadata(locale, 'resume') : {};
+export async function generateMetadata({ params }: PublicSectionProps) {
+  return (await params).locale === 'pt' ? sectionMetadata('resume') : {};
 }
 
-export default async function Resume({ params }: Props) {
-  const { locale } = await params;
-  if (!isLocale(locale)) notFound();
-  const content = await getPublicResume(locale);
-  return <PublicShell locale={locale} section="resume">
+export default async function Resume({ params, searchParams }: PublicSectionProps) {
+  requireCanonicalSection((await params).locale, 'resume', await searchParams);
+  const original = resumeOriginal(await getPublicResumeRelease());
+  return <PublicShell section="resume">
     <div className="portfolio-reading">
-      <SectionIntro locale={locale} section="resume" />
-      {content ? <ResumeContent content={content} locale={locale} /> : <p className="portfolio-muted">
-        {locale === 'pt' ? 'O currículo ainda não está disponível.' : 'The résumé is currently unavailable.'}
-      </p>}
+      <SectionIntro section="resume" />
+      {original ? <div lang={languageTag(original.locale)}><ResumeContent content={original.content} locale={original.locale} /></div>
+        : <p className="portfolio-muted">O currículo ainda não está disponível.</p>}
     </div>
   </PublicShell>;
 }

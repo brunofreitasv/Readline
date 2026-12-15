@@ -9,7 +9,7 @@ From the repository root, after `npm ci`:
 | Command | What it checks | Requirements |
 | --- | --- | --- |
 | `npm run lint` / `npm run typecheck` | ESLint and TypeScript types | None |
-| `npm test` | Unit tests for Markdown, AI, translation, export, and LinkedIn logic | None; no live provider calls |
+| `npm test` | Unit tests for Markdown, AI review, canonical editors, public routing, export, and LinkedIn logic | None; no live provider calls |
 | `npm run test:sql` | Legacy upgrade fixtures, restore SQL, authorization, PT/EN publication, jobs, and distribution in embedded PostgreSQL (PGlite) | No Docker |
 | `npm run build` | Next.js production build | Does not replace a smoke test against Supabase |
 | `npm run test:integration` | Workflows and permissions against local Supabase | Docker, Supabase CLI, and two local accounts |
@@ -83,7 +83,7 @@ Run `node --env-file=.env.integration .env.integration-runner.mjs`. If a previou
 
 Use the [loopback-only security harness](../../tests/security/README.md) to
 exercise login and owner routes with a Next.js production build and synthetic
-Auth/Data API. The harness does not write data. Its optional Chromium mode
+Auth/Data API. The default harness does not write data. The separate single-language browser test writes only to disposable embedded SQL. Its optional Chromium mode
 never reuses the normal development server. This does not replace validation
 against disposable Supabase. Run the production-build scripts sequentially
 in a dedicated worktree without Next.js environment files. See the
@@ -93,12 +93,13 @@ candidate results and remaining release gates.
 | Command | Coverage and limits |
 | --- | --- |
 | `node --test tests/security/fixture.test.mjs` | Fixture confinement, session lifecycle and teardown. |
-| `node tests/security/smoke-http.mjs` | Synthetic Auth/Data API; application route/role matrix, denied bilingual prepare/save actions and worker requests, public published/draft boundary. |
+| `node tests/security/smoke-http.mjs` | Synthetic Auth/Data API; application route/role matrix, denied Studio actions and worker requests, legacy/canonical language routes, metadata, feeds, private archives and publication boundaries. |
 | `node tests/security/auth-cookies.mjs` | Synthetic PKCE, callback rejection, cookie refresh/rotation, chunk deletion. |
 | `node tests/security/logout.mjs` | Real app logout form; synthetic refresh revocation, current-session scope, retries, cookie deletion, and protected URLs. Issued access JWTs may remain valid until expiry. |
 | `node tests/security/headers.mjs` | Production nonce policy, header and cache-control assertions, RSC responses, published routes, and exports. Not browser enforcement. |
 | `node tests/security/headers.mjs --https-site --local-tls` | HTTPS configured while Next listens on loopback HTTP; OpenSSL creates a temporary certificate for a separately checked TLS response. Checks HSTS, anti-framing headers and Secure cookie flags on synthetic refresh. |
 | `READLINE_SECURITY_TEST=1 npm run test:e2e` | Chromium against the isolated production fixture: actual policy enforcement, theme, hydration/navigation, cookie visibility and logout. No Google or real Supabase. |
+| `node tests/security/single-language-browser.mjs` | Real Chromium + compiled Next.js; save/reload of Settings/CV against actual migrated SQL behind synthetic Auth/HTTP, redirects and desktop/mobile. Set `READLINE_SCREENSHOT_DIR` to retain screenshots. |
 | `npm run test:integration` / `CI=1 npm run test:e2e` | Use the [disposable-stack setup](#integration-tests-with-local-supabase) for real local Supabase integration and separate browser workflow coverage. `--list` only discovers tests. |
 
 ## Browser smoke test
@@ -110,7 +111,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-If system libraries are missing on Linux, see [Playwright's system dependency guide](https://playwright.dev/docs/browsers#install-system-dependencies). The configuration starts or reuses a local server on port 3000. The suite checks public navigation in both languages, theme switching, and the absence of an unpublished probe from the article route, feeds, and sitemap. To run the tests that seed publications or profile data, export the local Supabase URL and keys, including `SUPABASE_SERVICE_ROLE_KEY`, and provision a test owner. Use the manual checklist for the signed-in publishing workflow.
+If system libraries are missing on Linux, see [Playwright's system dependency guide](https://playwright.dev/docs/browsers#install-system-dependencies). The configuration starts or reuses a local server on port 3000. The suite checks one Portuguese navigation and native original article URLs, theme switching, and the absence of an unpublished probe from the article route, feeds, and sitemap. To run the tests that seed publications or profile data, export the local Supabase URL and keys, including `SUPABASE_SERVICE_ROLE_KEY`, and provision a test owner. Use the manual checklist for the signed-in publishing workflow.
 
 ### Authenticated Studio browser checks
 
@@ -120,14 +121,14 @@ For visual review, sign in as the owner and inspect all eight screens: Login, Ar
 
 ## Manual smoke test
 
-1. In a private browsing window, open `/pt`, `/en`, `/pt/rss.xml`, and `/sitemap.xml`. Confirm that `/studio` requires sign-in.
-2. Sign in as the owner and save a draft with a unique slug. In a private window, verify that the article URL returns 404 and the text is absent from listings, RSS, and the sitemap. If a second Google account exists in Auth but not in `owners`, confirm that it cannot enter the studio.
-3. With test Gemini and Tavily credentials, request a review, process the queue, and check references if the review ran a search. Choose EN as the original for one article and PT for another. Use **Preparar publicação**, reload, and confirm progress or results persist without a duplicate provider call. Verify fenced code, links and shared metadata; edit the other language manually and recheck exact-pair review.
-4. Approve and publish the test article. As an anonymous visitor, verify the title and content, the language switch after publishing both versions, and the entries in the corresponding feeds. Save a new revision without approving it and verify that the previously published version stays live. Generate a channel adaptation from the published revision.
-5. Download and check the Substack export without publishing it. To test LinkedIn OAuth in staging, connect an authorized account and check the studio connection status. Do not confirm a real send during this smoke test.
-6. Withdraw the test publication and verify that its URL and listings no longer expose it.
-7. Follow the [résumé publishing smoke test](deployment.md#6-verify-résumé-publishing) to verify the bilingual release in staging. Edit the profile and site identity in two tabs. Verify saving and preparing one section does not leak or overwrite the other; check both locales of the home and About pages and metadata before and after explicit publication.
-8. With a separate authorized staging worker and synthetic data, exercise a competing source edit and manual target correction while a request is running. Verify the old result cannot replace either, the last public snapshots remain live, and retries, insufficient budget, and malformed provider results leave no duplicate charge or publication. The [release evidence](../security/bilingual-authoring-validation.md) distinguishes which checks ran in mocks versus in a real environment.
+1. In a private browsing window, open `/pt`, `/en`, `/pt/rss.xml`, and `/sitemap.xml`. Confirm `/en` redirects to the same site, never shows a language switch, and `/studio` requires sign-in.
+2. Sign in as the owner, save an original draft with a unique slug, and confirm private text is absent from public article routes, archive, RSS and sitemap. A signed-in non-owner cannot access the Studio.
+3. Without a worker or Gemini, save and publish one PT original and one EN original. Confirm the archive lists each once with its native URL, no translations or translation jobs are offered, and draft edits stay private. Existing AI review findings still need acknowledgement.
+4. An existing historical translated edition keeps its exact live URL, label and privacy boundary; do not list it as an original or generate another. Verify the ambiguity audit and publication conflict guard for conflicting legacy pairs. Retire stale translation leases and retain uncertain usage.
+5. Download an authorized Substack export without publishing it; if testing LinkedIn OAuth, check the connection only. Do not confirm a real send. Verify editorial review and adaptation when configured.
+6. Withdraw a published article and confirm its URLs disappear from public views, RSS and sitemap. Previous archived snapshots stay private and readable to the owner.
+7. In Settings, no PT/EN picker: edit one value, save, refresh, visit the public page and verify exact saved text. Test independent sections, stale writes, and retained buffers after tab switching. In CV, verify one editor, draft-versus-release separation, canonical public page and old URL redirect.
+8. Run the disposable restore drill. PGlite tests guard, cleanup and roles; additionally use native PostgreSQL and the Supabase CLI to rehearse pending migrations in a disposable database. Real OAuth/PostgREST and native backup/restore remain separate release checks.
 
 ### Run the worker locally
 

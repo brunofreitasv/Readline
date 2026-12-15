@@ -9,8 +9,11 @@ declare
     'resume_translation_history', 'settings_drafts', 'settings_translation_history'
   ];
 begin
-  if archive_format not in ('legacy','bilingual') then
+  if archive_format not in ('legacy','bilingual','published-editions') then
     raise exception 'Unknown restore format';
+  end if;
+  if archive_format = 'published-editions' or to_regclass('public.article_edition_archive') is not null then
+    optional_tables := optional_tables || array['article_edition_archive'];
   end if;
   lock table public.owners in share mode;
   if (select count(*) from public.owners) <> 1
@@ -37,12 +40,14 @@ begin
         'singleton',true,'content',public.empty_resume(),'revision',0,'portuguese_revision',0,
         'reviewed_revision',null,'reviewed_portuguese_revision',null
       ) || case when to_jsonb(d) ? 'source_locale' then jsonb_build_object(
-        'source_locale','pt','source_version',0,'translation_source_version',null,
+        'source_locale',case when to_jsonb(d)->>'source_locale'='en' then 'en' else 'pt' end,'source_version',0,'translation_source_version',null,
         'reviewed_source_version',null,'active_request_id',null
+      ) else '{}'::jsonb end || case when to_jsonb(d) ? 'canonical_content' then jsonb_build_object(
+        'canonical_content',public.empty_resume()->'en'
       ) else '{}'::jsonb end) then
       raise exception 'Restore cannot overwrite a non-pristine résumé draft';
     end if;
-    if archive_format='bilingual' then delete from public.resume_draft; end if;
+    if archive_format<>'legacy' then delete from public.resume_draft; end if;
   end if;
 end;
 $restore$;

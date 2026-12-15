@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { privateMarker, runWithFixtureApp } from './mock-auth.mjs';
 import { assertLocation, cookieHeader, request, signIn } from './http-fixture.mjs';
+import { checkPublicLanguage } from './public-language.mjs';
 import { checkRoleBoundaries } from './role-boundaries.mjs';
 
 function headers(response) {
@@ -48,6 +49,7 @@ await runWithFixtureApp(async (app) => {
   assert.ok(!app.fixture.events().some(({ operation }) => operation === 'write-refused'));
 
   await checkRoleBoundaries(app, owner.jar);
+  await checkPublicLanguage(app);
 
   console.log(JSON.stringify({
     assertions: 'PASS: owner sign-in and article read; anonymous and non-owner denied; expected Auth and Data API call events',

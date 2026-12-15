@@ -3,8 +3,6 @@ import 'server-only';
 import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage } from '@/features/ai/budget';
 import { GeminiProvider } from '@/features/ai/gemini';
 import { searchCommunity } from '@/features/ai/search';
-import { runContentTranslationJob } from '@/features/translations/content-worker';
-import { runTranslationJob } from '@/features/translations/worker';
 import { sendLinkedIn } from '@/features/channels/linkedin/publish';
 import { runAdaptationJob } from '@/features/channels/worker';
 import { REVIEW_LIMITS, type ReviewResult } from '@/features/ai/contracts';
@@ -91,10 +89,11 @@ export async function runNext(): Promise<{ processed: boolean }> {
   if (!job) return { processed: false };
   try {
     if (job.kind === 'review') await runReviewStep(job);
-    else if (job.kind === 'translation') await runTranslationJob(job, await getJobRevision(job));
+    // Compatibility when the app updates before the schema (or a legacy lease is served).
+    else if (job.kind === 'translation') await finishJobStep(job, { status: 'failed', errorCode: 'ARTICLE_TRANSLATION_RETIRED' });
+    else if (job.kind === 'content_translation') await finishJobStep(job, { status: 'failed', errorCode: 'CONTENT_TRANSLATION_RETIRED' });
     else if (job.kind === 'adaptation_linkedin' || job.kind === 'adaptation_substack') await runAdaptationJob(job, await getJobRevision(job));
     else if (job.kind === 'linkedin_publish') await sendLinkedIn(job.id, job.leaseToken);
-    else if (job.kind === 'content_translation') await runContentTranslationJob(job);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (job.kind === 'linkedin_publish' && message !== 'STALE_LEASE') throw error;

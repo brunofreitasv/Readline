@@ -1,10 +1,8 @@
 'use server';
 
 import { requireOwner } from '@/features/auth/owner';
-import { ArticleError, getArticleSourceLocale, getCurrentRevision, revisionHash, validateTargetRevision } from '@/features/articles/repository';
-import { TranslationError } from '@/features/translations/integrity';
+import { getArticleSourceLocale, getCurrentRevision, revisionHash } from '@/features/articles/repository';
 import type { Revision } from '@/features/articles/types';
-import { getPublicationPreview } from '@/features/publishing/service';
 import { cancelJob, enqueue, latestJob } from '@/features/jobs/queue';
 import { createClient } from '@/lib/supabase/server';
 import { readAiConfig } from './budget';
@@ -16,11 +14,10 @@ export type ReviewFinding = Finding & { decision: 'accepted' | 'rejected' | null
 export async function loadReviewAction(revisionId: string) {
   const owner = await requireOwner();
   const client = await createClient();
-  const [job, findings, preview] = await Promise.all([
+  const [job, findings] = await Promise.all([
     latestJob(owner, 'review', revisionId),
     client.from('review_findings').select('id,quote,category,status,explanation,suggestion,evidence,decision')
       .eq('revision_id', revisionId).order('created_at'),
-    getPublicationPreview(owner, revisionId).catch(() => null),
   ]);
   if (findings.error) throw new Error('REVIEW_READ_FAILED');
   const calls = Array.isArray(job?.checkpoint.calls) ? job.checkpoint.calls : [];
@@ -28,7 +25,6 @@ export async function loadReviewAction(revisionId: string) {
     enabled: readAiConfig() !== null && Boolean(process.env.TAVILY_API_KEY?.trim()),
     job: job && { id: job.id, status: job.status, errorCode: job.errorCode, steps: calls.length },
     findings: (findings.data ?? []) as ReviewFinding[],
-    preview,
   };
 }
 
@@ -69,19 +65,8 @@ export async function decideFindingAction(id: string, decision: 'accepted' | 're
     }
     if (newBody.length > 100000) return { ok: false as const, code: 'INPUT_TOO_LARGE' };
     const update = { ...current, body: newBody };
-    try {
-      // Also detect unlinked legacy targets; only the current original may edit
-      // its own facts independently of the other locale.
-      const sourceLocale = await getArticleSourceLocale(owner, current.articleId);
-      if (current.locale !== sourceLocale) await validateTargetRevision(owner, update, sourceLocale);
-    } catch (error) {
-      if (error instanceof TranslationError && error.code === 'TRANSLATION_INTEGRITY') {
-        return { ok: false as const, code: 'TRANSLATION_INTEGRITY' };
-      }
-      if (error instanceof ArticleError && error.code === 'INVALID_TRANSLATION_SOURCE') {
-        return { ok: false as const, code: 'STALE' };
-      }
-      return { ok: false as const, code: 'DECISION_FAILED' };
+    if (current.sourceRevisionId !== null || current.locale !== await getArticleSourceLocale(owner, current.articleId)) {
+      return { ok: false as const, code: 'ORIGINAL_ONLY' };
     }
     newHash = revisionHash(update);
   }

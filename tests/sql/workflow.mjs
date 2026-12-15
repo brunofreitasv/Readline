@@ -1,11 +1,20 @@
+import { checkSingleLanguageRestore } from './single-language-restore.mjs';
+import { checkUnifiedPublicArchive } from './unified-public-archive.mjs';
+import { checkSingleLanguageSettings } from './single-language-settings.mjs';
+import { checkSingleLanguageResume } from './single-language-resume.mjs';
+import { checkArticleTranslationRetirement } from './article-translation-retirement.mjs';
+import { seedLegacyPublicationTopology, checkLegacyPublicationTopologyUpgrade, checkLegacyPublicationTopologyRetirement } from './legacy-publication-topology.mjs';
+import { checkCanonicalRestore } from './canonical-restore.mjs';
+import { checkPublishedTranslation } from "./published-translation.mjs";
+import { checkCanonicalEditorial } from "./canonical-editorial.mjs";
 import { checkBilingualRestore } from './bilingual-restore.mjs';
-import { checkLegacySettingsTranslation, checkSettingsTranslation } from "./settings-translation.mjs";
-import { checkLegacyResumeTranslation, checkResumeTranslation } from './resume-translation.mjs';
+import { checkCanonicalSettings, checkCanonicalSettingsUpgrade, checkSettingsLeaseRetirement, checkLegacySettingsTranslation, checkSettingsTranslation } from "./settings-translation.mjs";
+import { checkCanonicalResume, checkCanonicalResumeRestore, checkCanonicalResumeUpgrade, checkResumeLeaseRetirement, checkLegacyResumeTranslation, checkResumeTranslation } from './resume-translation.mjs';
 import assert from 'node:assert/strict';
 import { checkContentTranslationJobs } from './content-translation-jobs.mjs';
 import { checkArticlePreparation } from './article-preparation.mjs';
 import { checkArticleDirection, checkLegacyDirectionUpgrade } from './article-direction.mjs';
-import { assertLegacyBilingualPreserved, seedLegacyBilingual } from './bilingual-legacy-fixture.mjs';
+import { assertLegacyBilingualPreserved, seedLegacyBilingual, seedEditorialCheckpoint, assertEditorialCheckpointPreserved } from './bilingual-legacy-fixture.mjs';
 import { checkProfessionalBlog } from './professional-blog.mjs';
 import { checkRoleBoundaries } from './role-boundaries.mjs';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -24,15 +33,47 @@ async function initializeDb(db) {
   `);
 }
 
-const migrations = readdirSync('supabase/migrations').filter((name) => name.endsWith('.sql')).sort();
+const allMigrations = readdirSync('supabase/migrations').filter((name) => name.endsWith('.sql')).sort();
+// Historical contracts must run at their actual schema checkpoint, not the
+// newest schema where their mutating RPCs are deliberately retired.
+const migrations = allMigrations.filter((name) => name.slice(0, 4) <= '0021');
+// Supabase CLI may send one statement per execution. For the résumé
+// migration, exercise that boundary rather than letting a whole-file exec
+// implicitly supply the transaction required by LOCK TABLE. The migration's
+// SQL uses ordinary quoted strings, dollar-quoted bodies and SQL comments.
+function splitResumeMigration(sql) {
+  const statements = [];
+  let start = 0;
+  const tokens = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\$([A-Za-z_][A-Za-z_0-9]*)?\$[\s\S]*?\$\1\$|;/g;
+  for (const token of sql.matchAll(tokens)) {
+    if (token[0] !== ';') continue;
+    statements.push(sql.slice(start, token.index + 1));
+    start = token.index + 1;
+  }
+  assert.equal(sql.slice(start).trim(), '', 'migration must end with a statement terminator');
+  return statements;
+}
+
 async function applyMigrations(db, files) {
   for (const file of files) {
-    try { await db.exec(readFileSync('supabase/migrations/' + file, 'utf8')); }
+    try {
+      const sql = readFileSync('supabase/migrations/' + file, 'utf8');
+      if (file === '0020_single_language_resume.sql') {
+        for (const statement of splitResumeMigration(sql)) await db.exec(statement);
+      } else {
+        await db.exec(sql);
+      }
+    }
     catch (error) { throw new Error(file + ': ' + error.message, { cause: error }); }
   }
 }
 
 const checkpoint = migrations.indexOf('0012_site_identity.sql') + 1;
+const editorialCheckpoint = migrations.indexOf('0017_settings_translation.sql') + 1;
+const bilingualMigrations = migrations.slice(0, editorialCheckpoint);
+const successorMigrations = migrations.slice(editorialCheckpoint);
+assert.deepEqual(bilingualMigrations.map((name) => Number(name.slice(0, 4))),
+  Array.from({ length: 17 }, (_, index) => index + 1));
 assert.deepEqual(migrations.slice(0, checkpoint).map((name) => Number(name.slice(0, 4))),
   Array.from({ length: 12 }, (_, index) => index + 1));
 for (const reviewedDraft of [false, true]) {
@@ -42,20 +83,58 @@ for (const reviewedDraft of [false, true]) {
     await initializeDb(legacyDb);
     await applyMigrations(legacyDb, migrations.slice(0, checkpoint));
     const fixture = await seedLegacyBilingual(legacyDb, { reviewedDraft });
-    await applyMigrations(legacyDb, migrations.slice(checkpoint));
+    await applyMigrations(legacyDb, bilingualMigrations.slice(checkpoint));
     await assertLegacyBilingualPreserved(legacyDb, fixture);
     await checkLegacyDirectionUpgrade(legacyDb, fixture);
     await checkLegacyResumeTranslation(legacyDb, fixture, reviewedDraft);
     await checkLegacySettingsTranslation(legacyDb, fixture);
-    console.log(`pass: legacy bilingual checkpoint + ${migrations.length - checkpoint} upgrade migrations (${reviewedDraft ? 'reviewed' : 'unreviewed'} résumé draft)`);
+    console.log(`pass: legacy bilingual checkpoint + ${bilingualMigrations.length - checkpoint} upgrade migrations (${reviewedDraft ? 'reviewed' : 'unreviewed'} résumé draft)`);
+    const editorial = await seedEditorialCheckpoint(legacyDb, fixture, { reviewedDraft });
+    await applyMigrations(legacyDb, successorMigrations);
+    await assertEditorialCheckpointPreserved(legacyDb, editorial);
+    if (editorial.ids.cvRequest) {
+      const retired = await legacyDb.query("select r.invalidated_at,j.status from public.content_translation_requests r join public.jobs j on j.content_request_id=r.id where r.id=$1", [editorial.ids.cvRequest]);
+      assert.ok(retired.rows[0].invalidated_at);
+      assert.equal(retired.rows[0].status, "cancelled");
+    }
+    if (successorMigrations.some((name) => name.startsWith('0019_'))) {
+      const retired = await legacyDb.query('select id,status,error_code,lease_token,lease_until from public.jobs where id=any($1::uuid[])',
+        [[editorial.ids.leasedJob, editorial.ids.queuedTranslation]]);
+      assert.equal(retired.rows.length, 2);
+      for (const row of retired.rows) assert.deepEqual(
+        [row.status,row.error_code,row.lease_token,row.lease_until], ['cancelled','LEGACY_TRANSLATION_RETIRED',null,null]);
+      const reservation = await legacyDb.query('select state,actual_microusd from public.ai_usage_reservations where id=$1', [editorial.ids.leasedReservation]);
+      assert.deepEqual(reservation.rows, [{state:'uncertain',actual_microusd:null}]);
+      if (!successorMigrations.some((name) => name.startsWith('0021_'))) {
+        const unrelated = await legacyDb.query(
+          "select j.status,r.invalidated_at from public.jobs j join public.content_translation_requests r on r.id=j.content_request_id where r.id=$1",
+          [editorial.ids.profileRequest]);
+        assert.deepEqual(unrelated.rows, [{ status: 'queued', invalidated_at: null }], 'do not retire settings work in the résumé migration');
+      }
+    }
+    await checkCanonicalResumeUpgrade(legacyDb, fixture.owner);
+    await checkCanonicalSettingsUpgrade(legacyDb, fixture, editorial);
+    console.log(`PASS: 0017 Portuguese-first checkpoint + ${successorMigrations.length} successor migrations (${reviewedDraft ? 'reviewed' : 'unreviewed'} résumé); content, snapshots, queue/accounting, distribution and ACLs preserved`);
   } finally {
     await legacyDb.close();
   }
 }
 
+const legacyTopology = new PGlite();
+try {
+  await initializeDb(legacyTopology);
+  await applyMigrations(legacyTopology, bilingualMigrations);
+  const fixture = await seedLegacyPublicationTopology(legacyTopology);
+  await applyMigrations(legacyTopology, successorMigrations);
+  await checkLegacyPublicationTopologyUpgrade(legacyTopology, fixture);
+  console.log('PASS: 0017 draft-only source promotion preserves both public roles until deliberate editorial resolution');
+} finally {
+  await legacyTopology.close();
+}
+
 const db = new PGlite();
 await initializeDb(db);
-await applyMigrations(db, migrations);
+await applyMigrations(db, bilingualMigrations);
 const owner = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 const hash = 'a'.repeat(64);
@@ -145,5 +224,86 @@ await checkArticlePreparation(db, owner);
 await checkContentTranslationJobs(db, { owner, other, id });
 await checkResumeTranslation(db, owner);
 await checkSettingsTranslation(db, { owner, other });
-console.log(`pass: ${migrations.length} migrations, owner authorization, PT/EN publication, idempotency, distribution, uncertain LinkedIn outcome, article withdrawal, archive and bilingual résumé/settings`);
+console.log(`pass: ${bilingualMigrations.length} migrations through 0017, owner authorization, PT/EN publication, idempotency, distribution, uncertain LinkedIn outcome, article withdrawal, archive and bilingual résumé/settings`);
 await db.close();
+
+// The résumé upgrade commits its own transaction; test active legacy leases
+// in an isolated database rather than trying to roll back a committed schema.
+const canonicalResumeMigration = migrations.indexOf('0020_single_language_resume.sql');
+const resumeLeaseDb = new PGlite();
+try {
+  await initializeDb(resumeLeaseDb);
+  await applyMigrations(resumeLeaseDb, migrations.slice(0, canonicalResumeMigration));
+  const resumeStatements = splitResumeMigration(readFileSync('supabase/migrations/' + migrations[canonicalResumeMigration], 'utf8'));
+  assert.equal(resumeStatements.at(-1).trim(), 'commit;', 'migration must commit only after all changes');
+  // Simulate a failed final statement, then verify the schema can be retried.
+  for (const statement of resumeStatements.slice(0, -1)) await resumeLeaseDb.exec(statement);
+  await assert.rejects(resumeLeaseDb.exec('select 1 / 0'), { code: '22012' });
+  await resumeLeaseDb.exec('rollback');
+  const rolledBack = await resumeLeaseDb.query(`select exists (
+    select 1 from information_schema.columns where table_schema='public'
+    and table_name='resume_release' and column_name='canonical_only'
+  ) as applied`);
+  assert.equal(rolledBack.rows[0].applied, false, 'failed transaction must not leave the new release column');
+  await checkResumeLeaseRetirement(resumeLeaseDb, owner, () => applyMigrations(resumeLeaseDb, migrations.slice(canonicalResumeMigration, canonicalResumeMigration + 1)));
+  console.log('PASS: statement-by-statement résumé upgrade and active legacy lease retirement');
+} finally {
+  await resumeLeaseDb.close();
+}
+
+// Run the historical Portuguese-first contracts at the pinned 0021 schema.
+const latest = new PGlite();
+try {
+  await initializeDb(latest);
+  const canonicalSettingsMigration = migrations.indexOf("0021_single_language_settings.sql");
+  await applyMigrations(latest, migrations.slice(0, canonicalSettingsMigration));
+  await checkSettingsLeaseRetirement(latest, owner, () => applyMigrations(latest, migrations.slice(canonicalSettingsMigration, canonicalSettingsMigration + 1)));
+  await applyMigrations(latest, migrations.slice(canonicalSettingsMigration));
+  await checkCanonicalResumeRestore(latest, owner);
+  await checkCanonicalRestore(latest, { owner, other });
+  await checkCanonicalEditorial(latest, { owner, other });
+  await checkPublishedTranslation(latest, { owner, other });
+  await checkCanonicalResume(latest, { owner, other });
+  await checkCanonicalSettings(latest, { owner, other });
+  console.log(`PASS: canonical originals, optional public editions, canonical CV and settings on pinned schema 0021 (${migrations.length} migrations), exact snapshots, leases, cancellation and metering`);
+} finally {
+  await latest.close();
+}
+
+// Each forward migration has independent upgrade fixtures; also replay them
+// together, then verify final ACLs, old archives and canonical public reads.
+await checkSingleLanguageSettings();
+await checkSingleLanguageResume();
+const retirementDb = new PGlite();
+try {
+  await initializeDb(retirementDb);
+  await applyMigrations(retirementDb, allMigrations.filter((name) => name.slice(0, 4) < '0024'));
+  await checkArticleTranslationRetirement(retirementDb, owner, () => applyMigrations(retirementDb,
+    allMigrations.filter((name) => name.startsWith('0024_'))));
+  console.log('PASS: article translation retirement on integrated settings/CV schema');
+} finally {
+  await retirementDb.close();
+}
+
+const finalDb = new PGlite();
+try {
+  await initializeDb(finalDb);
+  await applyMigrations(finalDb, allMigrations);
+  await checkSingleLanguageRestore(finalDb, owner);
+  await checkUnifiedPublicArchive(finalDb);
+  console.log(`PASS: unified public archive on all ${allMigrations.length} migrations`);
+} finally {
+  await finalDb.close();
+}
+
+const retiredTopologyDb = new PGlite();
+try {
+  await initializeDb(retiredTopologyDb);
+  await applyMigrations(retiredTopologyDb, bilingualMigrations);
+  const oldTopology = await seedLegacyPublicationTopology(retiredTopologyDb);
+  await applyMigrations(retiredTopologyDb, allMigrations.slice(editorialCheckpoint));
+  await checkLegacyPublicationTopologyRetirement(retiredTopologyDb, oldTopology);
+  console.log('PASS: legacy conflicting publish fails closed through 0025; explicit withdrawal preserves archived snapshot');
+} finally {
+  await retiredTopologyDb.close();
+}

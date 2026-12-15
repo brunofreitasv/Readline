@@ -1,9 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { requestTranslationAction } from '@/features/translations/actions';
 import { decideFindingAction } from '@/features/ai/review-actions';
 
 const mocks = vi.hoisted(() => ({
-  requireOwner: vi.fn(), from: vi.fn(), enqueue: vi.fn(), rpc: vi.fn(),
+  requireOwner: vi.fn(), from: vi.fn(), rpc: vi.fn(),
   getArticleSourceLocale: vi.fn(), getCurrentRevision: vi.fn(), revisionHash: vi.fn(),
 }));
 
@@ -13,10 +12,7 @@ vi.mock('@/features/articles/repository', () => ({
   getCurrentRevision: mocks.getCurrentRevision,
   revisionHash: mocks.revisionHash,
 }));
-vi.mock('@/features/jobs/queue', () => ({ enqueue: mocks.enqueue }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: mocks.from, rpc: mocks.rpc, auth: { getUser: async () => ({ data: { user: owner } }) } }) }));
-vi.mock('@/features/publishing/service', () => ({ getPublicationPreview: vi.fn() }));
-vi.mock('@/features/ai/budget', () => ({ readAiConfig: vi.fn() }));
 
 const owner = { id: 'owner' };
 
@@ -25,19 +21,7 @@ beforeEach(() => {
   mocks.requireOwner.mockResolvedValue(owner);
 });
 
-describe('article action concurrency', () => {
-  it.each(['observed-target', null])('enqueues the displayed target (%s) without reading the latest one', async (observed) => {
-    mocks.getCurrentRevision.mockResolvedValue({ id: 'newer-head' });
-    mocks.rpc.mockResolvedValue({ data: { status: 'queued', job: null, target: null, reviewed: false } });
-
-    await expect(requestTranslationAction('source', observed)).resolves.toMatchObject({ ok: true, status: 'queued' });
-    expect(mocks.rpc).toHaveBeenCalledWith('prepare_article_translation', {
-      p_source_revision_id: 'source', p_expected_target_id: observed, p_replace_manual_target: false,
-    });
-    expect(mocks.from).not.toHaveBeenCalled();
-    expect(mocks.getCurrentRevision).not.toHaveBeenCalled();
-  });
-
+describe('review action concurrency', () => {
   it('joins the finding to its reviewed revision, not its accepted revision', async () => {
     const relationship = 'revision_id,quote,suggestion,article_revisions!review_findings_revision_id_fkey(article_id,locale)';
     const select = vi.fn((query: string) => ({
@@ -48,7 +32,8 @@ describe('article action concurrency', () => {
       } } : { data: null, error: { code: 'PGRST201' } }),
     }));
     mocks.from.mockReturnValue({ select });
-    mocks.getCurrentRevision.mockResolvedValue({ id: 'original', body: 'before' });
+    mocks.getCurrentRevision.mockResolvedValue({ id: 'original', articleId: 'article', locale: 'pt', sourceRevisionId: null, body: 'before' });
+    mocks.getArticleSourceLocale.mockResolvedValue('pt');
     mocks.revisionHash.mockReturnValue('hash');
     mocks.rpc.mockResolvedValue({ data: null, error: null });
 

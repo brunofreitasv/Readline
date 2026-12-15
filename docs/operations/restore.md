@@ -14,18 +14,26 @@ untrusted files.
   immutable revision hashes/provenance, and public snapshots (including
   withdrawal records).
 - The existing public résumé release and public settings, plus private résumé,
-  profile and identity drafts, current review state, and displaced translations.
+  profile and identity drafts, legacy review state, canonical locale markers, and displaced or withdrawn content.
+- Shipped article-edition provenance and private snapshots of editions replaced after migration 0019.
 - Private translation request rows and completed candidate results. Restore keeps
-  completed results that still match their drafts, and removes requests without
-  results. The draft foreign keys clear their pointers to those removed requests.
-  Finished, installed or reviewed drafts and live snapshots are not reset.
+  retained results for private reference and removes requests without results.
+  Latest schema invalidates retired résumé and settings requests, clears any
+  remaining résumé pointer, and retains the old PT/EN data as private history.
+  The new canonical CV payload is included in the same data-only table dump.
+  When restoring pre-0023 data into a compatible current staging schema, the
+  COPY column list identifies that it lacks the canonical CV field; after
+  guard and cleanup, the restore transaction promotes the legacy published
+  settings and recorded meaningful CV draft to the new fields. A modern
+  archive preserves its existing canonical payload and untouched sections
+  verbatim. No release is republished or reset.
 
 The archive excludes Auth users and sessions, the owners table, credentials and
 Vault, queue/jobs (all states), usage reservations and metrics, article review
 findings, and social connections/adaptations/distribution records. Restoring
-does not enqueue jobs, retranslate copy, republish or send anything. A draft
-whose queued, running, failed or uncertain translation had no result must be
-prepared again or completed manually. **Do not resume workers in a recovery
+does not enqueue jobs, retranslate copy, republish or send anything. Article
+translation jobs are retired: never requeue an old translation after restore.
+Résumé and settings remain manually editable in their single canonical payload. **Do not resume workers in a recovery
 environment until you reconcile current-month provider usage and uncertain
 outcomes against independently retained records.** This archive does not
 restore the old budget balance or establish whether an external send occurred.
@@ -34,9 +42,15 @@ restore the old budget balance or establish whether an external send occurred.
 
 1. Use compatible PostgreSQL client tools and PowerShell. Set `PGHOST`,
    `PGPORT`, `PGDATABASE`, `PGUSER`, and the PostgreSQL password file for the
-   source database. On schema 0017 or later, run
+   source database. On schema 0019 or later, run
    `./scripts/backup.ps1 -Archive editorial.dump`. Record the source migration
    version alongside the archive and verify recovery before relying on it.
+   Do not take/use an intermediate 0022-only archive for direct current-schema
+   restoration: its CV COPY marker cannot distinguish it from 0021. Restore
+   at the recorded source schema, with writes paused, then migrate forward.
+   Use matching historical backup code or the tested full-database backup
+   procedure for earlier schemas; the current script intentionally requires
+   the private edition archive table.
 2. Apply the same migration version to a new **disposable** staging database.
    Keep the app private and scheduled/manual workers off. Provision exactly one
    owner in `public.owners`, using the archive owner's UUID; configure Auth
@@ -48,10 +62,11 @@ restore the old budget balance or establish whether an external send occurred.
    state, and replaces only the unmodified résumé seed row. Migrations remain
    responsible for ACLs/RLS; the restore does not import or disable them.
 4. Compare public URLs, frozen hashes/timestamps, withdraw state, article
-   directions and pair reviews, the current bilingual résumé, both private
-   settings sections and their archives, and the requests that still have
-   results. Verify anonymous visitors cannot see drafts and the job queue is
-   empty.
+   directions and existing pair reviews, generated editions and exact displaced
+   copies, the legacy paired or canonical résumé release, both settings sections
+   and their source markers, and historic request results. Verify anonymous
+   visitors and signed-in non-owners cannot see private copies, withdrawn rows
+   or drafts, and that the job queue is empty.
 
 For a legacy six-table archive, restore it onto a disposable instance at the
 **archive's original schema version**, then apply the newer migrations in

@@ -7,18 +7,20 @@ const text = (max: number, required = false) => z.string()
   .trim()
   .refine((value) => !required || !!value, { message: `Preencha com até ${max} caracteres.` });
 const month = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/, 'Use o formato AAAA-MM.');
+// A blank start is an explicitly unset optional month in older SQL snapshots.
+const optionalStart = z.union([month, z.literal('')]);
 const chronological = ({ start, end }: { start?: string; end?: string }) => !start || !end || start <= end;
 
 export const resumeLimits = { experience: 30, education: 20, skills: 15, lines: 12 };
 
 function localizedResume(ready: boolean) {
   const label = text(160, ready);
-  const start = ready ? month : z.union([month, z.literal('')]);
+  const start = ready ? month : optionalStart;
   const experience = z.strictObject({
     role: label, organization: label, start, end: month.optional(), highlights: z.array(text(300, true)).max(resumeLimits.lines),
   }).refine(chronological, { message: 'O fim deve ocorrer após o início.', path: ['end'] });
   const education = z.strictObject({
-    qualification: label, institution: label, start: month.optional(), end: month.optional(),
+    qualification: label, institution: label, start: optionalStart.optional(), end: month.optional(),
   }).refine(chronological, { message: 'O fim deve ocorrer após o início.', path: ['end'] });
   const skills = z.strictObject({
     label, skills: z.array(text(160, true)).min(ready ? 1 : 0).max(resumeLimits.lines),
@@ -57,3 +59,14 @@ export function archivedResumeForManualEdit(
 ): LocalizedResume | null {
   return oppositeLocale(sourceLocale) === entry.locale && resumePairCompatible(source, entry.content) ? entry.content : null;
 }
+
+const actionRevision = z.number().int().min(0).max(2_147_483_647);
+export const resumeLocaleSchema = z.enum(['pt', 'en']);
+export const resumeCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('save'), revision: actionRevision, content: localizedDraftSchema }),
+  z.strictObject({ action: z.literal('publish'), revision: actionRevision }),
+  z.strictObject({ action: z.literal('discard'), revision: actionRevision }),
+  z.strictObject({ action: z.literal('withdraw'), revision: actionRevision, publishedAt: z.iso.datetime({ offset: true }) }),
+]);
+export type ResumeCommand = z.infer<typeof resumeCommandSchema>;

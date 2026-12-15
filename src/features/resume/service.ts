@@ -1,65 +1,66 @@
 import 'server-only';
+import { cache } from 'react';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import type { Locale } from '@/features/articles/types';
-import { draftSchema, localizedDraftSchema, type LocalizedResume } from './schema';
+import { draftSchema, localizedDraftSchema, resumeLocaleSchema, type LocalizedResume, type ResumeCommand } from './schema';
 
-const releaseSchema = z.object({
-  revision: z.number().int(), publishedAt: z.string(), withdrawnAt: z.string().nullable(),
-});
+const releaseIdentity = {
+  revision: z.number().int(), publishedAt: z.iso.datetime({ offset: true }), withdrawnAt: z.string().nullable(),
+  sourceLocale: resumeLocaleSchema,
+};
+const releaseSchema = z.discriminatedUnion('canonicalOnly', [
+  z.object({ ...releaseIdentity, canonicalOnly: z.literal(false), content: draftSchema }),
+  z.object({ ...releaseIdentity, canonicalOnly: z.literal(true), content: draftSchema.partial() }),
+]).refine((release) => !release.canonicalOnly
+  || (Object.keys(release.content).length === 1 && release.content[release.sourceLocale] !== undefined));
+
 const studioSchema = z.object({
-  content: draftSchema, revision: z.number().int(), reviewed: z.boolean(), release: releaseSchema.nullable(),
-  sourceLocale: z.enum(['pt', 'en']), sourceVersion: z.number().int(),
-  translationSourceVersion: z.number().int().nullable(), activeRequestId: z.uuid().nullable(),
-  preparationStatus: z.enum(['missing', 'stale', 'needs_confirmation', 'queued', 'running', 'ready', 'failed']),
-  preparedCandidate: localizedDraftSchema.nullable(), preparationError: z.string().nullable(),
+  content: localizedDraftSchema, revision: z.number().int(), release: releaseSchema.nullable(),
+  sourceLocale: resumeLocaleSchema,
+  legacyDrafts: z.record(z.string(), z.unknown()).nullable(),
   history: z.array(z.object({
-    id: z.uuid(), locale: z.enum(['pt', 'en']), content: localizedDraftSchema, createdAt: z.string(),
+    id: z.uuid(), locale: resumeLocaleSchema, content: z.unknown(), createdAt: z.string(),
   })),
 });
 export type ResumeStudioState = z.infer<typeof studioSchema>;
-export type ResumeAction = 'status' | 'save_source' | 'promote' | 'prepare' | 'apply_candidate'
-  | 'save_target' | 'review' | 'publish' | 'discard' | 'withdraw';
-
-export type ResumeInput =
-  | { type: 'save_source' | 'save_target'; content: LocalizedResume; locale: Locale }
-  | { type: 'promote'; locale: Locale }
-  | { type: 'prepare'; replaceTarget?: boolean; requestId?: string }
-  | { type: 'apply_candidate'; requestId: string };
 
 export async function getResumeStudio(): Promise<ResumeStudioState> {
-  return (await resumeOperation('status', 0)).state;
+  return resumeOperation({ action: 'status' });
 }
 
-export async function resumeOperation(action: ResumeAction, revision: number, input?: ResumeInput) {
+export async function resumeOperation(command: ResumeCommand): Promise<ResumeStudioState> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('change_resume_v2', {
-    p_action: action, p_revision: revision,
-    p_content: input && 'content' in input ? input.content : null,
-    p_source_locale: input && 'locale' in input ? input.locale : null,
-    p_request_id: input && 'requestId' in input ? input.requestId ?? null : null,
-    p_replace_target: input?.type === 'prepare' ? input.replaceTarget === true : false,
+  const { data, error } = await supabase.rpc('change_resume_v4', {
+    p_action: command.action,
+    p_revision: 'revision' in command ? command.revision : null,
+    p_content: command.action === 'save' ? command.content : null,
+    p_release_published_at: command.action === 'withdraw' ? command.publishedAt : null,
   });
   if (error) throw new Error(error.message);
-  const state = studioSchema.parse(data);
-  // Validate via Zod without rewriting exact copied values in older drafts.
-  const raw = data as ResumeStudioState;
-  return { state: { ...state, content: raw.content, preparedCandidate: raw.preparedCandidate, history: raw.history } };
+  studioSchema.parse(data);
+  // Validation must not silently normalize untouched saved or archived text.
+  return data as ResumeStudioState;
 }
 
-export async function getPublicResume(locale: Locale) {
-  const supabase = await createClient();
-  const selection = locale === 'pt' ? 'content:content->pt' : 'content:content->en';
-  const { data, error } = await supabase.from('resume_release').select(selection)
-    .eq('singleton', true).is('withdrawn_at', null).maybeSingle();
-  if (error) throw new Error('RESUME_RELEASE_READ_FAILED');
-  return data ? draftSchema.shape[locale].parse(data.content) : null;
-}
+export type PublicResumeRelease =
+  | { canonicalOnly: true; sourceLocale: Locale; content: Partial<Record<Locale, LocalizedResume>>; publishedAt: string }
+  | { canonicalOnly: false; sourceLocale: Locale; content: Record<Locale, LocalizedResume>; publishedAt: string };
 
-export async function getPublicResumeTimestamp(): Promise<string | null> {
+/** Read only the active frozen snapshot, never the private editor or alternate. */
+export const getPublicResumeRelease = cache(async (): Promise<PublicResumeRelease | null> => {
   const supabase = await createClient();
-  const { data, error } = await supabase.from('resume_release').select('published_at')
+  const { data, error } = await supabase.from('resume_release').select('content,source_locale,canonical_only,published_at')
     .eq('singleton', true).is('withdrawn_at', null).maybeSingle();
   if (error) throw new Error('RESUME_RELEASE_READ_FAILED');
-  return data?.published_at ?? null;
-}
+  if (!data) return null;
+  const sourceLocale = resumeLocaleSchema.parse(data.source_locale);
+  const publishedAt = z.string().parse(data.published_at);
+  if (!data.canonical_only) {
+    return { canonicalOnly: false, sourceLocale, content: draftSchema.parse(data.content), publishedAt };
+  }
+  return {
+    canonicalOnly: true, sourceLocale, publishedAt,
+    content: { [sourceLocale]: localizedDraftSchema.parse(data.content?.[sourceLocale]) },
+  };
+});

@@ -55,10 +55,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const second = await expectDocumentNonce(page, await page.reload());
     expect(first).not.toEqual(second);
     await expect(page.locator('html')).toHaveAttribute('data-editorial-theme', 'dark');
-    await page.getByRole('link', { name: 'EN', exact: true }).click();
-    await expect(page).toHaveURL('/en');
-    await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
-    await expect(page.getByRole('button', { name: 'Use light theme' })).toBeEnabled();
+    await expect(page.getByRole('link', { name: 'EN', exact: true })).toHaveCount(0);
+    await expectDocumentNonce(page, await page.goto('/en'));
+    await expect(page).toHaveURL('/pt');
+    await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await expect(page.getByRole('button', { name: 'Ativar tema claro' })).toBeEnabled();
     expect(violations).toEqual([]);
   });
 }
@@ -92,10 +93,6 @@ test('browser enforces the document policy against un-nonced inline script', asy
 
 test('separate loopback origin cannot frame login', async ({ page }) => {
   const parent = provider + '/__fixture/frame-probe';
-  await page.route(parent, route => route.fulfill({
-    contentType: 'text/html',
-    body: `<!doctype html><title>Frame probe</title><iframe src="${site}/login"></iframe>`,
-  }));
   const refusal = page.waitForEvent('console', {
     predicate: event => /frame-ancestors|x-frame-options/i.test(event.text()),
   });

@@ -7,13 +7,19 @@ export const defaultProfile = {
   title_pt: 'Caderno técnico', title_en: 'Technical notebook', bio_pt: '', bio_en: '', github_url: '', linkedin_url: '',
 };
 
-export const defaultPublicSiteProfile = { ...defaultProfile, ...defaultSiteIdentity };
+export const defaultPublicSiteProfile = {
+  ...defaultProfile, ...defaultSiteIdentity,
+  profile_source_locale: null as 'pt' | 'en' | null,
+  profile_canonical: null as { title: string; bio: string } | null,
+  identity_source_locale: null as 'pt' | 'en' | null,
+  identity_canonical: null as { slogan: string } | null,
+};
 
 export async function getSiteProfile() {
   const client = await createClient();
-  const { data, error } = await client.from('site_settings').select('title_pt,title_en,bio_pt,bio_en,github_url,linkedin_url,site_title,browser_title,slogan_pt,slogan_en').maybeSingle();
+  const { data, error } = await client.from('site_settings').select('title_pt,title_en,bio_pt,bio_en,github_url,linkedin_url,site_title,browser_title,slogan_pt,slogan_en,profile_source_locale,profile_canonical,identity_source_locale,identity_canonical').maybeSingle();
   if (error) throw new Error('PROFILE_READ_FAILED');
-  return { ...defaultPublicSiteProfile, ...data };
+  return { ...defaultPublicSiteProfile, ...data } as typeof defaultPublicSiteProfile;
 }
 
 export async function getMonthlyUsage() {

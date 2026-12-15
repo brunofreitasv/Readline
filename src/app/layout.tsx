@@ -13,10 +13,8 @@ const restoreTheme = "try{var t=localStorage.getItem('readline-editorial-theme')
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const requestHeaders = await headers();
-  const language = requestHeaders.get('x-readline-language');
   const nonce = requestHeaders.get('x-nonce') ?? undefined;
-  const lang = language === 'en-US' ? 'en-US' : 'pt-BR';
-  return <html lang={lang} suppressHydrationWarning>
+  return <html lang="pt-BR" suppressHydrationWarning>
     <head>
       <script nonce={nonce} dangerouslySetInnerHTML={{ __html: restoreTheme }} />
       <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />

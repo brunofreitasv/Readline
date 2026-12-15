@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { saveRevision } from '@/features/articles/repository';
-import { confirmArticlePair } from '@/features/translations/service';
 import type { Owner } from '@/features/auth/owner';
 import { integrationClient, removeArticleFixture, requiredIntegrationEnv } from './fixtures';
 
@@ -23,13 +22,6 @@ async function publish(id: string, hash: string, findings: string[] = []) {
   return data as string;
 }
 
-async function reviewPair(revision: Awaited<ReturnType<typeof saveRevision>>) {
-  const target = await saveRevision(owner, {
-    ...revision, locale: 'en', title: 'Translated title', body: 'Translated body', sourceRevisionId: revision.id,
-  }, null);
-  await confirmArticlePair(owner, revision.id, target.id, revision.hash, target.hash);
-}
-
 describe('explicit blog publication (local Supabase)', () => {
   beforeAll(async () => {
     client = integrationClient('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'TEST_OWNER_ACCESS_TOKEN');
@@ -42,8 +34,6 @@ describe('explicit blog publication (local Supabase)', () => {
     articleId = revision.articleId;
     revisionId = revision.id;
     articleFixtures.push(articleId);
-    await expect(publish(revision.id, revision.hash)).rejects.toThrow('REVIEW_REQUIRED');
-    await reviewPair(revision);
   });
 
   afterAll(async () => {
@@ -79,7 +69,6 @@ describe('explicit blog publication (local Supabase)', () => {
       body: 'Texto sujeito a revisão', tags: [], sourceRevisionId: null,
     }, null);
     articleFixtures.push(findingRevision.articleId);
-    await reviewPair(findingRevision);
     const finding = crypto.randomUUID();
     const { error: insertError } = await client.from('review_findings').insert({ id: finding, revision_id: findingRevision.id, status: 'inconclusive' });
     if (insertError) throw insertError;

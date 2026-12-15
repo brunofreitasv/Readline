@@ -650,3 +650,8 @@
 }
 .studio-edit-section > .studio-button { justify-self: start; }
 .studio-edit-section .studio-inset > .studio-edit-quiet { justify-self: end; }
+
+.studio-archive-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

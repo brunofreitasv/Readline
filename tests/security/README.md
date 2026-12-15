@@ -15,6 +15,7 @@ node tests/security/headers.mjs --https-site
 node tests/security/headers.mjs --https-site --local-tls # requires OpenSSL
 npx playwright install chromium
 READLINE_SECURITY_TEST=1 npm run test:e2e
+node tests/security/single-language-browser.mjs
 ```
 
 Next is bound to IPv4 loopback at `http://localhost:3039` (using localhost
@@ -74,6 +75,11 @@ READLINE_SECURITY_TEST=1 npx playwright test tests/e2e/security-headers.spec.ts
 ```
 
 The mock exercises the app's HTTP path and Supabase SDK, not actual Google
-sign-in, real Supabase authentication, RLS, or token revocation. The mock
-Data API rejects writes; the two supported POST RPCs only read Studio status. Browser enforcement and workflows requiring real
+sign-in, real Supabase authentication, RLS, or token revocation. The default mock
+Data API rejects writes; supported POST RPCs read Studio status. The
+single-language browser test opts into a disposable migrated PGlite database
+for actual Settings/CV mutations, with synthetic Auth and an allowlisted HTTP
+adapter. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH to an installed Chromium binary
+only when the regular browser is unavailable, and READLINE_SCREENSHOT_DIR to
+retain screenshots. Browser enforcement and workflows requiring real
 Supabase need separate checks in [disposable local environments](../../docs/operations/testing.md).

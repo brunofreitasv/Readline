@@ -1,29 +1,28 @@
-import { notFound } from 'next/navigation';
-import { isLocale, sectionMetadata } from '@/features/blog/metadata';
+import { languageTag, sectionMetadata } from '@/features/blog/metadata';
+import { aboutOriginal } from '@/features/blog/section-language';
 import { PublicShell, SectionIntro, SocialLinks } from '@/features/blog/public-shell';
+import { requireCanonicalSection, type PublicSectionProps } from '@/features/blog/section-route';
 import { getPublicSiteProfile } from '@/features/settings/service';
 
-type Props = { params: Promise<{ locale: string }> };
 export const dynamic = 'force-dynamic';
 
-export async function generateMetadata({ params }: Props) {
-  const { locale } = await params;
-  return isLocale(locale) ? sectionMetadata(locale, 'about') : {};
+export async function generateMetadata({ params }: PublicSectionProps) {
+  return (await params).locale === 'pt' ? sectionMetadata('about') : {};
 }
 
-export default async function About({ params }: Props) {
-  const { locale } = await params;
-  if (!isLocale(locale)) notFound();
+export default async function About({ params, searchParams }: PublicSectionProps) {
+  requireCanonicalSection((await params).locale, 'about', await searchParams);
   const profile = await getPublicSiteProfile();
-  const pt = locale === 'pt';
-  const bio = (pt ? profile.bio_pt : profile.bio_en).trim();
-  return <PublicShell locale={locale} section="about">
+  const original = aboutOriginal(profile);
+  const lang = languageTag(original.locale);
+  return <PublicShell section="about">
     <div className="portfolio-reading">
-      <SectionIntro locale={locale} section="about" />
-      <p className="profile-bio">{bio || (pt
+      <SectionIntro section="about" />
+      <h2 lang={lang}>{original.title}</h2>
+      <p className="profile-bio" lang={lang}>{original.bio.trim() ? original.bio : (original.locale === 'pt'
         ? 'Ensaios e notas sobre software, inteligência artificial e o trabalho de criar.'
         : 'Essays and notes on software, AI, and the work of building.')}</p>
-      <SocialLinks locale={locale} profile={profile} />
+      <SocialLinks profile={profile} />
     </div>
   </PublicShell>;
 }

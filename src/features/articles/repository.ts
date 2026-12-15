@@ -3,7 +3,6 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import type { Owner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
-import { assertTranslationIntegrity, isTranslationCurrent } from '@/features/translations/integrity';
 import type { Locale, Revision, RevisionInput } from './types';
 
 export class ArticleError extends Error {
@@ -23,46 +22,21 @@ export function mapRevision(row: Record<string, unknown>): Revision {
     explicitTargetSlug: row.explicit_target_slug === true };
 }
 
-export async function validateTargetRevision(owner: Owner, input: RevisionInput, sourceLocale?: Locale): Promise<Revision> {
-  const original = await getCurrentRevision(owner, input.articleId,
-    sourceLocale ?? await getArticleSourceLocale(owner, input.articleId));
-  if (!original || !isTranslationCurrent(input, original)) throw new ArticleError('INVALID_TRANSLATION_SOURCE');
-  assertTranslationIntegrity(original, input);
-  return original;
-}
-
 function normalizeSlug(value: string): string {
   return value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').slice(0, 200).replace(/^-+|-+$/g, '');
 }
 
-export async function saveRevision(owner: Owner, input: RevisionInput, expectedHeadId: string | null, targetSlugOverride?: string): Promise<Revision> {
+export async function saveRevision(owner: Owner, input: RevisionInput, expectedHeadId: string | null): Promise<Revision> {
   if (!input.title.trim() || input.title.length > 1000 || input.slug.length > 200 || input.body.length > 100000 || input.tags.length > 100) throw new ArticleError('INPUT_TOO_LARGE');
-  if (targetSlugOverride !== undefined && (!input.sourceRevisionId || typeof targetSlugOverride !== 'string' || targetSlugOverride.length > 200)) {
-    throw new ArticleError('INVALID_SLUG');
-  }
+  if (input.sourceRevisionId !== null) throw new ArticleError('ORIGINAL_ONLY');
+  if (input.articleId && input.locale !== await getArticleSourceLocale(owner, input.articleId)) throw new ArticleError('ORIGINAL_ONLY');
   const supabase = await createClient();
-  let slug: string;
-  let explicitTargetSlug = false;
-  if (input.sourceRevisionId) {
-    const original = await validateTargetRevision(owner, input);
-    const [target, publication] = await Promise.all([
-      getCurrentRevision(owner, input.articleId, input.locale),
-      supabase.rpc('read_article_target_publication_slug', { p_article_id: input.articleId, p_locale: input.locale }),
-    ]);
-    if ((target?.id ?? null) !== expectedHeadId) throw new ArticleError('CONFLICT');
-    if (publication.error) throw new ArticleError(publication.error.message);
-    explicitTargetSlug = targetSlugOverride !== undefined || Boolean(target?.explicitTargetSlug);
-    slug = targetSlugOverride !== undefined ? normalizeSlug(targetSlugOverride)
-      : target?.explicitTargetSlug ? target.slug : publication.data ?? target?.slug ?? original.slug;
-    input = { ...input, tags: original.tags };
-  } else {
-    slug = normalizeSlug(input.slug.trim() || input.title);
-  }
+  const slug = normalizeSlug(input.slug.trim() || input.title);
   if (!slug) throw new ArticleError('INVALID_SLUG');
   input = { ...input, slug };
   const hash = revisionHash(input);
-  const { data: revisionId, error } = await supabase.rpc(explicitTargetSlug ? 'save_article_explicit_target_slug' : 'save_article_revision_v2', {
+  const { data: revisionId, error } = await supabase.rpc('save_article_revision_v2', {
     p_article_id: input.articleId || null, p_locale: input.locale, p_title: input.title, p_slug: input.slug,
     p_body: input.body, p_tags: input.tags, p_hash: hash, p_source_revision_id: input.sourceRevisionId,
     p_expected_head_id: expectedHeadId,
@@ -104,18 +78,4 @@ export async function getArticleSourceLocale(owner: Owner, articleId: string): P
   if (error) throw new ArticleError(error.message);
   if (!data) throw new ArticleError('NOT_FOUND');
   return data.source_locale as Locale;
-}
-
-export async function promoteSource(
-  owner: Owner, articleId: string, locale: Locale, expectedOriginalId: string, expectedChosenId: string,
-): Promise<Revision> {
-  const chosen = await getCurrentRevision(owner, articleId, locale);
-  if (!chosen || chosen.id !== expectedChosenId) throw new ArticleError('CONFLICT');
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc('promote_article_source', {
-    p_article_id: articleId, p_locale: locale, p_expected_source_id: expectedOriginalId,
-    p_expected_target_id: expectedChosenId, p_hash: revisionHash({ ...chosen, sourceRevisionId: null }),
-  });
-  if (error) throw new ArticleError(error.message);
-  return readSavedRevision(supabase, data);
 }
