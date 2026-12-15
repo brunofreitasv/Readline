@@ -140,10 +140,12 @@ test.describe('owner Studio shell', () => {
     const name = profile.getByRole('group', { name: /^Original ·/ }).getByRole('textbox', { name: 'Nome' });
     await expect(name).toHaveCSS('background-color', 'rgb(32, 32, 35)');
     await expect(name).toHaveCSS('color', 'rgb(244, 244, 245)');
+    await expect(profile.getByRole('group', { name: 'Campos compartilhados entre idiomas' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
+    await profile.getByRole('tab', { name: 'Tradução e revisão' }).click();
     await profile.getByRole('button', { name: 'Editar tradução manualmente' }).click();
     await expect(profile.getByRole('group', { name: /^Tradução ·/ }).getByRole('textbox', { name: 'Sobre' })).toBeVisible();
-    await expect(profile.getByRole('group', { name: 'Campos compartilhados entre idiomas' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
-    await expect(profile.getByRole('button', { name: 'Publicar nos dois idiomas' })).toHaveClass(/studio-button--primary/);
+    await expect(profile.getByRole('button', { name: 'Salvar tradução manual' })).toHaveClass(/studio-button--primary/);
+    await profile.getByRole('tab', { name: 'Editar original' }).click();
     await page.getByRole('button', { name: 'Ativar tema claro' }).click();
     await expect(name).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(name).toHaveCSS('color', 'rgb(24, 24, 27)');
@@ -215,12 +217,26 @@ test.describe('owner Studio shell', () => {
     const save = page.getByRole('button', { name: 'Salvar rascunho' });
     const discard = page.getByRole('button', { name: 'Descartar rascunho' });
     const withdraw = page.getByRole('button', { name: 'Retirar publicação' });
+    const select = (view: 'Editar original' | 'Tradução e revisão') =>
+      page.getByRole('tab', { name: view, exact: true }).click();
+    const more = async () => {
+      const options = page.locator('details').filter({ hasText: 'Idioma original e mais opções' });
+      if (await options.getAttribute('open') === null) await options.locator('summary').click();
+    };
     await expect(withdraw).toHaveCount(0);
     await expect(pt).toBeEmpty();
     await expect(en).toHaveCount(0);
-    await expect(publish).toBeDisabled();
+    await expect(publish).toBeHidden();
     await expect(page.getByText('Preencha os campos obrigatórios do original para preparar a publicação.')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    for (const [width, height] of [[390, 844], [768, 1024], [1440, 900]]) {
+      await page.setViewportSize({ width, height });
+      for (const scheme of ['light', 'dark'] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await expect(page.getByRole('heading', { name: 'Experiência', exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      }
+    }
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(page.getByRole('group', { name: /^Original · / })).toHaveCount(1);
     await expect(en).toHaveCount(0);
@@ -230,6 +246,7 @@ test.describe('owner Studio shell', () => {
       await pt.fill(ptContent);
       await save.click();
       await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
+      await select('Tradução e revisão');
       await page.getByRole('button', { name: 'Editar tradução manualmente' }).click();
       await en.fill(enContent);
       await page.getByRole('button', { name: 'Salvar tradução' }).click();
@@ -265,17 +282,19 @@ test.describe('owner Studio shell', () => {
         await expect(publicPage.getByText(enContent)).toBeVisible();
       };
       await expectRelease();
+      await select('Editar original');
       await pt.fill('Uma mudança privada.');
       await expect(pt).toBeFocused();
       await page.keyboard.press('End');
       await page.keyboard.type(' Apenas na prévia.');
       await expect(pt).toHaveValue('Uma mudança privada. Apenas na prévia.');
       await expect(pt).toBeFocused();
-      await expect(publish).toBeDisabled();
+      await expect(publish).toBeHidden();
       await save.click();
       await expect(page.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
       await expectRelease();
 
+      await more();
       await discard.click();
       await expect(page.getByText('Descartar os rascunhos em português e inglês? A versão publicada permanece disponível.')).toBeVisible();
       const cancel = page.getByRole('button', { name: 'Cancelar', exact: true });
@@ -300,6 +319,7 @@ test.describe('owner Studio shell', () => {
     } finally {
       // Restore the empty fixture after a failed assertion anywhere after editing.
       await page.goto('/studio/resume');
+      await more();
       if (await withdraw.isVisible()) {
         await withdraw.click();
         await page.getByRole('button', { name: 'Confirmar retirada' }).click();

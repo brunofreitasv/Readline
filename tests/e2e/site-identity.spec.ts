@@ -28,8 +28,10 @@ test('shared site identity controls wordmark and browser title without changing 
     const { error: publicationError } = await admin.from('publications').insert({ ...revision, revision_id: revisionId });
     if (publicationError) throw publicationError;
     await page.goto('/studio/settings');
+    await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
     await identity.getByLabel('Título do site').fill('Linha Editorial.');
     await identity.getByLabel('Nome na aba do navegador').fill('Engineering %s Notes');
+    await identity.getByText('Mais opções', { exact: true }).click();
     await save.click();
     await expect(identity.getByRole('status')).toHaveText('Campos compartilhados publicados.');
     changed = true;
@@ -43,6 +45,8 @@ test('shared site identity controls wordmark and browser title without changing 
     await page.goto(`/pt/artigos/${revision.slug}`);
     await expect(page).toHaveTitle('Artigo de identidade · Engineering %s Notes');
     await page.goto('/studio/settings');
+    await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
+    await identity.getByText('Mais opções', { exact: true }).click();
     const title = identity.getByLabel('Título do site');
     await title.evaluate((element: HTMLInputElement) => element.removeAttribute('maxlength'));
     await title.fill('A'.repeat(65));
@@ -59,8 +63,10 @@ test('shared site identity controls wordmark and browser title without changing 
   } finally {
     if (changed) {
       await page.goto('/studio/settings');
+      await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
       await identity.getByLabel('Título do site').fill(oldProfile?.site_title ?? 'readline');
       await identity.getByLabel('Nome na aba do navegador').fill(oldProfile?.browser_title ?? 'Readline');
+      await identity.getByText('Mais opções', { exact: true }).click();
       await save.click();
       await expect(identity.getByRole('status')).toHaveText('Campos compartilhados publicados.');
     }
@@ -76,6 +82,7 @@ test('site identity settings fit desktop, tablet, and mobile in both color schem
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.goto('/studio/settings');
+      await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
       await expect(page.locator('.studio-surface')).toHaveCSS('background-color',
         scheme === 'dark' ? 'rgb(23, 23, 25)' : 'rgb(250, 250, 248)');
       const identity = page.getByRole('region', { name: 'Identidade do site' });

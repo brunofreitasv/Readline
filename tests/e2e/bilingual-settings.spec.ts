@@ -19,8 +19,18 @@ test('separately prepares English profile and Portuguese identity without modify
     if (error) throw error;
     return data;
   };
+  const select = async (section: Locator, view: 'Editar original' | 'Tradução e revisão' = 'Editar original') => {
+    await page.getByRole('tab', { name: section === profile ? 'Perfil público' : 'Identidade do site', exact: true }).click();
+    await section.getByRole('tab', { name: view, exact: true }).click();
+  };
+  const options = async (section: Locator) => {
+    const more = section.locator('details').filter({ hasText: 'Mais opções' }).first();
+    if (await more.getAttribute('open') === null) await more.locator('summary').click();
+  };
   async function original(section: Locator, language: 'Português' | 'Inglês') {
+    await select(section);
     if (await section.getByRole('group', { name: `Original · ${language}` }).count()) return;
+    await options(section);
     await section.getByRole('button', { name: `Tornar ${language.toLowerCase()} o original` }).click();
     await section.getByRole('button', { name: 'Confirmar idioma original' }).click();
     await expect(section.getByRole('group', { name: `Original · ${language}` })).toBeVisible();
@@ -30,12 +40,14 @@ test('separately prepares English profile and Portuguese identity without modify
     await expect(section.getByRole('status').filter({ hasText: 'Rascunho salvo.' })).toBeVisible();
   }
   async function publish(section: Locator) {
+    await select(section, 'Tradução e revisão');
     await section.getByRole('button', { name: 'Confirmar revisão das duas versões' }).click();
     await section.getByRole('button', { name: 'Publicar nos dois idiomas' }).click();
     await section.getByRole('button', { name: 'Confirmar publicação' }).click();
     await expect(section.getByRole('status')).toHaveText('Publicado nos dois idiomas.');
   }
   const prepare = async (section: Locator) => {
+    await select(section);
     await section.getByRole('button', { name: 'Preparar publicação' }).click();
     await section.getByRole('button', { name: 'Confirmar preparação' }).click();
     await expect(section.getByText('Tradução em fila.')).toBeVisible();
@@ -57,9 +69,12 @@ test('separately prepares English profile and Portuguese identity without modify
   const priorIds = new Set(prior.map((row) => row.id));
   const newRequests = async () => (await requests()).filter((row) => !priorIds.has(row.id));
   const profilePtFirst = await profile.getByRole('group', { name: 'Original · Português' }).count() > 0;
+  await select(identity);
   const identityPtFirst = await identity.getByRole('group', { name: 'Original · Português' }).count() > 0;
   try {
+    await select(profile);
     await profile.getByLabel('Perfil do GitHub').fill('https://github.com/settings-fixture');
+    await options(profile);
     await profile.getByRole('button', { name: 'Publicar somente campos compartilhados' }).click();
     await expect(profile.getByRole('status')).toHaveText('Campos compartilhados publicados.');
     expect(await newRequests()).toEqual([]);
@@ -67,9 +82,16 @@ test('separately prepares English profile and Portuguese identity without modify
     expect(sharedOnly?.github_url).toBe('https://github.com/settings-fixture');
     await original(profile, 'Inglês');
     await original(identity, 'Português');
+    await select(profile);
     const title = profile.getByRole('group', { name: 'Original · Inglês' }).getByLabel('Nome');
     await title.fill('Synthetic English profile');
+    await select(identity);
+    await select(profile);
+    await expect(title).toHaveValue('Synthetic English profile');
+    await expect(profile.locator('.studio-button--primary:visible')).toHaveCount(1);
+    await expect(profile.getByRole('button', { name: 'Publicar nos dois idiomas' })).toBeHidden();
     await saveDraft(profile);
+    await select(identity);
     await identity.getByRole('group', { name: 'Original · Português' }).getByLabel('Slogan').fill('Slogan de teste');
     await saveDraft(identity);
     expect(await newRequests()).toEqual([]);
@@ -82,11 +104,15 @@ test('separately prepares English profile and Portuguese identity without modify
       source: { title: 'Synthetic English profile', bio: before?.bio_en ?? '' } });
     await title.fill('Unsaved tab edit');
     await finish(profileRequest.id, { title: 'Perfil sintético', bio: before?.bio_en ? 'Biografia de teste' : '' });
+    await select(identity);
+    await select(profile, 'Tradução e revisão');
     await expect(profile.getByText('Prévia da tradução preparada')).toBeVisible({ timeout: 15_000 });
+    await expect(profile.getByRole('button', { name: 'Usar tradução preparada' })).toBeHidden();
+    await select(profile);
     await expect(title).toHaveValue('Unsaved tab edit');
-    await expect(profile.getByRole('button', { name: 'Usar tradução preparada' })).toBeDisabled();
     await title.fill('Synthetic English profile');
-    await expect(profile.getByRole('button', { name: 'Confirmar revisão das duas versões' })).toBeDisabled();
+    await select(profile, 'Tradução e revisão');
+    await expect(profile.getByRole('button', { name: 'Confirmar revisão das duas versões' })).toBeHidden();
     await profile.getByRole('button', { name: 'Usar tradução preparada' }).click();
     expect(await snapshot()).toEqual(sharedOnly);
     await publish(profile);
@@ -118,15 +144,18 @@ test('separately prepares English profile and Portuguese identity without modify
     for (const [section, pt, restore] of [[profile, profilePtFirst, restoreProfile],
       [identity, identityPtFirst, async (loc: Locator, isPt: boolean) => { await loc.getByLabel('Slogan').fill(oldSlogan(isPt)); }],
     ] as const) {
+      await select(section);
       await restore(section.getByRole('group', { name: `Original · ${pt ? 'Português' : 'Inglês'}` }), pt);
       if (section === profile) await profile.getByLabel('Perfil do GitHub').fill(before?.github_url ?? '');
       const save = section.getByRole('button', { name: 'Salvar rascunho' });
-      if (await save.isEnabled()) await saveDraft(section);
+      if (await save.isVisible() && await save.isEnabled()) await saveDraft(section);
+      await select(section, 'Tradução e revisão');
       await section.getByRole('button', { name: 'Editar tradução manualmente' }).click();
+      await select(section);
       await restore(section.getByRole('group', { name: `Tradução · ${pt ? 'Inglês' : 'Português'}` }), !pt);
       await section.getByRole('button', { name: 'Salvar tradução manual' }).click();
       await expect(section.getByRole('status')).toHaveText('Tradução salva para revisão.');
-      if (await section.getByRole('button', { name: 'Confirmar revisão das duas versões' }).isEnabled()) await publish(section);
+      if (await section.getByRole('button', { name: 'Confirmar revisão das duas versões' }).isVisible()) await publish(section);
     }
   }
 });
