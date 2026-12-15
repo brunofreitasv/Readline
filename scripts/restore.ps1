@@ -1,22 +1,39 @@
-param([Parameter(Mandatory)][string]$Archive)
+param(
+  [Parameter(Mandatory)][string]$Archive,
+  [Parameter(Mandatory)][guid]$OwnerId,
+  [switch]$ConfirmDisposableTarget
+)
 $ErrorActionPreference = 'Stop'
+if (-not $ConfirmDisposableTarget) { throw 'Restore only to a disposable staging database; specify -ConfirmDisposableTarget' }
 if (-not ($env:PGHOST -and $env:PGDATABASE -and $env:PGUSER)) {
   throw 'Set PGHOST, PGDATABASE and PGUSER for the staging database'
 }
 $archivePath = (Resolve-Path -LiteralPath $Archive).Path
-$validTables = 'articles|article_revisions|article_heads|publication_approvals|publications|site_settings'
+$current = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'editorial-archive-tables.txt'))
+$legacy = @('articles', 'article_revisions', 'article_heads', 'publication_approvals', 'publications', 'site_settings')
 $entries = @(pg_restore --list $archivePath)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot read archive' }
-$records = @($entries | Where-Object { $_ -and $_ -notmatch '^\s*;' })
-if ($records.Count -ne 6 -or @($records | Where-Object { $_ -notmatch " TABLE DATA public ($validTables) " }).Count) {
-  throw 'Unexpected archive contents'
-}
+$records = @($entries | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*;' })
+$tables = @(foreach ($record in $records) {
+  if ($record -notmatch '^\s*\d+;\s+\d+\s+\d+\s+TABLE DATA public ([a-z_]+)\s+\S.*$') { throw 'Unexpected archive entry' }
+  $Matches[1]
+})
+$format = if (($tables.Count -eq $current.Count) -and (($tables | Sort-Object) -join ',') -ceq (($current | Sort-Object) -join ',')) {
+  'bilingual'
+} elseif (($tables.Count -eq $legacy.Count) -and (($tables | Sort-Object) -join ',') -ceq (($legacy | Sort-Object) -join ',')) {
+  'legacy'
+} else { throw 'Unexpected archive table set (including duplicate, missing, or extra entries)' }
 $guardPath = Join-Path $PSScriptRoot 'restore-guard.sql'
+$cleanupPath = Join-Path $PSScriptRoot 'restore-cleanup.sql'
 $restoreFile = New-TemporaryFile
 try {
   pg_restore --data-only --no-owner --no-acl --file=$($restoreFile.FullName) $archivePath
   if ($LASTEXITCODE -ne 0) { throw 'Cannot extract archive data' }
-  psql -X --quiet --single-transaction --set=ON_ERROR_STOP=1 --file=$guardPath --file=$($restoreFile.FullName)
+  $psqlArgs = @('-X', '--quiet', '--single-transaction', '--set=ON_ERROR_STOP=1',
+    "--command=select set_config('readline.restore_owner','$OwnerId',true), set_config('readline.restore_format','$format',true)",
+    "--file=$guardPath", "--file=$($restoreFile.FullName)")
+  if ($format -eq 'bilingual') { $psqlArgs += "--file=$cleanupPath" }
+  psql @psqlArgs
   if ($LASTEXITCODE -ne 0) { throw 'Restore failed and was rolled back' }
 } finally {
   Remove-Item -LiteralPath $restoreFile.FullName

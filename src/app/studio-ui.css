@@ -489,6 +489,10 @@
   gap: 8px 16px;
 }
 
+.studio-history-details { flex: 0 0 100%; min-width: 0; }
+.studio-history-details summary { cursor: pointer; }
+.studio-history-details[open] summary { margin-block-end: 12px; }
+
 .studio-findings blockquote {
   margin: 4px 0;
   padding-inline-start: 12px;

@@ -1,9 +1,11 @@
 import { z } from 'zod';
+import type { Locale } from '@/features/articles/types';
+import { oppositeLocale } from '@/features/translations/direction';
 
-const text = (max: number, required = false) => z.string().trim()
-  .refine((value) => (!required || !!value) && [...value].length <= max, {
-    message: required ? `Preencha com até ${max} caracteres.` : `Use até ${max} caracteres.`,
-  });
+const text = (max: number, required = false) => z.string()
+  .refine((value) => [...value].length <= max, { message: `Use até ${max} caracteres.` })
+  .trim()
+  .refine((value) => !required || !!value, { message: `Preencha com até ${max} caracteres.` });
 const month = z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/, 'Use o formato AAAA-MM.');
 const chronological = ({ start, end }: { start?: string; end?: string }) => !start || !end || start <= end;
 
@@ -27,10 +29,31 @@ function localizedResume(ready: boolean) {
   });
 }
 
-const draftLocale = localizedResume(false);
+export const localizedResumeDraftSchema = localizedResume(false);
 const readyLocale = localizedResume(true);
-export const draftSchema = z.strictObject({ pt: draftLocale, en: draftLocale });
+export const draftSchema = z.strictObject({ pt: localizedResumeDraftSchema, en: localizedResumeDraftSchema });
 export const publishSchema = z.strictObject({ pt: readyLocale, en: readyLocale });
 
-export type LocalizedResume = z.infer<typeof draftLocale>;
+export type LocalizedResume = z.infer<typeof localizedResumeDraftSchema>;
 export type ResumeDraft = z.infer<typeof draftSchema>;
+
+export const localizedDraftSchema = localizedResumeDraftSchema;
+export const localizedPublishSchema = readyLocale;
+
+export function resumePairCompatible(source: LocalizedResume, target: LocalizedResume): boolean {
+  if (!localizedPublishSchema.safeParse(source).success || !localizedPublishSchema.safeParse(target).success) return false;
+  // Compare the original values rather than trimmed schema results: details
+  // copied from the original must survive exactly, in their original order.
+  const invariants = (value: LocalizedResume) => [
+    value.experience.map((entry) => [entry.organization, entry.start, entry.end, entry.highlights.length]),
+    value.education.map((entry) => [entry.institution, entry.start, entry.end]),
+    value.skills.map((entry) => entry.skills),
+  ];
+  return JSON.stringify(invariants(source)) === JSON.stringify(invariants(target));
+}
+
+export function archivedResumeForManualEdit(
+  sourceLocale: Locale, source: LocalizedResume, entry: { locale: Locale; content: LocalizedResume },
+): LocalizedResume | null {
+  return oppositeLocale(sourceLocale) === entry.locale && resumePairCompatible(source, entry.content) ? entry.content : null;
+}

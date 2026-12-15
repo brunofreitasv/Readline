@@ -5,13 +5,13 @@ import { ARCHIVE_PAGE_SIZE, type ArchiveKind, type ArchiveParams } from './archi
 import type { Locale, Revision } from '@/features/articles/types';
 import { createClient } from '@/lib/supabase/server';
 
-const columns = 'id,article_id,locale,title,slug,body,tags,hash,source_pt_revision_id, published_at';
+const columns = 'id,article_id,locale,title,slug,body,tags,hash,source_revision_id, published_at';
 
 function toRevision(row: Record<string, unknown>): Revision {
   return {
     id: String(row.id), articleId: String(row.article_id), locale: row.locale as Locale,
     title: String(row.title), slug: String(row.slug), body: String(row.body), tags: row.tags as string[],
-    hash: String(row.hash), sourcePtRevisionId: row.source_pt_revision_id ? String(row.source_pt_revision_id) : null,
+    hash: String(row.hash), sourceRevisionId: row.source_revision_id ? String(row.source_revision_id) : null,
     createdAt: String(row.published_at),
   };
 }

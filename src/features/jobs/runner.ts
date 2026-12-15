@@ -3,26 +3,24 @@ import 'server-only';
 import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage } from '@/features/ai/budget';
 import { GeminiProvider } from '@/features/ai/gemini';
 import { searchCommunity } from '@/features/ai/search';
+import { runContentTranslationJob } from '@/features/translations/content-worker';
 import { runTranslationJob } from '@/features/translations/worker';
 import { sendLinkedIn } from '@/features/channels/linkedin/publish';
 import { runAdaptationJob } from '@/features/channels/worker';
 import { REVIEW_LIMITS, type ReviewResult } from '@/features/ai/contracts';
 import type { ReviewCheckpoint } from '@/features/ai/review';
+import { mapRevision } from '@/features/articles/repository';
 import type { Revision } from '@/features/articles/types';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { claimJob, finishJobStep } from './queue';
-import type { LeasedJob } from './types';
+import type { ArticleLeasedJob } from './types';
 
-export async function getJobRevision(job: LeasedJob): Promise<Revision> {
+export async function getJobRevision(job: ArticleLeasedJob): Promise<Revision> {
   const { data, error } = await createAdminClient().from('article_revisions')
     .select('*,articles!inner(owner_id,deleted_at)').eq('id', job.revisionId)
     .eq('articles.owner_id', job.ownerId).is('articles.deleted_at', null).maybeSingle();
   if (error || !data) throw new Error(error ? 'REVISION_READ_FAILED' : 'NOT_FOUND');
-  return {
-    id: data.id, articleId: data.article_id, locale: data.locale, title: data.title, slug: data.slug,
-    body: data.body, tags: data.tags, hash: data.hash, sourcePtRevisionId: data.source_pt_revision_id,
-    createdAt: data.created_at,
-  };
+  return mapRevision(data);
 }
 
 function isTransient(error: unknown): boolean {
@@ -33,12 +31,12 @@ function isTransient(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network/i.test(error.message);
 }
 
-function checkpointFor(job: LeasedJob): ReviewCheckpoint | null {
+function checkpointFor(job: ArticleLeasedJob): ReviewCheckpoint | null {
   if (!('findings' in job.checkpoint)) return null;
   return job.checkpoint as ReviewCheckpoint;
 }
 
-async function runReviewStep(job: LeasedJob): Promise<void> {
+async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   const config = readAiConfig();
   if (!config) {
     await finishJobStep(job, { status: 'failed', errorCode: 'AI_DISABLED' });
@@ -96,7 +94,7 @@ export async function runNext(): Promise<{ processed: boolean }> {
     else if (job.kind === 'translation') await runTranslationJob(job, await getJobRevision(job));
     else if (job.kind === 'adaptation_linkedin' || job.kind === 'adaptation_substack') await runAdaptationJob(job, await getJobRevision(job));
     else if (job.kind === 'linkedin_publish') await sendLinkedIn(job.id, job.leaseToken);
-    else await finishJobStep(job, { status: 'failed', errorCode: 'JOB_UNAVAILABLE' });
+    else if (job.kind === 'content_translation') await runContentTranslationJob(job);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (job.kind === 'linkedin_publish' && message !== 'STALE_LEASE') throw error;

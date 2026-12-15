@@ -7,7 +7,7 @@ import type { AdaptationChannel } from '@/features/ai/contracts';
 import type { Revision } from '@/features/articles/types';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { finishJobStep } from '@/features/jobs/queue';
-import type { LeasedJob } from '@/features/jobs/types';
+import type { ArticleLeasedJob } from '@/features/jobs/types';
 
 function isTransient(error: unknown): boolean {
   if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) return true;
@@ -15,7 +15,7 @@ function isTransient(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network/i.test(error.message);
 }
 
-export async function runAdaptationJob(job: LeasedJob, revision: Revision): Promise<void> {
+export async function runAdaptationJob(job: ArticleLeasedJob, revision: Revision): Promise<void> {
   if (job.kind !== 'adaptation_linkedin' && job.kind !== 'adaptation_substack') {
     await finishJobStep(job, { status: 'failed', errorCode: 'INVALID_JOB_KIND' });
     return;

@@ -3,23 +3,26 @@ import { notFound } from 'next/navigation';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { ArticleEditor } from '@/features/articles/editor';
+import type { Locale } from '@/features/articles/types';
 import { getCurrentRevision, getHistory } from '@/features/articles/repository';
 
 export default async function ArticlePage({ params }: { params: Promise<{ id: string }> }) {
   const owner = await requireOwner();
   const { id } = await params;
+  let sourceLocale: Locale = 'pt';
   if (id !== 'new') {
     if (!z.uuid().safeParse(id).success) notFound();
     const client = await createClient();
-    const { data, error } = await client.from('articles').select('id')
+    const { data, error } = await client.from('articles').select('source_locale')
       .eq('id', id).eq('owner_id', owner.id).is('deleted_at', null).maybeSingle();
     if (error) throw new Error('ARTICLE_READ_FAILED');
     if (!data) notFound();
+    sourceLocale = data.source_locale as Locale;
   }
-  const current = id === 'new' ? null : await getCurrentRevision(owner, id, 'pt');
-  const history = id === 'new' ? [] : await getHistory(owner, id, 'pt');
+  const current = id === 'new' ? null : await getCurrentRevision(owner, id, sourceLocale);
+  const history = id === 'new' ? [] : await getHistory(owner, id, sourceLocale);
   const initial = current
-    ? { articleId: current.articleId, locale: current.locale, title: current.title, slug: current.slug, body: current.body, tags: current.tags, sourcePtRevisionId: current.sourcePtRevisionId }
-    : { articleId: '', locale: 'pt' as const, title: '', slug: '', body: '', tags: [], sourcePtRevisionId: null };
+    ? { articleId: current.articleId, locale: current.locale, title: current.title, slug: current.slug, body: current.body, tags: current.tags, sourceRevisionId: current.sourceRevisionId }
+    : { articleId: '', locale: sourceLocale, title: '', slug: '', body: '', tags: [], sourceRevisionId: null };
   return <ArticleEditor initial={initial} current={current} history={history} />;
 }

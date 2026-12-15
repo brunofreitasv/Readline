@@ -12,7 +12,7 @@ export default async function DistributionPage({ params }: { params: Promise<{ r
   if (!z.uuid().safeParse(revisionId).success) notFound();
   const client = await createClient();
   const { data, error } = await client.from('publications')
-    .select('revision_id,article_id,title,slug,body,tags,hash,locale,published_at,source_pt_revision_id')
+    .select('revision_id,article_id,title,slug,body,tags,hash,locale,published_at,source_revision_id')
     .eq('revision_id', revisionId).is('withdrawn_at', null).maybeSingle();
   if (error) throw new Error('PUBLICATION_READ_FAILED');
   if (!data) return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
@@ -27,7 +27,7 @@ export default async function DistributionPage({ params }: { params: Promise<{ r
   const revision: Revision = {
     id: data.revision_id, articleId: data.article_id, title: data.title, slug: data.slug, body: data.body,
     tags: data.tags, hash: data.hash, locale: data.locale, createdAt: data.published_at,
-    sourcePtRevisionId: data.source_pt_revision_id,
+    sourceRevisionId: data.source_revision_id,
   };
   return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
     <header className="studio-stack">

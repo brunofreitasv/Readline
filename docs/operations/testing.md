@@ -10,7 +10,7 @@ From the repository root, after `npm ci`:
 | --- | --- | --- |
 | `npm run lint` / `npm run typecheck` | ESLint and TypeScript types | None |
 | `npm test` | Unit tests for Markdown, AI, translation, export, and LinkedIn logic | None; no live provider calls |
-| `npm run test:sql` | Migrations, authorization, PT/EN publication, jobs, and distribution in embedded PostgreSQL (PGlite) | No Docker |
+| `npm run test:sql` | Legacy upgrade fixtures, restore SQL, authorization, PT/EN publication, jobs, and distribution in embedded PostgreSQL (PGlite) | No Docker |
 | `npm run build` | Next.js production build | Does not replace a smoke test against Supabase |
 | `npm run test:integration` | Workflows and permissions against local Supabase | Docker, Supabase CLI, and two local accounts |
 | `npm run test:e2e` | Public blog smoke test in Chromium | Playwright and local Supabase configured for Next.js |
@@ -93,7 +93,7 @@ candidate results and remaining release gates.
 | Command | Coverage and limits |
 | --- | --- |
 | `node --test tests/security/fixture.test.mjs` | Fixture confinement, session lifecycle and teardown. |
-| `node tests/security/smoke-http.mjs` | Synthetic Auth/Data API; application route/role matrix, denied profile save and worker requests, public published/draft boundary. |
+| `node tests/security/smoke-http.mjs` | Synthetic Auth/Data API; application route/role matrix, denied bilingual prepare/save actions and worker requests, public published/draft boundary. |
 | `node tests/security/auth-cookies.mjs` | Synthetic PKCE, callback rejection, cookie refresh/rotation, chunk deletion. |
 | `node tests/security/logout.mjs` | Real app logout form; synthetic refresh revocation, current-session scope, retries, cookie deletion, and protected URLs. Issued access JWTs may remain valid until expiry. |
 | `node tests/security/headers.mjs` | Production nonce policy, header and cache-control assertions, RSC responses, published routes, and exports. Not browser enforcement. |
@@ -122,11 +122,12 @@ For visual review, sign in as the owner and inspect all eight screens: Login, Ar
 
 1. In a private browsing window, open `/pt`, `/en`, `/pt/rss.xml`, and `/sitemap.xml`. Confirm that `/studio` requires sign-in.
 2. Sign in as the owner and save a draft with a unique slug. In a private window, verify that the article URL returns 404 and the text is absent from listings, RSS, and the sitemap. If a second Google account exists in Auth but not in `owners`, confirm that it cannot enter the studio.
-3. With test Gemini and Tavily credentials, request a review, process the queue, and check references if the review ran a search. Generate a translation, reopen the page, and confirm that the progress or result was saved.
+3. With test Gemini and Tavily credentials, request a review, process the queue, and check references if the review ran a search. Choose EN as the original for one article and PT for another. Use **Preparar publicação**, reload, and confirm progress or results persist without a duplicate provider call. Verify fenced code, links and shared metadata; edit the other language manually and recheck exact-pair review.
 4. Approve and publish the test article. As an anonymous visitor, verify the title and content, the language switch after publishing both versions, and the entries in the corresponding feeds. Save a new revision without approving it and verify that the previously published version stays live. Generate a channel adaptation from the published revision.
 5. Download and check the Substack export without publishing it. To test LinkedIn OAuth in staging, connect an authorized account and check the studio connection status. Do not confirm a real send during this smoke test.
 6. Withdraw the test publication and verify that its URL and listings no longer expose it.
-7. Follow the [résumé publishing smoke test](deployment.md#6-verify-résumé-publishing) to verify the bilingual release in staging.
+7. Follow the [résumé publishing smoke test](deployment.md#6-verify-résumé-publishing) to verify the bilingual release in staging. Edit the profile and site identity in two tabs. Verify saving and preparing one section does not leak or overwrite the other; check both locales of the home and About pages and metadata before and after explicit publication.
+8. With a separate authorized staging worker and synthetic data, exercise a competing source edit and manual target correction while a request is running. Verify the old result cannot replace either, the last public snapshots remain live, and retries, insufficient budget, and malformed provider results leave no duplicate charge or publication. The [release evidence](../security/bilingual-authoring-validation.md) distinguishes which checks ran in mocks versus in a real environment.
 
 ### Run the worker locally
 

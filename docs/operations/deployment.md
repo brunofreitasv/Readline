@@ -97,4 +97,39 @@ The function declares `maxDuration = 60`. Check the [Vercel function limits](htt
 
 Apply `0011_professional_blog.sql` before deploying the public redesign. The migration generates summaries for existing article publications and adds private résumé drafts and public releases. Apply `0012_site_identity.sql` before deploying the editable site identity. It keeps the current wordmark, browser title suffix, and bilingual homepage slogans as defaults.
 
-In staging, sign in as the owner and open `/studio/resume`. Save a draft in Portuguese and English, preview both versions, and confirm the English review. Publish and verify `/pt/resume` and `/en/resume` in a private browsing window. Edit and discard a later draft and verify that the published release stays visible. Withdraw the release and confirm that both pages show the unavailable state and disappear from the sitemap. Confirm that a signed-in account without owner access cannot open the editor.
+In staging, open `/studio/resume`, choose PT or EN as the original, and save
+only that version. Use **Preparar publicação** or supply the other version
+manually. Check that companies, dates, skills, and ordering are unchanged and
+review both versions. Publish and verify `/pt/resume` and `/en/resume` in a
+private window. Edit and discard a later draft and verify that the previous
+release stays live. Withdraw the release and confirm both pages show it as
+unavailable and are removed from the sitemap. A signed-in non-owner must not
+be able to open the editor.
+
+## 7. Upgrade to bilingual authoring
+
+1. On disposable staging, make and rehearse a backup at the current schema
+   version. For recovery of Auth, queue/accounting and distribution, use your
+   tested database recovery process too; the editorial archive is not complete.
+   Keep workers stopped. Verify the public snapshots before upgrading.
+2. Pause old Studio writes and the scheduler, and allow in-flight worker calls
+   to drain before upgrading. Apply `0013_article_source_direction.sql`,
+   `0014_article_preparation.sql`, `0015_content_translation_jobs.sql`,
+   `0016_resume_translation.sql`, and `0017_settings_translation.sql` in order.
+   These add directional article provenance and pair review, shared private
+   translation requests, and the résumé and settings publication gates.
+3. Migration 0013 cancels queued/running legacy article translations. It marks
+   unresolved reservations for those jobs uncertain, not automatically refunded.
+   Existing public URLs, frozen snapshots, manually saved translations, and
+   completed jobs are retained. Reconcile uncertain costs before retrying.
+4. Deploy the matching application and use the unchanged worker endpoint,
+   bearer secret, schedule, and Gemini/budget configuration. Some old RPCs are
+   revoked by these migrations; an old worker or app is not a suitable rollback
+   on the upgraded database. Verify the gates in the
+   [release evidence](../security/bilingual-authoring-validation.md) before
+   enabling dispatch and before production rollout.
+5. If rollback is needed, keep writes and workers paused. Recover the tested
+   pre-upgrade database/schema and matching app in a separate environment,
+   reconcile any post-backup writes and external outcomes, and verify before
+   switching traffic. Do not run destructive reverse migrations or overwrite
+   an occupied production database with the editorial archive.

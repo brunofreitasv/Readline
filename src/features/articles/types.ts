@@ -1,4 +1,5 @@
 export type Locale = 'pt' | 'en';
+export type Article = { id: string; sourceLocale: Locale };
 export type Channel = 'blog' | 'linkedin' | 'substack';
 export type Revision = {
   id: string;
@@ -9,7 +10,8 @@ export type Revision = {
   body: string;
   tags: string[];
   hash: string;
-  sourcePtRevisionId: string | null;
+  sourceRevisionId: string | null;
   createdAt: string;
+  explicitTargetSlug?: boolean;
 };
-export type RevisionInput = Omit<Revision, 'id' | 'hash' | 'createdAt'>;
+export type RevisionInput = Omit<Revision, 'id' | 'hash' | 'createdAt' | 'explicitTargetSlug'>;

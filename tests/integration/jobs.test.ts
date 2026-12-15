@@ -11,10 +11,10 @@ describe('job concurrency (local Supabase)', () => {
     admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
     owner = integrationClient('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'TEST_OWNER_ACCESS_TOKEN');
     await requireIdleIntegrationQueue(admin);
-    const revision = await owner.rpc('save_article_revision', {
+    const revision = await owner.rpc('save_article_revision_v2', {
       p_article_id: null, p_locale: 'pt', p_title: 'Revisão', p_slug: `job-${crypto.randomUUID()}`,
       p_body: 'Texto', p_tags: [], p_hash: '0'.repeat(64),
-      p_source_pt_revision_id: null, p_expected_head_id: null,
+      p_source_revision_id: null, p_expected_head_id: null,
     });
     if (revision.error) throw revision.error;
     const row = await owner.from('article_revisions').select('article_id').eq('id', revision.data).single();

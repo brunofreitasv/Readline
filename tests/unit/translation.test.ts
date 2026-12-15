@@ -20,10 +20,17 @@ describe('translation integrity', () => {
     expect(() => restoreTranslationText(`one ${protectedText.text} two ${protectedText.text}`, protectedText)).toThrow('TRANSLATION_INTEGRITY');
   });
 
-  it('marks translations stale when their Portuguese source changes', () => {
-    const revision = { id: 'en-1', articleId: 'a', locale: 'en' as const, title: '', slug: '', body: '', tags: [], hash: '', sourcePtRevisionId: 'pt-1', createdAt: '' };
-    expect(isTranslationCurrent(revision, 'pt-1')).toBe(true);
-    expect(isTranslationCurrent(revision, 'pt-2')).toBe(false);
+  it('requires opposite language, same article and the exact original revision in either direction', () => {
+    const common = { articleId: 'a', title: '', slug: '', body: '', tags: [], hash: '', createdAt: '' };
+    const en = { ...common, locale: 'en' as const, id: 'en-1', sourceRevisionId: null };
+    const pt = { ...common, locale: 'pt' as const, id: 'pt-1', sourceRevisionId: null };
+    const ptTarget = { ...pt, sourceRevisionId: en.id };
+    expect(isTranslationCurrent(ptTarget, en)).toBe(true);
+    expect(isTranslationCurrent({ ...en, sourceRevisionId: pt.id }, pt)).toBe(true);
+    expect(isTranslationCurrent({ ...ptTarget, articleId: 'other' }, en)).toBe(false);
+    expect(isTranslationCurrent(ptTarget, { ...en, id: 'en-2' })).toBe(false);
+    expect(isTranslationCurrent({ ...ptTarget, locale: 'en' }, en)).toBe(false);
+    expect(isTranslationCurrent(pt, en)).toBe(false);
   });
 
   it('rejects reordered link destinations', () => {

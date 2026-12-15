@@ -192,11 +192,34 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
           jobs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, uncertain: 0 }, recent: [],
         });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume'
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v2'
         && (await readBody(request)).p_action === 'status') {
         record('read');
         return json(response, 200, { content: { pt: resumeLocale, en: resumeLocale },
-          revision: 0, reviewed: false, release: null });
+          revision: 0, reviewed: false, release: null, sourceLocale: 'pt', sourceVersion: 0,
+          translationSourceVersion: null, activeRequestId: null, preparationStatus: 'missing',
+          preparedCandidate: null, history: [], preparationError: null });
+      }
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_settings_draft') {
+        const args = await readBody(request);
+        if (args.p_action === 'status' && ['profile', 'identity'].includes(args.p_section)) {
+          const profile = args.p_section === 'profile';
+          record('read');
+          return json(response, 200, { section: args.p_section, revision: 0, sourceLocale: 'pt', sourceVersion: 0,
+            translationSourceVersion: 0, activeRequestId: null, preparationStatus: 'ready', preparationError: null,
+            preparedCandidate: null, reviewed: false, isPublished: true, localizedIsPublic: true, history: [],
+            localized: profile ? { pt: { title: 'Caderno técnico', bio: '' }, en: { title: 'Technical notebook', bio: '' } }
+              : { pt: { slogan: 'Engenharia na fronteira.' }, en: { slogan: 'Engineering at the frontier.' } },
+            shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline' },
+          });
+        }
+      }
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_article_preparation') {
+        const args = await readBody(request);
+        if (args.p_article_id === articleId && args.p_source_revision_id === revisionId) {
+          record('read');
+          return json(response, 200, { status: 'missing', target: null, job: null, reviewed: false, published: { pt: null, en: null } });
+        }
       }
       if (method !== 'GET' && method !== 'HEAD') {
         record('write-refused');
@@ -209,7 +232,7 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       }
       if (path === '/rest/v1/articles' && role === 'owner') {
         return json(response, 200, [{
-          id: articleId, updated_at: fixtureDate,
+          id: articleId, updated_at: fixtureDate, source_locale: 'pt',
           article_heads: [{ locale: 'pt', article_revisions: { title: privateMarker } }],
         }]);
       }

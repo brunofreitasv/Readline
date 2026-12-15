@@ -9,8 +9,9 @@ import { cancelReviewAction, decideFindingAction, loadReviewAction, requestRevie
 import { findingStatusLabels, safeEvidenceUrl } from './review';
 
 type Props = {
-  revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
+  revision: Revision; editorBusy: boolean; revisionReadOnly?: boolean; onRevision: (revision: Revision) => void;
   onApplyingChange: (applying: boolean) => void;
+  onPublicationChange: () => void;
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 
@@ -25,7 +26,7 @@ function findingLabel(finding: ReviewState['findings'][number]) {
   return findingStatusLabels[finding.status];
 }
 
-export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange }: Props) {
+export function ReviewPanel({ revision, editorBusy, revisionReadOnly = false, onRevision, onApplyingChange, onPublicationChange }: Props) {
   const [state, setState] = useState<ReviewState | null>(null);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -59,7 +60,9 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       await refresh();
     } catch (error) {
       const detail = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? ` (${error.message})` : '';
-      setMessage(`Não foi possível concluir a ação${detail}.`);
+      setMessage(detail === ' (TRANSLATION_INTEGRITY)'
+        ? 'A sugestão altera números ou elementos protegidos do original (TRANSLATION_INTEGRITY).'
+        : `Não foi possível concluir a ação${detail}.`);
     } finally {
       setBusy(false);
     }
@@ -84,7 +87,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       <p>A revisão busca referências, contrapontos e ressalvas para até {REVIEW_LIMITS.claims} ideias ou afirmações.</p>
       {state && !state.enabled && <p className="studio-feedback" role="status">Configure Gemini, Tavily e o orçamento para ativar a revisão com pesquisa.</p>}
       <div className="studio-actions">
-        <button className="studio-button studio-button--primary" type="button" disabled={busy || editorBusy || active || !state?.enabled} onClick={() => void perform(async () => {
+        <button className="studio-button studio-button--primary" type="button" disabled={busy || editorBusy || revisionReadOnly || active || !state?.enabled} onClick={() => void perform(async () => {
           const result = await requestReviewAction(revision.id);
           if (!result.ok) throw new Error(result.code);
         })}>Solicitar revisão</button>
@@ -114,7 +117,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
                 })}</ul>
               </div>}
               {finding.decision ? <p className="studio-feedback" role="status">{finding.decision === 'accepted' ? 'Sugestão aceita' : 'Apontamento recusado'}</p> : <div className="studio-actions">
-                {finding.suggestion && <button className="studio-button studio-button--primary" type="button" disabled={busy || editorBusy}
+                {finding.suggestion && <button className="studio-button studio-button--primary" type="button" disabled={busy || editorBusy || revisionReadOnly}
                   onClick={() => void decide(finding.id, 'accepted')}>Aceitar sugestão</button>}
                 <button className="studio-button" type="button" disabled={busy} onClick={() => void decide(finding.id, 'rejected')}>Recusar apontamento</button>
               </div>}
@@ -123,6 +126,6 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         </ol>
       </div> : null}
     </section>
-    {state?.preview && !editorBusy && <ApprovalPanel preview={state.preview} />}
+    {state?.preview && !editorBusy && <ApprovalPanel preview={state.preview} publishDisabled={revisionReadOnly} onPublicationChange={onPublicationChange} />}
   </>;
 }

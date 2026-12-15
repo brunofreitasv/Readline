@@ -5,7 +5,7 @@ import { findingStatusLabels } from '@/features/ai/review';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
 
-export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
+export function ApprovalPanel({ preview, publishDisabled = false, onPublicationChange }: { preview: PublicationPreview; publishDisabled?: boolean; onPublicationChange?: () => void }) {
   const [acknowledged, setAcknowledged] = useState<string[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -18,7 +18,7 @@ export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
     try {
       const result = await approveAndPublishAction({ revisionId: preview.id, expectedHash: preview.hash,
         acknowledgedFindingIds: acknowledged });
-      if (result.ok) setPublishedRevision(preview.id);
+      if (result.ok) { setPublishedRevision(preview.id); onPublicationChange?.(); }
       setMessage(result.ok ? 'Publicado no blog.' : `Não foi possível publicar: ${result.code}`);
     } catch {
       setMessage('Não foi possível publicar.');
@@ -32,7 +32,7 @@ export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
     setBusy(true);
     try {
       const result = await unpublishAction({ articleId: preview.articleId, locale: preview.locale });
-      if (result.ok) setPublishedRevision(null);
+      if (result.ok) { setPublishedRevision(null); onPublicationChange?.(); }
       setMessage(result.ok ? 'Retirado do blog.' : 'Não foi possível retirar o artigo.');
     } catch {
       setMessage('Não foi possível retirar o artigo.');
@@ -67,8 +67,9 @@ export function ApprovalPanel({ preview }: { preview: PublicationPreview }) {
           ))}
         </fieldset>
       )}
+      {!preview.pairReviewed && <p className="studio-feedback">Prepare e confirme a revisão das duas versões antes de publicar.</p>}
       <div className="studio-actions studio-panel-divider">
-        <button className="studio-button studio-button--primary" type="button" disabled={busy || !allAcknowledged} onClick={publish}>
+        <button className="studio-button studio-button--primary" type="button" disabled={busy || publishDisabled || !preview.pairReviewed || !allAcknowledged} onClick={publish}>
           {busy ? 'Publicando…' : 'Aprovar e publicar no blog'}
         </button>
         {publishedRevision && <>
