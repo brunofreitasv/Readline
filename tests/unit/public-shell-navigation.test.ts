@@ -15,11 +15,11 @@ vi.mock('@/features/settings/service', () => ({
 vi.mock('@/features/resume/service', () => ({ getPublicResumeRelease: vi.fn() }));
 
 describe('résumé footer document navigation', () => {
-  it.each([['pt', 'Currículo'], ['en', 'Resume']] as const)('uses a native anchor in the %s shell', async (locale, label) => {
-    const html = renderToStaticMarkup(await PublicShell({ children: null, locale, section: 'home' }));
+  it('uses a native anchor to the only public CV', async () => {
+    const html = renderToStaticMarkup(await PublicShell({ children: null, section: 'home' }));
     // SSR gives both next/link and native anchors an href. The Next Link stub
     // marks the component that would otherwise intercept the hydrated click.
-    const resumeLink = html.match(new RegExp(`<a[^>]+href="/${locale}/resume"[^>]*>${label}</a>`))?.[0];
+    const resumeLink = html.match(new RegExp(`<a[^>]+href="/pt/resume"[^>]*>Currículo</a>`))?.[0];
     expect(resumeLink).toBeDefined();
     expect(resumeLink).not.toContain('data-client-navigation');
     expect(getPublicResumeRelease).not.toHaveBeenCalled();

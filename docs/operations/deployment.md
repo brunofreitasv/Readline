@@ -26,7 +26,7 @@ To recreate **only a disposable local database** and reapply migrations, run `su
 | `SUPABASE_SERVICE_ROLE_KEY` | Administrative key for that same instance. Server-only; required by the worker and administrative operations. Never put it in browser code, issues, or logs. |
 | `SITE_URL` | Required app origin without a path: `http://localhost:3000` locally or `https://<domain>` when hosted. Used for OAuth, canonical URLs, links in distributed content, and auth-cookie security. Hosted HTTP origins and missing/invalid values fail closed. |
 | `GEMINI_API_KEY`, `GEMINI_MODEL` | A [Google AI Studio key](https://ai.google.dev/gemini-api/docs/api-key) and a supported [Gemini Flash model](https://ai.google.dev/gemini-api/docs/models) enabled for your account, such as `gemini-2.5-flash` if available. These are not your Google sign-in credentials. |
-| `TAVILY_API_KEY` | [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) for source-backed review. Translation and channel adaptation use Gemini, not Tavily. |
+| `TAVILY_API_KEY` | [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) for source-backed review. Channel adaptation uses Gemini, not Tavily; translation is retired. |
 | `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Integers in millionths of a US dollar (US$0.01 = `10000`). The monthly budget must be greater than zero. Enter your actual prices per million tokens or per search as indicated. Enter zero for a unit price only if that usage is covered. The app estimates costs; this is not a provider billing limit. |
 | `WORKER_SECRET` | Private random secret of at least 32 characters. In a hosted environment, put the same value in Supabase Vault. Use a different secret per environment. |
 | `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_TOKEN_KEY`, `LINKEDIN_API_VERSION` | Optional. See the [LinkedIn guide](integrations.md) for scopes, the callback, key generation, and API versioning. |
@@ -61,7 +61,7 @@ There are **two different callbacks**. Google redirects to **Supabase**; Supabas
 ## 4. Deploy on Vercel
 
 1. Create separate Supabase projects for **staging** and **production**. Apply the migrations in `supabase/migrations/` before using each project. Confirm the linked project reference before pushing. For an existing Readline
-   database, first [reconcile the ledger and rehearse the upgrade](#7-upgrade-to-portuguese-first-editorial).
+   database, first [reconcile the ledger and rehearse the upgrade](#7-upgrade-to-single-language-editorial).
    Execute the final push only in the approved environment and rollout window:
    ```sh
    supabase login
@@ -86,7 +86,7 @@ changes, verify the exact chain and browser behavior before updating the CSP.
 
 ## 5. Optional: set up the hosted worker
 
-Skip this section if you do not use optional AI review, article editions or channel adaptation. Settings and résumé never enqueue jobs. Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
+Skip this section if you do not use optional AI review or channel adaptation. Settings and résumé never enqueue jobs. Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
 
 - `blog_worker_url`: the exact HTTPS URL, for example `https://<domain>/api/internal/worker`, without a trailing slash or query string.
 - `blog_worker_secret`: the same value as `WORKER_SECRET` in the Vercel deployment.
@@ -99,17 +99,16 @@ The function declares `maxDuration = 60`. Check the [Vercel function limits](htt
 
 Apply `0011_professional_blog.sql` before deploying the public redesign. The migration generates summaries for existing article publications and adds private résumé drafts and public releases. Apply `0012_site_identity.sql` before deploying the editable site identity. It keeps the current wordmark, browser title suffix, and bilingual homepage slogans as defaults.
 
-In staging, verify an existing bilingual release is still reachable at both
-URLs after migration, without republishing. In `/studio/resume`, save one
-original and verify the private draft changes neither route. Publish it and
-check the actual public language, self-canonical metadata, and that the other
-URL temporarily redirects there. Only the actual release URL should appear in
-the sitemap. Change the original deliberately to the other language and verify
-the redirect can reverse. After withdrawal, neither route exposes the old text
-or appears in the sitemap. A signed-in non-owner must not be able to open the
-editor or recover old drafts or translations.
+In staging, verify that an existing paired résumé still preserves its exact
+frozen release; the public CV renders the recorded meaningful original at
+`/pt/resume`. The former `/en/resume` redirects to that same page. In
+`/studio/resume`, save the one draft and verify the public release remains
+unchanged. Publish it explicitly, check its actual content language, and
+confirm only `/pt/resume` is listed in the sitemap. After withdrawal, the
+canonical page no longer exposes the released text. A signed-in non-owner
+cannot open the editor or access private history.
 
-## 7. Upgrade to Portuguese-first editorial
+## 7. Upgrade to single-language editorial
 
 1. **Reconcile the migration ledger before any hosted apply.** One previously
    observed environment recorded only through 0012 although some 0013–0017
@@ -129,21 +128,28 @@ editor or recover old drafts or translations.
    credentials separate and external sends disabled.
 3. For each rollout, pause Studio writes and worker scheduling and drain
    in-flight calls. After ledger reconciliation, apply only missing migrations
-   in order. The Portuguese-first release needs all of 0018 through 0021
-   (original publishing, optional article editions, canonical CV and settings)
-   and all earlier prerequisites. Migration 0020 owns its transaction: do not
-   strip its BEGIN/COMMIT or execute through separate database sessions.
+   in order. The single-language release requires migrations 0001–0025,
+   including 0022 (single Settings contract), 0023 (single CV contract),
+   0024 (retire translation and fence publication conflicts), and 0025
+   (unified public archive). If the verified ledger is through 0021, the dry
+   run should list exactly 0022–0025. Follow the transaction boundaries in the
+   files; do not strip BEGIN/COMMIT or use separate sessions for statements.
+   On staging, inspect `select * from public.audit_unified_public_archive();`
+   using the privileged migration/maintenance role. Resolve any ambiguous
+   legacy originals with the owner before opening the new archive; do not
+   rewrite or expose private content to guess which original is correct.
    If the CLI loses its connection around commit/history recording, inspect
    the live schema and ledger before any retry; never blindly replay SQL.
    Deploy the matching app and worker code
    before reopening either Studio writes or dispatch; do not mix old write
-   paths and new RPCs. Pending legacy translation work is retired by subject.
-   Existing results and historical billing remain preserved; ambiguous
-   reservations are not assumed refunded.
+   paths and new RPCs. Pending legacy translation work is retired; existing
+   results and historical billing remain preserved, and ambiguous reservations
+   are not assumed refunded. AI review and channel adaptation are unaffected.
 4. Validate [the manual smoke test](testing.md#manual-smoke-test) with AI off
    before enabling a worker. Verify legacy URLs and no public drafts,
-   PT/EN articles and résumé URLs, canonical/hreflang, both feeds, sitemap,
-   independent settings sections, and JWT/RLS boundaries. Then, only if opting
+   actual PT/EN original article URLs, redirects from old sections, the single
+   résumé, canonical metadata and one RSS feed/sitemap, independent settings
+   sections, and JWT/RLS boundaries. Then, only if opting
    into AI, verify provider settlement and safe retries on disposable content
    with the matching worker before resuming scheduled dispatch. Do not test
    real LinkedIn sends. Obtain explicit production approval and repeat

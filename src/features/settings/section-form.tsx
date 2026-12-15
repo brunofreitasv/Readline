@@ -3,13 +3,14 @@
 import { useState, useTransition, type FormEvent } from 'react';
 import type { Locale } from '@/features/articles/types';
 import { saveSettingsSection } from './draft-actions';
-import type { SettingsDraft, SettingsLocalized, SettingsSave, SettingsShared } from './draft-schema';
+import type { SettingsDraft, SettingsContent, SettingsSave, SettingsShared } from './draft-schema';
 
 const lang = { pt: 'pt-BR', en: 'en-US' };
+const languageName = { pt: 'português', en: 'inglês' };
 const differs = (a: object, b: object) => JSON.stringify(a) !== JSON.stringify(b);
 
-function LocalizedFields({ locale, value, onChange }: {
-  locale: Locale; value: SettingsLocalized; onChange: (input: SettingsLocalized) => void;
+function ContentFields({ locale, value, onChange }: {
+  locale: Locale; value: SettingsContent; onChange: (input: SettingsContent) => void;
 }) {
   if ('slogan' in value) return <label className="studio-field">Slogan
     <input className="studio-control" lang={lang[locale]} value={value.slogan} maxLength={160} required
@@ -44,13 +45,11 @@ function SharedFields({ value, onChange }: { value: SettingsShared; onChange: (i
 
 export function SettingsSectionForm({ initial }: { initial: SettingsDraft }) {
   const [state, setState] = useState(initial);
-  const [locale, setLocale] = useState(state.sourceLocale);
-  const [localized, setLocalized] = useState<SettingsLocalized>(state.localized[locale]);
+  const [content, setContent] = useState<SettingsContent>(state.content);
   const [shared, setShared] = useState<SettingsShared>(state.shared);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [pending, startTransition] = useTransition();
-  const localizedDirty = differs(localized, state.localized[locale]);
-  const dirty = localizedDirty || locale !== state.sourceLocale || differs(shared, state.shared);
+  const dirty = differs(content, state.content) || differs(shared, state.shared);
   const anchor = 'settings-' + state.section;
 
   function save(event: FormEvent<HTMLFormElement>) {
@@ -61,12 +60,11 @@ export function SettingsSectionForm({ initial }: { initial: SettingsDraft }) {
       try {
         // Field shapes are selected from the server-validated section; the
         // action validates the discriminated command again across the boundary.
-        const result = await saveSettingsSection({ section: state.section, revision: state.revision, locale,
-          localized, shared } as SettingsSave);
+        const result = await saveSettingsSection({ section: state.section, revision: state.revision,
+          content, shared } as SettingsSave);
         if (!result.ok) { setMessage({ text: result.message, error: true }); return; }
         setState(result.state);
-        setLocale(result.state.sourceLocale);
-        setLocalized(result.state.localized[result.state.sourceLocale]);
+        setContent(result.state.content);
         setShared(result.state.shared);
         setMessage({ text: 'Alterações publicadas.', error: false });
       } catch {
@@ -79,28 +77,14 @@ export function SettingsSectionForm({ initial }: { initial: SettingsDraft }) {
     <div className="studio-edit-heading">
       <h2 id={anchor}>{state.section === 'profile' ? 'Perfil público' : 'Identidade do site'}</h2>
       <p>Salvar publica esta seção no site. As outras seções não mudam.</p>
+      <p className="studio-meta">{`Idioma do original: ${languageName[state.sourceLocale]}`}</p>
     </div>
     <form className="studio-flow" onSubmit={save}>
       <fieldset className="studio-edit-group" disabled={pending}>
-        <label className="studio-field">Idioma do texto
-          <select className="studio-control" value={locale} disabled={localizedDirty}
-            aria-describedby={anchor + '-locale-help'} onChange={(event) => {
-              const next = event.target.value === 'en' ? 'en' : 'pt';
-              setLocale(next);
-              setLocalized(state.localized[next]);
-              setMessage(null);
-            }}>
-            <option value="pt">Português</option>
-            <option value="en">Inglês</option>
-          </select>
-        </label>
-        <p className="studio-meta" id={anchor + '-locale-help'}>{localizedDirty
-          ? 'Salve ou desfaça a edição do texto para mudar de idioma.'
-          : 'Escolha o idioma do texto público. Mudar a seleção não publica nada.'}</p>
-        <LocalizedFields locale={locale} value={localized} onChange={setLocalized} />
+        <ContentFields locale={state.sourceLocale} value={content} onChange={setContent} />
       </fieldset>
       <fieldset className="studio-edit-group studio-edit-section" disabled={pending}>
-        <legend>Campos compartilhados</legend>
+        <legend>{state.section === 'profile' ? 'Links' : 'Dados do site'}</legend>
         <SharedFields value={shared} onChange={setShared} />
       </fieldset>
       <div className="studio-edit-actions">

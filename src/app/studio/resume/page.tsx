@@ -9,7 +9,7 @@ export default async function StudioResume() {
   const initial = await getResumeStudio();
   return <main className="studio-main studio-flow studio-edit-workspace" id="studio-content" tabIndex={-1}>
     <div className="studio-edit-heading"><h1>Currículo</h1>
-    <p>Edite seu currículo em um idioma. O rascunho fica privado até você publicar.</p></div>
+    <p>Seu rascunho fica privado. Salvar não altera a versão publicada.</p></div>
     <ResumeEditor initial={initial} />
     <RetiredResumeCandidates owner={owner} />
   </main>;

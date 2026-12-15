@@ -23,6 +23,9 @@ export async function checkRoleBoundaries(app, ownerJar) {
   ];
   const owner = { Cookie: cookieHeader(ownerJar) };
   const manifest = JSON.parse(readFileSync(new URL('../../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
+  const retiredActions = new Set(['readPublishedTranslationAction', 'requestPublishedTranslationAction', 'changePublishedTranslationAction']);
+  assert.ok(Object.values(manifest.node).every(({ exportedName }) => !retiredActions.has(exportedName)),
+    'a cached owner client cannot invoke a removed translation Server Action');
   const protectedActions = [
     ['/studio/settings', 'src/features/settings/draft-actions.ts', 'saveSettingsSection',
       [{ section: 'profile', revision: 0, locale: 'pt', localized: { title: 'Dados sintéticos', bio: '' },
@@ -30,11 +33,6 @@ export async function checkRoleBoundaries(app, ownerJar) {
     ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume', [{ action: 'publish', revision: 0 }]],
     ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume',
       [{ action: 'withdraw', revision: 0, publishedAt: '2026-01-01T00:00:00.000001Z' }]],
-    ['/studio/articles/' + articleId, 'src/features/translations/actions.ts', 'requestPublishedTranslationAction',
-      [{ articleId, source: { id: revisionId, revisionId, hash: 'a'.repeat(64), publishedAt: '2026-01-01T00:00:00Z' },
-        targetRevisionId: null, targetWithdrawnAt: null, replaceManual: false, retryJobId: null }]],
-    ['/studio/articles/' + articleId, 'src/features/translations/actions.ts', 'changePublishedTranslationAction',
-      [articleId, { operation:'withdraw', publicationId:revisionId, revisionId, publishedAt:'2026-01-01T00:00:00Z' }]],
   ].map(([path, file, name, args]) => {
     const action = Object.entries(manifest.node).find(([, reference]) =>
       reference.filename === file && reference.exportedName === name)?.[0];
@@ -49,7 +47,9 @@ export async function checkRoleBoundaries(app, ownerJar) {
     if (path === '/studio/articles/' + articleId) {
       assert.match(body, /Private exact published Markdown/);
       assert.match(body, /private-edition-url/);
-      assert.match(body,/Configure o Gemini e o orçamento para gerar uma tradução/);
+      assert.doesNotMatch(body, /Versão em|Gerar versão|Cancelar tradução|Configure o Gemini e o orçamento para gerar uma tradução/);
+      assert.match(body, /Revisão fundamentada/);
+      assert.equal((body.match(/<textarea\b/g) ?? []).length, 1, 'only the original Markdown editor is rendered');
     }
     if (path === '/studio/resume') {
       assert.match(body, /Retired private CV candidate/);
@@ -138,7 +138,7 @@ export async function checkRoleBoundaries(app, ownerJar) {
   const unpublished = await request('/pt/artigos/fixture-private');
   assert.equal(unpublished.status, 404);
   assert.ok(!(await unpublished.text()).includes(privateMarker));
-  for (const path of ['/pt', '/en', '/pt/blog', '/en/blog', '/pt/rss.xml', '/en/rss.xml', '/sitemap.xml']) {
+  for (const path of ['/pt', '/pt/blog', '/pt/rss.xml', '/sitemap.xml']) {
     const response = await request(path);
     assert.equal(response.status, 200, path);
     assert.ok(!(await response.text()).includes(privateMarker), path);

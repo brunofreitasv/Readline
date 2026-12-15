@@ -16,3 +16,7 @@ export function editionRelation(article: PublishedArticle, counterpart: Publishe
   return translation.editionKind === 'ai_translation' && translation.translationSourcePublishedAt !== original.createdAt
     ? 'stale' : 'current';
 }
+
+export function isHistoricalEdition(article: PublishedArticle): boolean {
+  return article.sourceRevisionId !== null || article.editionKind !== 'legacy';
+}

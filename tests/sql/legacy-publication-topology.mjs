@@ -83,3 +83,39 @@ export async function checkLegacyPublicationTopologyUpgrade(db,{articleId,snapsh
   await role(db,'anon');
   assert.deepEqual(await publicRows(db,articleId),recovered);
 }
+
+export async function checkLegacyPublicationTopologyRetirement(db,{articleId,snapshot,draft}) {
+  await role(db,'authenticated',owner);
+  await assert.rejects(publish(db,draft.id,promotedHash), /PUBLICATION_SOURCE_CONFLICT/);
+  // Each condition independently prevents the overwrite, not only their
+  // conjunction as in the historical case.
+  for (const temporarilyHidden of snapshot) {
+    await role(db,'service_role');
+    await db.query("update public.publications set withdrawn_at=now() where id=$1",[temporarilyHidden.id]);
+    await role(db,'authenticated',owner);
+    await assert.rejects(publish(db,draft.id,promotedHash), /PUBLICATION_SOURCE_CONFLICT/);
+    await role(db,'service_role');
+    await db.query("update public.publications set withdrawn_at=null where id=$1",[temporarilyHidden.id]);
+  }
+
+  await role(db,'anon');
+  assert.deepEqual(await publicRows(db,articleId),snapshot,'blocked publish must not touch either public URL or snapshot');
+  await role(db,'authenticated',owner);
+  assert.equal(await value(db,'select count(*)::int as value from public.publication_approvals where revision_id=$1',[draft.id]),0);
+  await db.query("select public.unpublish_article($1,'en')",[articleId]);
+  assert.deepEqual(await publicRows(db,articleId),[]);
+  // A new publication is still explicit after withdrawal. A historical
+  // translation in the reused locale must survive as a private archive.
+  await publish(db,draft.id,promotedHash);
+  const live = await publicRows(db,articleId);
+  assert.deepEqual(live.map(({locale,revision_id,source_revision_id}) => [locale,revision_id,source_revision_id]),[['en',draft.id,null]]);
+  const archived = await value(db,'select snapshot as value from public.article_edition_archive where article_id=$1',[articleId]);
+  const previous = snapshot.find(({locale}) => locale==='en');
+  for (const key of Object.keys(previous).filter((key) => key !== 'published_at')) assert.deepEqual(archived[key],previous[key],key);
+  assert.equal(Date.parse(archived.published_at),Date.parse(previous.published_at));
+  assert.ok(archived.withdrawn_at);
+  await role(db,'anon');
+  assert.deepEqual(await publicRows(db,articleId),live);
+  await assert.rejects(db.query('select snapshot from public.article_edition_archive where article_id=$1',[articleId]),{code:'42501'});
+  await db.exec('reset role');
+}

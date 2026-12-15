@@ -32,9 +32,8 @@ for (const locale of ['pt', 'en'] as const) {
       await expect(markdown).toHaveCount(1);
       await expect(page.getByRole('button', { name: /Preparar publicação|Confirmar revisão das duas versões|Usar este idioma como original/ })).toHaveCount(0);
       expect((await page.request.get(publicPath + slug)).status()).toBe(404);
-      const editionLanguage = locale === 'pt' ? 'inglês' : 'português';
-      const generate = page.getByRole('button', { name: `Gerar versão em ${editionLanguage}` });
-      await expect(generate).toHaveCount(0);
+      const translation = page.getByRole('button', { name: /Gerar versão em|Atualizar versão em|Cancelar tradução|Retirar versão em/ });
+      await expect(translation).toHaveCount(0);
       const publish = page.getByRole('button', { name: 'Publicar original', exact: true });
       await expect(publish).toBeEnabled();
       await publish.click();
@@ -45,8 +44,12 @@ for (const locale of ['pt', 'en'] as const) {
       expect(live).toEqual([{ locale, revision_id: expect.any(String), body: liveBody }]);
       await expect(page.getByRole('link', { name: 'Preparar LinkedIn e Substack' })).toHaveAttribute('href', `/studio/distribution/${live![0].revision_id}`);
       expect((await page.request.get(alternatePath + slug)).status()).toBe(404);
-      await expect(generate).toBeVisible();
-      if (await generate.isDisabled()) await expect(page.getByText(/Configure o Gemini e o orçamento para gerar uma tradução/)).toBeVisible();
+      await expect(translation).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: /Versão em (inglês|português)/ })).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: 'Revisão fundamentada' })).toBeVisible();
+      await page.reload();
+      await expect(translation).toHaveCount(0);
+      await expect(markdown).toHaveValue(liveBody);
 
       await markdown.fill(draftBody);
       await expect(page.getByText('Salvo', { exact: true })).toBeVisible();

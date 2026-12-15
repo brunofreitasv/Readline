@@ -102,15 +102,21 @@ await runWithFixtureApp(async (app) => {
   assertBaseline(root);
   assertPolicy(root);
   await assertDocument(await request('/pt'), 'pt-BR');
-  await assertDocument(await request('/en'), 'en-US');
-  const rsc = await request('/en?_rsc=', { headers: { rsc: '1' } });
+  const legacy = await request('/en');
+  assertLocation(legacy, '/pt');
+  assertBaseline(legacy);
+  await assertDocument(await request('/en/articles/english-original'), 'pt-BR');
+  const rsc = await request('/pt?_rsc=', { headers: { rsc: '1' } });
   assertBaseline(rsc);
   assert.match(rsc.headers.get('content-type') ?? '', /^text\/x-component/);
   const font = await request('/fonts/geist.woff2');
   assert.equal(font.status, 200);
   assertBaseline(font);
   assert.equal(font.headers.get('content-security-policy'), null);
-  const rss = await request('/en/rss.xml');
+  const oldRss = await request('/en/rss.xml');
+  assertLocation(oldRss, '/pt/rss.xml');
+  assertBaseline(oldRss);
+  const rss = await request('/pt/rss.xml');
   assertBaseline(rss);
   assert.equal(rss.headers.get('content-security-policy'), null);
   // A missing asset or handler can resolve to an App Router HTML 404.

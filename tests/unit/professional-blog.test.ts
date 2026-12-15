@@ -5,15 +5,15 @@ import { draftSchema, publishSchema } from '@/features/resume/schema';
 
 describe('redesign route inputs', () => {
   it('keeps ordinary bookmarks scoped to Blog and takes project tags to Projects', () => {
-    expect(legacyArchiveHref('pt', ' Projeto ')).toBe('/pt/projects');
-    expect(legacyArchiveHref('en', 'C++')).toBe('/en/blog?tag=C%2B%2B');
-    expect(legacyArchiveHref('pt', '  ')).toBe('/pt');
-    expect(publicSectionPath('en', 'resume')).toBe('/en/resume');
+    expect(legacyArchiveHref(' Projeto ')).toBe('/pt/projects');
+    expect(legacyArchiveHref('C++')).toBe('/pt/blog?tag=C%2B%2B');
+    expect(legacyArchiveHref('  ')).toBe('/pt');
+    expect(publicSectionPath('resume')).toBe('/pt/resume');
   });
   it('bounds search and page and uses the same query in pagination', () => {
     expect(archiveParams({ q: 'x'.repeat(120), page: '2e50' })).toEqual({ query: 'x'.repeat(100), tag: '', page: 1 });
     const params = archiveParams({ q: '100%', tag: 'SQL', page: '2' });
-    expect(archiveHref('pt', 'blog', params)).toBe('/pt/blog?q=100%25&tag=SQL&page=2');
+    expect(archiveHref('blog', params)).toBe('/pt/blog?q=100%25&tag=SQL&page=2');
   });
 });
 

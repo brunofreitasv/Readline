@@ -27,19 +27,25 @@ const common = {
   sourceLocale: localeSchema,
   isPublished: z.boolean(),
 };
-// These are read-only language seeds; the editor holds just one mutable text buffer.
 export const settingsDraftSchema = z.discriminatedUnion('section', [
-  z.object({ ...common, section: z.literal('profile'), localized: z.record(localeSchema, profileLocal), shared: profileShared }),
-  z.object({ ...common, section: z.literal('identity'), localized: z.record(localeSchema, identityLocal), shared: identityShared }),
+  z.strictObject({ ...common, section: z.literal('profile'), content: profileLocal, shared: profileShared }),
+  z.strictObject({ ...common, section: z.literal('identity'), content: identityLocal, shared: identityShared }),
 ]);
 type State = z.infer<typeof settingsDraftSchema>;
 export type SettingsDraft<S extends SettingsSection = SettingsSection> = Extract<State, { section: S }>;
-export type SettingsLocalized = State['localized']['pt'];
+export type SettingsContent = State['content'];
 export type SettingsShared = State['shared'];
 
-const saveFields = { revision: common.revision, locale: localeSchema };
+const saveFields = { revision: common.revision };
 export const settingsSaveSchema = z.discriminatedUnion('section', [
-  z.strictObject({ ...saveFields, section: z.literal('profile'), localized: profileLocalInput, shared: profileShared }),
-  z.strictObject({ ...saveFields, section: z.literal('identity'), localized: identityLocalInput, shared: identityShared }),
+  z.strictObject({ ...saveFields, section: z.literal('profile'), content: profileLocalInput, shared: profileShared }),
+  z.strictObject({ ...saveFields, section: z.literal('identity'), content: identityLocalInput, shared: identityShared }),
 ]);
 export type SettingsSave = z.input<typeof settingsSaveSchema>;
+
+export const settingsRecoverySchema = z.strictObject({
+  legacyPublished: z.json(),
+  legacyDraft: z.json(),
+  history: z.array(z.json()),
+});
+export type SettingsRecovery = z.infer<typeof settingsRecoverySchema>;

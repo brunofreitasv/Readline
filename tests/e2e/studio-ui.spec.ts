@@ -7,7 +7,8 @@ test('Login restores the saved public theme across a full page load', async ({ p
   await page.emulateMedia({ colorScheme: 'light' });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/en');
-  await page.getByRole('button', { name: 'Use dark theme' }).click();
+  await expect(page).toHaveURL('/pt');
+  await page.getByRole('button', { name: 'Ativar tema escuro' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-editorial-theme', 'dark');
 
   await page.goto('/login');
@@ -140,10 +141,19 @@ test.describe('owner Studio shell', () => {
     const name = profile.getByRole('textbox', { name: 'Nome' });
     await expect(name).toHaveCSS('background-color', 'rgb(32, 32, 35)');
     await expect(name).toHaveCSS('color', 'rgb(244, 244, 245)');
-    await expect(profile.getByRole('group', { name: 'Campos compartilhados' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
+    await expect(profile.getByRole('group', { name: 'Links' }).getByRole('textbox', { name: 'Perfil do GitHub' })).toBeVisible();
     await expect(profile.getByRole('textbox', { name: 'Sobre' })).toHaveCount(1);
     await expect(profile.getByRole('button', { name: 'Salvar e publicar' })).toHaveClass(/studio-button--primary/);
     await expect(profile.getByRole('tab')).toHaveCount(0);
+    await expect(profile.getByRole('combobox')).toHaveCount(0);
+    const bio = profile.getByRole('textbox', { name: 'Sobre' });
+    await bio.fill('Rascunho local não publicado');
+    await expect(profile.getByText('Há alterações ainda não salvas.')).toBeVisible();
+    await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
+    const identity = main.getByRole('region', { name: 'Identidade do site' });
+    await expect(identity.getByRole('combobox')).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Perfil público', exact: true }).click();
+    await expect(bio).toHaveValue('Rascunho local não publicado');
     await page.getByRole('button', { name: 'Ativar tema claro' }).click();
     await expect(name).toHaveCSS('background-color', 'rgb(255, 255, 255)');
     await expect(name).toHaveCSS('color', 'rgb(24, 24, 27)');
@@ -217,7 +227,7 @@ test.describe('owner Studio shell', () => {
     const confirmDiscard = page.getByRole('button', { name: 'Confirmar descarte' });
     const confirmWithdraw = page.getByRole('button', { name: 'Confirmar retirada' });
     const more = async () => {
-      const options = page.locator('details').filter({ hasText: 'Idioma original e mais opções' });
+      const options = page.locator('details').filter({ has: page.getByText('Mais opções', { exact: true }) });
       if (await options.getAttribute('open') === null) await options.locator('summary').click();
     };
     await expect(withdraw).toHaveCount(0);
@@ -234,6 +244,7 @@ test.describe('owner Studio shell', () => {
     }
     await expect(page.getByRole('group', { name: 'Original · Inglês' })).toHaveCount(1);
     await expect(page.getByRole('tab')).toHaveCount(0);
+    await expect(page.getByRole('combobox')).toHaveCount(0);
 
     const publicPage = await browser.newPage();
     try {
@@ -275,7 +286,8 @@ test.describe('owner Studio shell', () => {
       await publicPage.goto(new URL('/pt/resume', page.url()).href);
       await expect(publicPage.getByText('O currículo ainda não está disponível.')).toBeVisible();
       await publicPage.goto(new URL('/en/resume', page.url()).href);
-      await expect(publicPage.getByText('The résumé is currently unavailable.')).toBeVisible();
+      await expect(publicPage).toHaveURL(/\/pt\/resume$/);
+      await expect(publicPage.getByText('O currículo ainda não está disponível.')).toBeVisible();
     } finally {
       await page.goto('/studio/resume');
       await more();

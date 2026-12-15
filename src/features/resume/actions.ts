@@ -10,7 +10,7 @@ type Result = { ok: true; state: ResumeStudioState } | { ok: false; message: str
 
 const errors: Record<string, string> = {
   STALE: 'O currículo mudou em outra sessão. Recarregue o editor e confira a versão atual.',
-  INVALID_RESUME: 'Confira o idioma, as datas e os campos obrigatórios do currículo.',
+  INVALID_RESUME: 'Confira as datas e os campos obrigatórios do currículo.',
   WITHDRAWN: 'Esta versão foi retirada. Salve um novo rascunho antes de publicar novamente.',
   UNAUTHORIZED: 'Apenas o proprietário tem acesso a esta ação.',
 };

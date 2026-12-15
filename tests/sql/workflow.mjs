@@ -1,4 +1,9 @@
-import { seedLegacyPublicationTopology, checkLegacyPublicationTopologyUpgrade } from './legacy-publication-topology.mjs';
+import { checkSingleLanguageRestore } from './single-language-restore.mjs';
+import { checkUnifiedPublicArchive } from './unified-public-archive.mjs';
+import { checkSingleLanguageSettings } from './single-language-settings.mjs';
+import { checkSingleLanguageResume } from './single-language-resume.mjs';
+import { checkArticleTranslationRetirement } from './article-translation-retirement.mjs';
+import { seedLegacyPublicationTopology, checkLegacyPublicationTopologyUpgrade, checkLegacyPublicationTopologyRetirement } from './legacy-publication-topology.mjs';
 import { checkCanonicalRestore } from './canonical-restore.mjs';
 import { checkPublishedTranslation } from "./published-translation.mjs";
 import { checkCanonicalEditorial } from "./canonical-editorial.mjs";
@@ -28,7 +33,10 @@ async function initializeDb(db) {
   `);
 }
 
-const migrations = readdirSync('supabase/migrations').filter((name) => name.endsWith('.sql')).sort();
+const allMigrations = readdirSync('supabase/migrations').filter((name) => name.endsWith('.sql')).sort();
+// Historical contracts must run at their actual schema checkpoint, not the
+// newest schema where their mutating RPCs are deliberately retired.
+const migrations = allMigrations.filter((name) => name.slice(0, 4) <= '0021');
 // Supabase CLI may send one statement per execution. For the résumé
 // migration, exercise that boundary rather than letting a whole-file exec
 // implicitly supply the transaction required by LOCK TABLE. The migration's
@@ -243,7 +251,7 @@ try {
   await resumeLeaseDb.close();
 }
 
-// Run current contracts independently on a clean, fully migrated schema.
+// Run the historical Portuguese-first contracts at the pinned 0021 schema.
 const latest = new PGlite();
 try {
   await initializeDb(latest);
@@ -257,7 +265,45 @@ try {
   await checkPublishedTranslation(latest, { owner, other });
   await checkCanonicalResume(latest, { owner, other });
   await checkCanonicalSettings(latest, { owner, other });
-  console.log(`PASS: canonical originals, optional public editions, canonical CV and settings on latest schema (${migrations.length} migrations), exact snapshots, leases, cancellation and metering`);
+  console.log(`PASS: canonical originals, optional public editions, canonical CV and settings on pinned schema 0021 (${migrations.length} migrations), exact snapshots, leases, cancellation and metering`);
 } finally {
   await latest.close();
+}
+
+// Each forward migration has independent upgrade fixtures; also replay them
+// together, then verify final ACLs, old archives and canonical public reads.
+await checkSingleLanguageSettings();
+await checkSingleLanguageResume();
+const retirementDb = new PGlite();
+try {
+  await initializeDb(retirementDb);
+  await applyMigrations(retirementDb, allMigrations.filter((name) => name.slice(0, 4) < '0024'));
+  await checkArticleTranslationRetirement(retirementDb, owner, () => applyMigrations(retirementDb,
+    allMigrations.filter((name) => name.startsWith('0024_'))));
+  console.log('PASS: article translation retirement on integrated settings/CV schema');
+} finally {
+  await retirementDb.close();
+}
+
+const finalDb = new PGlite();
+try {
+  await initializeDb(finalDb);
+  await applyMigrations(finalDb, allMigrations);
+  await checkSingleLanguageRestore(finalDb, owner);
+  await checkUnifiedPublicArchive(finalDb);
+  console.log(`PASS: unified public archive on all ${allMigrations.length} migrations`);
+} finally {
+  await finalDb.close();
+}
+
+const retiredTopologyDb = new PGlite();
+try {
+  await initializeDb(retiredTopologyDb);
+  await applyMigrations(retiredTopologyDb, bilingualMigrations);
+  const oldTopology = await seedLegacyPublicationTopology(retiredTopologyDb);
+  await applyMigrations(retiredTopologyDb, allMigrations.slice(editorialCheckpoint));
+  await checkLegacyPublicationTopologyRetirement(retiredTopologyDb, oldTopology);
+  console.log('PASS: legacy conflicting publish fails closed through 0025; explicit withdrawal preserves archived snapshot');
+} finally {
+  await retiredTopologyDb.close();
 }

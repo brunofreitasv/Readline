@@ -2,13 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
-import { PublishedEditionPanel } from '@/features/translations/published-edition-panel';
-import type { PublishedTranslationState } from '@/features/translations/service';
 import { ReviewPanel } from '@/features/ai/review-panel';
 import type { Revision, RevisionInput } from './types';
 import { deleteDraftAction, renderMarkdownAction, saveRevisionAction } from './actions';
 
-type Props = { initial: RevisionInput; current: Revision | null; history: Revision[]; edition?: PublishedTranslationState | null; archivedEditions?: ReactNode };
+type Props = { initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode };
 
 const revisionTime = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
@@ -60,7 +58,7 @@ function HistoryRevisionDetails({ revision, archived }: { revision: Revision; ar
   </details>;
 }
 
-export function ArticleEditor({ initial, current, history: initialHistory, edition, archivedEditions }: Props) {
+export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions }: Props) {
   const router = useRouter();
   const [draft, setDraft] = useState(initial);
   const [tagText, setTagText] = useState(initial.tags.join(', '));
@@ -203,11 +201,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, editi
       <h2 id="article-preview-title">Prévia</h2>
       <article className="markdown studio-article-preview" lang={draft.locale} dangerouslySetInnerHTML={{ __html: preview }} />
     </section>
-    {head && <ReviewPanel key={`${head.id}:${edition?.sourceConflict ?? false}`} revision={head} editorBusy={applyingReview || busy || hasUnsavedChanges}
+    {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || hasUnsavedChanges}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} />}
-    {edition && draft.articleId && <PublishedEditionPanel
-      key={JSON.stringify(edition)} articleId={draft.articleId} state={edition} onChange={refreshPublication} />}
     {archivedEditions}
     {history.length > 0 && <details className="studio-panel studio-history-details">
       <summary>Histórico de revisões</summary>

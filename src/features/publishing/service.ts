@@ -8,6 +8,8 @@ export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 
   findings: Array<{ id: string; status: 'supported' | 'contradicted' | 'inconclusive' }>;
   publishedRevisionId: string | null;
   publishedSlug: string | null;
+  hasHistoricalPublication?: boolean;
+  publicationSourceConflict?: boolean;
 };
 
 export class PublicationError extends Error {
@@ -16,7 +18,7 @@ export class PublicationError extends Error {
 
 function raise(error: { message?: string; code?: string }): never {
   const message = error.message ?? '';
-  const code = ['STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'ORIGINAL_ONLY', 'NOT_FOUND', 'INVALID_LOCALE'].find((value) => message.includes(value))
+  const code = ['STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'ORIGINAL_ONLY', 'NOT_FOUND', 'INVALID_LOCALE', 'PUBLICATION_SOURCE_CONFLICT'].find((value) => message.includes(value))
     ?? (error.code === '42501' ? 'UNAUTHORIZED' : 'PUBLICATION_FAILED');
   throw new PublicationError(code);
 }
@@ -37,9 +39,10 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   const { data: findings, error: findingsError } = await supabase.from('review_findings')
     .select('id,status').eq('revision_id', revision.id);
   if (findingsError) raise(findingsError);
-  const { data: publication, error: publicationError } = await supabase.from('publications').select('revision_id,slug')
-    .eq('article_id', revision.article_id).eq('locale', revision.locale).is('withdrawn_at', null).maybeSingle();
+  const { data: publication, error: publicationError } = await supabase.from('publications').select('revision_id,slug,locale,source_revision_id')
+    .eq('article_id', revision.article_id).is('withdrawn_at', null);
   if (publicationError) raise(publicationError);
+  const original = publication?.find((entry) => entry.locale === revision.locale && entry.source_revision_id == null);
   return {
     id: revision.id,
     articleId: revision.article_id,
@@ -51,8 +54,12 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     hash: revision.hash,
     sourceRevisionId: revision.source_revision_id,
     findings: (findings ?? []) as PublicationPreview['findings'],
-    publishedRevisionId: publication?.revision_id ?? null,
-    publishedSlug: publication?.slug ?? null,
+    publishedRevisionId: original?.revision_id ?? null,
+    publishedSlug: original?.slug ?? null,
+    hasHistoricalPublication: publication?.some((entry) => entry !== original) ?? false,
+    publicationSourceConflict: publication?.some((entry) => entry.locale === revision.locale
+      ? entry.source_revision_id != null
+      : entry.source_revision_id == null) ?? false,
   };
 }
 

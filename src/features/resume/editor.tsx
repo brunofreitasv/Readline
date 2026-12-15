@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import type { Locale } from '@/features/articles/types';
 import { updateResume } from './actions';
 import { reconcileResumeWithdrawal } from './editor-state';
-import { localizedPublishSchema, resumeLimits, type LocalizedResume, type ResumeCommand } from './schema';
+import { localizedDraftSchema, localizedPublishSchema, resumeLimits, type LocalizedResume, type ResumeCommand } from './schema';
 import { ResumeContent } from './resume-content';
 import type { ResumeStudioState } from './service';
 
@@ -12,11 +12,11 @@ const languages = ['pt', 'en'] as const;
 const names = { pt: 'Português', en: 'Inglês' };
 const contentLanguages = { pt: 'pt-BR', en: 'en-US' };
 
-function TextField({ label, value, onChange, maxLength = 160 }: {
-  label: string; value: string; onChange: (value: string) => void; maxLength?: number;
+function TextField({ label, value, onChange, lang, maxLength = 160 }: {
+  label: string; value: string; onChange: (value: string) => void; maxLength?: number; lang: string;
 }) {
   return <label className="studio-field">{label}<input className="studio-control" value={value}
-    maxLength={maxLength} onChange={(event) => onChange(event.target.value)} /></label>;
+    maxLength={maxLength} lang={lang} onChange={(event) => onChange(event.target.value)} /></label>;
 }
 
 function Months({ start, end, onChange }: {
@@ -50,8 +50,8 @@ function ResumeFields({ locale, value, onChange, disabled }: {
     {value.experience.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
       <legend>Experiência {index + 1}</legend>
       <div className="studio-resume-pair">
-        <TextField label="Cargo" value={entry.role} onChange={(role) => edit('experience', index, { role })} />
-        <TextField label="Organização" value={entry.organization} onChange={(organization) => edit('experience', index, { organization })} />
+        <TextField lang={contentLanguages[locale]} label="Cargo" value={entry.role} onChange={(role) => edit('experience', index, { role })} />
+        <TextField lang={contentLanguages[locale]} label="Organização" value={entry.organization} onChange={(organization) => edit('experience', index, { organization })} />
       </div>
       <Months start={entry.start} end={entry.end} onChange={(patch) =>
         edit('experience', index, { ...patch, ...('start' in patch ? { start: patch.start ?? '' } : {}) })} />
@@ -69,8 +69,8 @@ function ResumeFields({ locale, value, onChange, disabled }: {
     {value.education.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
       <legend>Formação {index + 1}</legend>
       <div className="studio-resume-pair">
-        <TextField label="Qualificação" value={entry.qualification} onChange={(qualification) => edit('education', index, { qualification })} />
-        <TextField label="Instituição" value={entry.institution} onChange={(institution) => edit('education', index, { institution })} />
+        <TextField lang={contentLanguages[locale]} label="Qualificação" value={entry.qualification} onChange={(qualification) => edit('education', index, { qualification })} />
+        <TextField lang={contentLanguages[locale]} label="Instituição" value={entry.institution} onChange={(institution) => edit('education', index, { institution })} />
       </div>
       <Months start={entry.start} end={entry.end} onChange={(patch) => edit('education', index, patch)} />
       <button type="button" className="studio-button studio-edit-quiet" onClick={() =>
@@ -83,7 +83,7 @@ function ResumeFields({ locale, value, onChange, disabled }: {
     <section className="studio-edit-section"><h2>Competências</h2>
     {value.skills.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
       <legend>Grupo de competências {index + 1}</legend>
-      <TextField label="Nome do grupo" value={entry.label} onChange={(label) => edit('skills', index, { label })} />
+      <TextField lang={contentLanguages[locale]} label="Nome do grupo" value={entry.label} onChange={(label) => edit('skills', index, { label })} />
       <label className="studio-field">Competências (uma por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
         rows={3} value={entry.skills.join('\n')}
         onChange={(event) => edit('skills', index, { skills: event.target.value.split('\n') })} /></label>
@@ -98,7 +98,6 @@ function ResumeFields({ locale, value, onChange, disabled }: {
 
 const notices = {
   save: 'Rascunho salvo.',
-  choose_language: 'Idioma original atualizado.',
   discard: 'Rascunho descartado.',
   publish: 'Currículo publicado.',
   withdraw: 'Currículo retirado.',
@@ -120,7 +119,14 @@ function hasText(value: LocalizedResume) {
   return Boolean(value.summary || value.experience.length || value.education.length || value.skills.length);
 }
 
-type Confirmation = { action: 'discard' | 'withdraw' } | { action: 'choose_language'; locale: Locale };
+function ArchiveContent({ locale, content }: { locale: Locale; content: unknown }) {
+  return <div lang={contentLanguages[locale]}>{localizedDraftSchema.safeParse(content).success
+    ? <ResumeContent content={content as LocalizedResume} locale={locale} />
+    : <pre className="studio-archive-text">{JSON.stringify(content, null, 2)}</pre>}
+  </div>;
+}
+
+type Confirmation = { action: 'discard' | 'withdraw' };
 
 export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
   const [state, setState] = useState(initial);
@@ -196,13 +202,14 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
   const canPublish = !needsSave && savedReady && !(live?.canonicalOnly && live.revision === state.revision);
   const blocked = pending || !!confirmation || conflict;
   const quiet = 'studio-button studio-edit-quiet';
-  const confirmText = confirmation?.action === 'choose_language'
-    ? `Editar em ${names[confirmation.locale].toLowerCase()}? ${state.alternate?.locale === confirmation.locale
-      ? 'Você continuará a partir do texto salvo nesse idioma.'
-      : 'Você começará com um rascunho em branco nesse idioma.'} A publicação atual não muda.`
-    : confirmation?.action === 'discard'
-      ? 'Descartar o rascunho atual? A versão publicada não muda.'
-      : 'Retirar o currículo do site? Seu rascunho não muda.';
+  const confirmText = confirmation?.action === 'discard'
+    ? 'Descartar o rascunho atual? A versão publicada não muda.'
+    : 'Retirar o currículo do site? Seu rascunho não muda.';
+  const legacyLocales = languages.filter((locale) => {
+    const content = state.legacyDrafts?.[locale];
+    const parsed = localizedDraftSchema.safeParse(content);
+    return content !== undefined && (parsed.success ? hasText(parsed.data) : content !== null);
+  });
 
   return <div className="studio-panel studio-flow studio-edit-workspace">
     <div className="studio-edit-status">
@@ -216,9 +223,9 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
 
     <form id="resume-source-editor" className="studio-flow" onSubmit={(event) => {
       event.preventDefault();
-      if (!blocked && needsSave) run({ action: 'save', revision: state.revision, locale: sourceLocale, content: cleanLocale(draft) });
+      if (!blocked && needsSave) run({ action: 'save', revision: state.revision, content: cleanLocale(draft) });
     }}>
-      <ResumeFields key={sourceLocale} locale={sourceLocale} value={draft} onChange={setDraft} disabled={pending || !!confirmation} />
+      <ResumeFields locale={sourceLocale} value={draft} onChange={setDraft} disabled={pending || !!confirmation} />
     </form>
     <div className="studio-edit-actions">
       <p className="studio-feedback" id="resume-publishing">{pending ? 'Atualizando…'
@@ -235,16 +242,7 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
     </div>
 
     <details className="studio-edit-details">
-      <summary>Idioma original e mais opções</summary>
-      <label className="studio-field">Idioma original
-        <select className="studio-control" value={sourceLocale} disabled={blocked || dirty}
-          onChange={(event) => {
-            const locale = event.target.value as Locale;
-            if (locale !== sourceLocale) ask({ action: 'choose_language', locale }, event.currentTarget);
-          }}>
-          {languages.map((locale) => <option value={locale} key={locale}>{names[locale]}</option>)}
-        </select>
-      </label>
+      <summary>Mais opções</summary>
       <div className="studio-actions">
         <button type="button" className={quiet + ' studio-button--danger'} disabled={blocked || (!dirty && !hasText(draft))}
           onClick={(event) => ask({ action: 'discard' }, event.currentTarget)}>Descartar rascunho</button>
@@ -259,17 +257,15 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
           setConfirmation(undefined);
           window.requestAnimationFrame(() => confirmationTrigger.current?.focus());
         }}>Cancelar</button>
-        <button type="button" className={confirmation.action === 'choose_language' ? 'studio-button' : 'studio-button studio-button--danger'}
+        <button type="button" className="studio-button studio-button--danger"
           onClick={() => {
-            if (confirmation.action === 'choose_language') run({ ...confirmation, revision: state.revision });
             if (confirmation.action === 'discard') run({ action: 'discard', revision: state.revision });
             if (confirmation.action === 'withdraw' && live) run({ action: 'withdraw', revision: live.revision, publishedAt: live.publishedAt });
-          }}>{confirmation.action === 'choose_language' ? 'Confirmar idioma'
-              : confirmation.action === 'discard' ? 'Confirmar descarte' : 'Confirmar retirada'}</button>
+          }}>{confirmation.action === 'discard' ? 'Confirmar descarte' : 'Confirmar retirada'}</button>
       </div>
     </div>}
 
-    {(state.release || state.alternate || state.history.length > 0) && <details className="studio-edit-details">
+    {(state.release || legacyLocales.length > 0 || state.history.length > 0) && <details className="studio-edit-details">
       <summary>Conteúdo anterior (privado)</summary>
       <p className="studio-feedback">As versões abaixo estão disponíveis apenas no estúdio para consulta e cópia.</p>
       {state.release && <details className="studio-inset">
@@ -282,13 +278,13 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
           </section>;
         })}
       </details>}
-      {state.alternate && <details className="studio-inset">
-        <summary>Rascunho salvo em {names[state.alternate.locale].toLowerCase()}</summary>
-        <div lang={contentLanguages[state.alternate.locale]}><ResumeContent {...state.alternate} /></div>
-      </details>}
+      {legacyLocales.map((locale) => <details className="studio-inset" key={locale}>
+        <summary>Rascunho antigo · {names[locale]}</summary>
+        <ArchiveContent locale={locale} content={state.legacyDrafts?.[locale]} />
+      </details>)}
       {state.history.map((entry) => <details className="studio-inset" key={entry.id}>
         <summary>{names[entry.locale]} · {new Date(entry.createdAt).toLocaleString('pt-BR', { timeZone: 'UTC' })} (UTC)</summary>
-        <div lang={contentLanguages[entry.locale]}><ResumeContent {...entry} /></div>
+        <ArchiveContent locale={entry.locale} content={entry.content} />
       </details>)}
     </details>}
   </div>;

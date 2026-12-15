@@ -1,58 +1,41 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { archiveHref, archiveParams } from '@/features/blog/archive-params';
-import { ArchivePagination, ArchiveRows } from '@/features/blog/archive-list';
-import { isLocale, publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
+import { ArchiveFilters, ArchivePagination, ArchiveRows } from '@/features/blog/archive-list';
+import { publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
 import { PublicShell, SectionIntro } from '@/features/blog/public-shell';
 import { readBlogArchive } from '@/features/blog/queries';
+import { requireCanonicalSection, type PublicSectionProps } from '@/features/blog/section-route';
 
-type Props = { params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 export const dynamic = 'force-dynamic';
 
-export async function generateMetadata({ params }: Props) {
-  const { locale } = await params;
-  return isLocale(locale) ? sectionMetadata(locale, 'blog') : {};
+export async function generateMetadata({ params }: PublicSectionProps) {
+  return (await params).locale === 'pt' ? sectionMetadata('blog') : {};
 }
 
-export default async function Blog({ params, searchParams }: Props) {
-  const { locale } = await params;
-  if (!isLocale(locale)) notFound();
-  const filters = archiveParams(await searchParams);
-  const result = await readBlogArchive(locale, 'blog', filters, { topics: true });
-  const base = publicSectionPath(locale, 'blog');
-  const pt = locale === 'pt';
-  const topics = new Set(result.ok ? result.topics : []);
-  if (filters.tag) topics.add(filters.tag);
+export default async function Blog({ params, searchParams }: PublicSectionProps) {
+  const input = await searchParams;
+  requireCanonicalSection((await params).locale, 'blog', input);
+  const filters = archiveParams(input);
+  const result = await readBlogArchive('blog', filters, { topics: true });
 
-  return <PublicShell locale={locale} section="blog">
-    <SectionIntro locale={locale} section="blog" />
-    <form className="portfolio-filter" action={base} method="get" role="search" aria-label={pt ? 'Buscar artigos' : 'Find articles'}>
-      <label>{pt ? 'Buscar artigos' : 'Search articles'}
-        <input name="q" type="search" defaultValue={filters.query} maxLength={100} />
-      </label>
-      <label>{pt ? 'Assunto' : 'Topic'}
-        <select name="tag" defaultValue={filters.tag}>
-          <option value="">{pt ? 'Todos os assuntos' : 'All topics'}</option>
-          {[...topics].map((topic) => <option key={topic} value={topic}>{topic}</option>)}
-        </select>
-      </label>
-      <button>{pt ? 'Buscar' : 'Search'}</button>
-    </form>
+  return <PublicShell section="blog">
+    <SectionIntro section="blog" />
+    <ArchiveFilters kind="blog" filters={filters} topics={result.ok ? result.topics : []} />
     {!result.ok ? <div className="portfolio-notice">
-      <p>{pt ? 'Os artigos estão temporariamente indisponíveis.' : 'Articles are temporarily unavailable.'}</p>
-      <a href={archiveHref(locale, 'blog', filters)}>{pt ? 'Tentar novamente' : 'Retry'}</a>
+      <p>Os artigos estão temporariamente indisponíveis.</p>
+      <a href={archiveHref('blog', filters)}>Tentar novamente</a>
     </div> : <>
-      {result.items.length ? <ArchiveRows locale={locale} items={result.items} grouped />
+      {result.items.length ? <ArchiveRows items={result.items} grouped />
         : <div className="portfolio-notice">
-          {filters.page > 1 ? <><p>{pt ? 'Não há artigos nesta página.' : 'There are no articles on this page.'}</p>
-            <Link href={archiveHref(locale, 'blog', { ...filters, page: 1 })}>{pt ? 'Primeira página' : 'First page'}</Link></>
+          {filters.page > 1 ? <><p>Não há artigos nesta página.</p>
+            <Link href={archiveHref('blog', { ...filters, page: 1 })}>Primeira página</Link></>
             : filters.query || filters.tag
-              ? <><p>{pt ? 'Nenhum artigo corresponde aos filtros.' : 'No articles match these filters.'}</p>
-                <Link href={base}>{pt ? 'Limpar filtros' : 'Clear filters'}</Link></>
-              : <><p>{pt ? 'Ainda não há artigos publicados.' : 'No articles have been published yet.'}</p>
-                <Link href={publicSectionPath(locale, 'projects')}>{pt ? 'Ver projetos' : 'Browse projects'}</Link></>}
+              ? <><p>Nenhum artigo corresponde aos filtros.</p>
+                <Link href={publicSectionPath('blog')}>Limpar filtros</Link></>
+              : <><p>Ainda não há artigos publicados.</p>
+                <Link href={publicSectionPath('projects')}>Ver projetos</Link></>}
         </div>}
-      <ArchivePagination locale={locale} kind="blog" params={filters} hasMore={result.hasMore} />
+      <ArchivePagination kind="blog" params={filters} hasMore={result.hasMore} />
     </>}
   </PublicShell>;
 }

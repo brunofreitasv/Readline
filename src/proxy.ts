@@ -15,7 +15,6 @@ export async function proxy(request: NextRequest) {
 
   const forward = () => {
     const headers = new Headers(request.headers);
-    headers.set('x-readline-language', pathname === '/en' || pathname.startsWith('/en/') ? 'en-US' : 'pt-BR');
     headers.set('x-nonce', nonce);
     // Next reads the request policy when noncing its own script tags.
     headers.set('Content-Security-Policy', policy);
@@ -35,7 +34,7 @@ export async function proxy(request: NextRequest) {
       getAll: () => request.cookies.getAll(),
       setAll(values) {
         for (const { name, value } of values) request.cookies.set(name, value);
-        // Forward refreshed cookies to the renderer with the same CSP and locale.
+        // Forward refreshed cookies to the renderer with the same CSP.
         const next = forward();
         for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
         for (const { name, value, options } of values) next.cookies.set(name, value, options);

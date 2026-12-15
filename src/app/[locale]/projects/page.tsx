@@ -1,41 +1,40 @@
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { archiveHref, archiveParams } from '@/features/blog/archive-params';
-import { ArchivePagination, ProjectCards } from '@/features/blog/archive-list';
-import { isLocale, publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
+import { ArchiveFilters, ArchivePagination, ProjectCards } from '@/features/blog/archive-list';
+import { publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
 import { PublicShell, SectionIntro } from '@/features/blog/public-shell';
 import { readBlogArchive } from '@/features/blog/queries';
+import { requireCanonicalSection, type PublicSectionProps } from '@/features/blog/section-route';
 
-type Props = { params: Promise<{ locale: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 export const dynamic = 'force-dynamic';
 
-export async function generateMetadata({ params }: Props) {
-  const { locale } = await params;
-  return isLocale(locale) ? sectionMetadata(locale, 'projects') : {};
+export async function generateMetadata({ params }: PublicSectionProps) {
+  return (await params).locale === 'pt' ? sectionMetadata('projects') : {};
 }
 
-export default async function Projects({ params, searchParams }: Props) {
-  const { locale } = await params;
-  if (!isLocale(locale)) notFound();
-  const { page } = archiveParams(await searchParams);
-  const filters = { page, query: '', tag: '' };
-  const result = await readBlogArchive(locale, 'projects', filters);
-  const pt = locale === 'pt';
-  return <PublicShell locale={locale} section="projects">
-    <SectionIntro locale={locale} section="projects" />
+export default async function Projects({ params, searchParams }: PublicSectionProps) {
+  const input = await searchParams;
+  requireCanonicalSection((await params).locale, 'projects', input);
+  const filters = archiveParams(input);
+  const result = await readBlogArchive('projects', filters, { topics: true });
+  return <PublicShell section="projects">
+    <SectionIntro section="projects" />
+    <ArchiveFilters kind="projects" filters={filters} topics={result.ok ? result.topics : []} />
     {!result.ok ? <div className="portfolio-notice">
-      <p>{pt ? 'Os projetos estão temporariamente indisponíveis.' : 'Projects are temporarily unavailable.'}</p>
-      <a href={archiveHref(locale, 'projects', filters)}>{pt ? 'Tentar novamente' : 'Retry'}</a>
+      <p>Os projetos estão temporariamente indisponíveis.</p>
+      <a href={archiveHref('projects', filters)}>Tentar novamente</a>
     </div> : <>
-      {result.items.length ? <ProjectCards locale={locale} items={result.items} />
+      {result.items.length ? <ProjectCards items={result.items} />
         : <div className="portfolio-notice">
-          <p>{page === 1 ? (pt ? 'Ainda não há projetos publicados.' : 'No projects have been published yet.')
-            : (pt ? 'Não há projetos nesta página.' : 'There are no projects on this page.')}</p>
-          <Link href={publicSectionPath(locale, page === 1 ? 'blog' : 'projects')}>
-            {page === 1 ? (pt ? 'Ver artigos' : 'Browse articles') : (pt ? 'Primeira página' : 'First page')}
-          </Link>
+          {filters.page > 1 ? <><p>Não há projetos nesta página.</p>
+            <Link href={archiveHref('projects', { ...filters, page: 1 })}>Primeira página</Link></>
+            : filters.query || filters.tag
+              ? <><p>Nenhum projeto corresponde aos filtros.</p>
+                <Link href={publicSectionPath('projects')}>Limpar filtros</Link></>
+              : <><p>Ainda não há projetos publicados.</p>
+                <Link href={publicSectionPath('blog')}>Ver artigos</Link></>}
         </div>}
-      <ArchivePagination locale={locale} kind="projects" params={filters} hasMore={result.hasMore} />
+      <ArchivePagination kind="projects" params={filters} hasMore={result.hasMore} />
     </>}
   </PublicShell>;
 }

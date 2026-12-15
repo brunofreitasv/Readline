@@ -42,6 +42,8 @@ begin
       ) || case when to_jsonb(d) ? 'source_locale' then jsonb_build_object(
         'source_locale',case when to_jsonb(d)->>'source_locale'='en' then 'en' else 'pt' end,'source_version',0,'translation_source_version',null,
         'reviewed_source_version',null,'active_request_id',null
+      ) else '{}'::jsonb end || case when to_jsonb(d) ? 'canonical_content' then jsonb_build_object(
+        'canonical_content',public.empty_resume()->'en'
       ) else '{}'::jsonb end) then
       raise exception 'Restore cannot overwrite a non-pristine résumé draft';
     end if;

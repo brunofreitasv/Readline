@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
+import { startEditorialDb, editorialEndpoint } from './editorial-db.mjs';
 
 const host = '127.0.0.1';
 const appPort = 3039;
@@ -19,7 +20,10 @@ const fixtureDate = '2026-01-01T00:00:00.000Z';
 const draft = { id: revisionId, article_id: articleId, locale: 'pt', title: privateMarker,
   slug: 'fixture-private', body: privateMarker, tags: [], hash: 'fixture', created_at: fixtureDate };
 const snapshot = { ...draft, title: publicMarker, slug: 'fixture-published', body: publicMarker,
-  revision_id: revisionId, published_at: fixtureDate };
+  revision_id: revisionId, published_at: fixtureDate, edition_kind: 'legacy', source_revision_id: null };
+const englishOriginal = { ...snapshot, id: '00000000-0000-4000-8000-000000000021',
+  article_id: '00000000-0000-4000-8000-000000000022', revision_id: '00000000-0000-4000-8000-000000000023',
+  locale: 'en', slug: 'english-original', title: 'Real English original' };
 const resumeLocale = { summary: '', experience: [], education: [], skills: [] };
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const ownerUuid = '00000000-0000-4000-8000-000000000001';
@@ -74,7 +78,7 @@ async function readBody(request) {
   return JSON.parse(body || '{}');
 }
 
-export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, otherId = otherUuid } = {}) {
+export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, otherId = otherUuid, editorial = false } = {}) {
   if (ownerId === otherId) throw new Error('Fixture identities must be distinct.');
   const users = Object.fromEntries([['owner', ownerId], ['other', otherId]].map(([role, id]) => [role, {
     id, aud: 'authenticated', role: 'authenticated', email: role + '@example.test',
@@ -89,6 +93,7 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
   let publicProfile = null;
   let publicResume = null;
   let alternateEdition = null;
+  const editorialDb = editorial ? await startEditorialDb(ownerId, otherId) : null;
 
   function issueSession(role, options = {}) {
     if (!Object.hasOwn(users, role)) throw new Error('Unknown fixture identity.');
@@ -122,6 +127,13 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
 
     // Only the isolated Playwright runner needs to select a non-owner in
     // another process. This endpoint is on the disposable loopback fixture.
+    // A real HTTP response at the other loopback origin, not a synthetic
+    // Playwright fulfill response (which Chromium may classify as public
+    // address space and block the frame before testing CSP).
+    if (method === 'GET' && path === '/__fixture/frame-probe') {
+      response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      return response.end('<!doctype html><title>Frame probe</title><iframe src="' + appOrigin + '/login"></iframe>');
+    }
     if (method === 'POST' && path === '/__fixture/next-sign-in-other') {
       nextLogin = 'other';
       response.writeHead(204);
@@ -186,6 +198,35 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       return response.end();
     }
     if (path.startsWith('/rest/v1/')) {
+      const realEditorialEndpoint = editorialDb && (
+        (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release'].includes(path)) ||
+        (method === 'POST' && ['/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
+          '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/change_resume_v4'].includes(path))
+      );
+      if (realEditorialEndpoint) {
+        try {
+          const args = method === 'POST' ? await readBody(request) : undefined;
+          const result = await editorialEndpoint(editorialDb, role, method, path, args);
+          record(path.includes('/save_settings_') || (path.endsWith('/change_resume_v4') && args.p_action !== 'status') ? 'write' : 'read');
+          return json(response, 200, result);
+        } catch (error) {
+          return json(response, error.code === '42501' ? 403 : 400, { code: error.code, message: error.message });
+        }
+      }
+      if (method === 'POST' && path === '/rest/v1/rpc/read_unified_public_archive') {
+        const args = await readBody(request);
+        record('read');
+        const candidates = [englishOriginal, snapshot, alternateEdition]
+          .filter(item => item && !item.withdrawn_at && item.source_revision_id === null && item.edition_kind === 'legacy');
+        const eligible = candidates.filter(item => candidates.filter(other => other.article_id === item.article_id).length === 1);
+        const items = args.p_kind === 'projects' ? [] : eligible
+          .filter(item => (!args.p_query || item.title.toLowerCase().includes(args.p_query.toLowerCase()))
+            && (!args.p_tag || item.tags.includes(args.p_tag)))
+          .map(({id, locale, slug, title, tags, published_at, body}) => ({id, locale, slug, title, tags, published_at, summary:body}));
+        return json(response, 200, {
+          items: items.slice(args.p_offset, args.p_offset + args.p_limit), hasMore: items.length > args.p_offset + args.p_limit, topics: [],
+        });
+      }
       if (method === 'POST' && path === '/rest/v1/rpc/read_blog_archive') {
         const args = await readBody(request);
         record('read');
@@ -202,23 +243,27 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
           jobs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, uncertain: 0 }, recent: [],
         });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v3'
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v4'
         && (await readBody(request)).p_action === 'status') {
         record('read');
-        return json(response, 200, { content: resumeLocale, alternate: null,
+        return json(response, 200, { content: resumeLocale, legacyDrafts: null,
           revision: 0, release: null, sourceLocale: 'en', history: [] });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_settings_section_v3') {
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_settings_section_v4') {
         const args = await readBody(request);
         if (['profile', 'identity'].includes(args.p_section)) {
           const profile = args.p_section === 'profile';
           record('read');
           return json(response, 200, { section: args.p_section, revision: 0, sourceLocale: 'pt', isPublished: false,
-            localized: profile ? { pt: { title: 'Caderno técnico', bio: '' }, en: { title: 'Technical notebook', bio: '' } }
-              : { pt: { slogan: 'Engenharia na fronteira.' }, en: { slogan: 'Engineering at the frontier.' } },
+            content: profile ? { title: 'Caderno técnico', bio: '' } : { slogan: 'Engenharia na fronteira.' },
             shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline' },
           });
         }
+      }
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_settings_recovery_v4') {
+        await readBody(request);
+        record('read');
+        return json(response, 200, { legacyPublished: null, legacyDraft: null, history: [] });
       }
       if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_published_translation') {
         const args = await readBody(request);
@@ -262,9 +307,9 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
         return json(response, 200, [draft]);
       }
       if (path === '/rest/v1/publications' && url.searchParams.get('withdrawn_at') === 'is.null') {
-        return json(response, 200, [snapshot, alternateEdition].filter((row) => row && !row.withdrawn_at
-          && [...url.searchParams.entries()].filter(([key]) => ['slug', 'locale', 'revision_id', 'article_id'].includes(key))
-            .every(([key, value]) => value === 'eq.' + row[key])));
+        return json(response, 200, [snapshot, alternateEdition, englishOriginal].filter((row) => row && !row.withdrawn_at
+          && [...url.searchParams.entries()].filter(([key]) => ['slug', 'locale', 'revision_id', 'article_id', 'edition_kind', 'source_revision_id'].includes(key))
+            .every(([key, value]) => value === (row[key] === null ? 'is.null' : 'eq.' + row[key]))));
       }
       if (path === '/rest/v1/site_settings' && publicProfile) return json(response, 200, [publicProfile]);
       if (path === '/rest/v1/resume_release' && publicResume && url.searchParams.get('withdrawn_at') === 'is.null') {
@@ -290,7 +335,7 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
     return json(response, 404, { message: 'Unsupported fixture endpoint.' });
   }
 
-  await listen(server, port);
+  try { await listen(server, port); } catch (error) { await editorialDb?.close(); throw error; }
   const origin = 'http://' + host + ':' + server.address().port;
   return {
     origin,
@@ -313,7 +358,7 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       nextLogoutRejection = status;
     },
     events: () => events.map((event) => ({ ...event })),
-    close: () => close(server),
+    async close() { try { await close(server); } finally { await editorialDb?.close(); } },
     async request(path, { method, body, session } = {}) {
       if (!path.startsWith('/') || new URL(path, origin).origin !== origin) {
         throw new Error('Fixture requests must be loopback.');
@@ -363,7 +408,7 @@ export async function stopFixtureChild(child, { graceMs = 1500, forceMs = 1500 }
   }
 }
 
-export async function startFixtureApp({ signal, httpsSite = false } = {}) {
+export async function startFixtureApp({ signal, httpsSite = false, editorial = false } = {}) {
   readFixtureConfig();
   for (const name of ['.env', '.env.local', '.env.production', '.env.production.local']) {
     if (existsSync(new URL('../../' + name, import.meta.url))) {
@@ -372,7 +417,7 @@ export async function startFixtureApp({ signal, httpsSite = false } = {}) {
   }
   signal?.throwIfAborted();
   await assertPortAvailable(appPort);
-  const fixture = await startMockAuth();
+  const fixture = await startMockAuth({ editorial });
   const env = {
     // Inherit only environment needed to start Node/Next; no secrets, proxies, or injected flags.
     ...Object.fromEntries(['PATH', 'HOME', 'USERPROFILE', 'SystemRoot', 'WINDIR', 'TMPDIR', 'TMP', 'TEMP']
@@ -411,7 +456,7 @@ export async function startFixtureApp({ signal, httpsSite = false } = {}) {
   }
 }
 
-export async function runWithFixtureApp(task, { gracefulSignalShutdown = false, httpsSite = false } = {}) {
+export async function runWithFixtureApp(task, { gracefulSignalShutdown = false, httpsSite = false, editorial = false } = {}) {
   const controller = new AbortController();
   const abort = () => controller.abort();
   const signals = ['SIGINT', 'SIGTERM'];
@@ -419,7 +464,7 @@ export async function runWithFixtureApp(task, { gracefulSignalShutdown = false, 
   const interrupted = once(controller.signal, 'abort');
   let app;
   try {
-    app = await startFixtureApp({ signal: controller.signal, httpsSite });
+    app = await startFixtureApp({ signal: controller.signal, httpsSite, editorial });
     controller.signal.throwIfAborted();
     await Promise.race([interrupted, task(app)]);
     controller.signal.throwIfAborted();

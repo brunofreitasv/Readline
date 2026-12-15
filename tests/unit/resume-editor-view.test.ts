@@ -6,7 +6,7 @@ import type { ResumeStudioState } from '@/features/resume/service';
 vi.mock('@/features/resume/actions', () => ({ updateResume: vi.fn() }));
 const content = { summary: 'Resumo salvo', experience: [], education: [], skills: [] };
 const state: ResumeStudioState = {
-  content, alternate: { locale: 'en', content: { ...content, summary: 'Old summary' } },
+  content, legacyDrafts: { pt: content, en: { ...content, summary: 'Old summary' } },
   revision: 3, release: null, sourceLocale: 'pt', history: [],
 };
 describe('curriculum editor presentation', () => {
@@ -18,15 +18,16 @@ describe('curriculum editor presentation', () => {
     expect(html.match(/class="studio-edit-section"/g)).toHaveLength(4);
     expect(html.match(/<textarea/g)).toHaveLength(1);
     expect(html).toContain('Old summary');
+    expect(html).not.toContain('<select');
     expect(html).not.toMatch(/role="tab|Preparar publicação|Tradução e revisão|Editar tradução/);
   });
-  it('does not offer to publish an empty original and supports starting manually in the other language', () => {
+  it('does not offer to publish an empty original and does not offer a second language buffer', () => {
     const html = renderToStaticMarkup(createElement(ResumeEditor, { initial: {
-      ...state, content: { ...content, summary: '' }, alternate: null, sourceLocale: 'en',
+      ...state, content: { ...content, summary: '' }, legacyDrafts: null, sourceLocale: 'en',
     } }));
     expect(html).toContain('Original · Inglês');
     expect(html).not.toContain('Publicar currículo</button>');
-    expect(html).toContain('<option value="pt">Português</option>');
+    expect(html).not.toMatch(/<select|<option|Trocar idioma|Confirmar idioma/);
   });
   it('can intentionally replace a legacy paired release even without a new draft edit', () => {
     const html = renderToStaticMarkup(createElement(ResumeEditor, { initial: {

@@ -18,9 +18,9 @@ const releaseSchema = z.discriminatedUnion('canonicalOnly', [
 const studioSchema = z.object({
   content: localizedDraftSchema, revision: z.number().int(), release: releaseSchema.nullable(),
   sourceLocale: resumeLocaleSchema,
-  alternate: z.object({ locale: resumeLocaleSchema, content: localizedDraftSchema }).nullable(),
+  legacyDrafts: z.record(z.string(), z.unknown()).nullable(),
   history: z.array(z.object({
-    id: z.uuid(), locale: resumeLocaleSchema, content: localizedDraftSchema, createdAt: z.string(),
+    id: z.uuid(), locale: resumeLocaleSchema, content: z.unknown(), createdAt: z.string(),
   })),
 });
 export type ResumeStudioState = z.infer<typeof studioSchema>;
@@ -31,11 +31,10 @@ export async function getResumeStudio(): Promise<ResumeStudioState> {
 
 export async function resumeOperation(command: ResumeCommand): Promise<ResumeStudioState> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('change_resume_v3', {
+  const { data, error } = await supabase.rpc('change_resume_v4', {
     p_action: command.action,
     p_revision: 'revision' in command ? command.revision : null,
     p_content: command.action === 'save' ? command.content : null,
-    p_locale: 'locale' in command ? command.locale : null,
     p_release_published_at: command.action === 'withdraw' ? command.publishedAt : null,
   });
   if (error) throw new Error(error.message);

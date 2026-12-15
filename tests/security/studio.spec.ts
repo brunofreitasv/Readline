@@ -7,11 +7,12 @@ test.beforeEach(async ({ context }) => {
     : route.abort());
 });
 
-test('anonymous visitors can browse both editions but must sign in for Studio', async ({ page }) => {
+test('anonymous visitors browse one site but must sign in for Studio', async ({ page }) => {
   await page.goto('/pt');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await page.goto('/en');
-  await expect(page.locator('html')).toHaveAttribute('lang', 'en-US');
+  await expect(page).toHaveURL('/pt');
+  await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await page.goto('/studio');
   await expect(page).toHaveURL('/login');
   await expect(page.getByRole('button', { name: 'Entrar com Google' })).toBeVisible();

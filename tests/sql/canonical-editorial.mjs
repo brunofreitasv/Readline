@@ -112,15 +112,13 @@ export async function checkCanonicalEditorial(db, { owner, other }) {
   assert.deepEqual(await approval(en), secondApproval);
   assert.deepEqual((await snapshots(enArticle))[0], secondSnapshot);
 
-  // Simulate externally unchanged 0017 snapshots and queued work without
-  // calling any provider or requiring a worker. Their lifecycle is Task 2.
+  // Simulate an unchanged 0017 published snapshot without a provider.
   await role('service_role');
   const target = await value(
     "insert into public.article_revisions(article_id,locale,title,slug,body,tags,hash,source_revision_id,source_pt_revision_id) values ($1,'en','Legacy','legacy-en','Legacy edition','{}',$2,$3,$3) returning id as value",
     [ptArticle,secondHash,pt]);
   await db.query("insert into public.article_heads(article_id,locale,revision_id) values($1,'en',$2)", [ptArticle,target]);
   await db.query("insert into public.publications(article_id,revision_id,locale,title,slug,body,tags,hash,source_revision_id,source_pt_revision_id) values($1,$2,'en','Legacy','legacy-en','Legacy edition','{}',$3,$4,$4)", [ptArticle,target,secondHash,pt]);
-  await db.query("insert into public.jobs(owner_id,revision_id,kind,available_at) values($1,$2,'translation','infinity')", [owner,pt]);
   const legacy = (await snapshots(ptArticle))[0];
   const legacyFinding = await value("insert into public.review_findings(revision_id,status,quote,suggestion) values($1,'inconclusive','Legacy','Changed') returning id as value", [target]);
   await asOwner();
