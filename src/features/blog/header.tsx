@@ -1,11 +1,12 @@
 import Link from 'next/link';
-import type { Locale, Revision } from '@/features/articles/types';
+import type { PublishedArticle } from './edition';
+import type { Locale } from '@/features/articles/types';
 import { LanguageSwitcher } from './language-switcher';
 import { publicSectionPath, sectionLabel, type PublicSection } from './metadata';
 import { ThemeToggle } from '@/features/editorial/theme-toggle';
 import { ReadlineWordmark } from '@/features/editorial/wordmark';
 
-export function BlogHeader({ locale, section, article, siteTitle }: { locale: Locale; section: PublicSection; article?: Revision; siteTitle: string }) {
+export function BlogHeader({ locale, section, article, siteTitle, paired, singleResume }: { locale: Locale; section: PublicSection; article?: PublishedArticle; siteTitle: string; paired: boolean; singleResume: boolean }) {
   return <header className="portfolio-header">
     <ReadlineWordmark href={publicSectionPath(locale, 'home')} current={section === 'home'} title={siteTitle} />
     <div className="portfolio-toolbar">
@@ -15,7 +16,7 @@ export function BlogHeader({ locale, section, article, siteTitle }: { locale: Lo
             aria-current={section === item ? (article ? 'location' : 'page') : undefined}>{sectionLabel(locale, item)}</Link>)}
       </nav>
       <div className="portfolio-utilities">
-        <LanguageSwitcher locale={locale} section={section} article={article} />
+        <LanguageSwitcher locale={locale} section={section} article={article} paired={paired} singleResume={singleResume} />
         <ThemeToggle locale={locale} />
       </div>
     </div>

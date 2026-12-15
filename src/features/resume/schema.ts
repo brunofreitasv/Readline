@@ -57,3 +57,15 @@ export function archivedResumeForManualEdit(
 ): LocalizedResume | null {
   return oppositeLocale(sourceLocale) === entry.locale && resumePairCompatible(source, entry.content) ? entry.content : null;
 }
+
+const actionRevision = z.number().int().min(0).max(2_147_483_647);
+export const resumeLocaleSchema = z.enum(['pt', 'en']);
+export const resumeCommandSchema = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('status') }),
+  z.strictObject({ action: z.literal('save'), revision: actionRevision, locale: resumeLocaleSchema, content: localizedDraftSchema }),
+  z.strictObject({ action: z.literal('choose_language'), revision: actionRevision, locale: resumeLocaleSchema }),
+  z.strictObject({ action: z.literal('publish'), revision: actionRevision }),
+  z.strictObject({ action: z.literal('discard'), revision: actionRevision }),
+  z.strictObject({ action: z.literal('withdraw'), revision: actionRevision, publishedAt: z.iso.datetime({ offset: true }) }),
+]);
+export type ResumeCommand = z.infer<typeof resumeCommandSchema>;

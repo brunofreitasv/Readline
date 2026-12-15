@@ -1,140 +1,137 @@
 import { expect, test } from '@playwright/test';
-import { integrationClient, requireIdleIntegrationQueue } from '../integration/fixtures';
+import { integrationClient } from '../integration/fixtures';
 import { signInStudio } from './studio-session';
 
-test('English résumé prepares once, accepts a reviewed Portuguese correction, and retains the live pair on budget failure', async ({ page, context, baseURL }) => {
+test('one résumé draft, explicit publication, and manual language change never enqueue translation', async ({ page, context, baseURL, browser }) => {
   test.skip(!process.env.TEST_OWNER_EMAIL || !process.env.SUPABASE_SERVICE_ROLE_KEY,
-    'Requires disposable loopback Supabase and owner; worker scheduler must be disabled');
+    'Requires disposable loopback Supabase and owner');
   const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
-  await requireIdleIntegrationQueue(admin);
   await signInStudio(context, baseURL!, 'owner');
   const snapshot = async () => {
-    const { data, error } = await admin.from('resume_release').select('*');
+    const { data, error } = await admin.from('resume_release').select('content,source_locale,canonical_only,source_revision,withdrawn_at');
     if (error) throw error;
     return data;
   };
   const requests = async () => {
-    const { data, error } = await admin.from('content_translation_requests').select('id,source_locale').eq('subject', 'resume').is('invalidated_at', null);
+    const { data, error } = await admin.from('content_translation_requests').select('id,invalidated_at').eq('subject', 'resume').order('id');
     if (error) throw error;
     return data;
   };
-  const select = (view: 'Editar original' | 'Tradução e revisão') =>
-    page.getByRole('tab', { name: view, exact: true }).click();
+  const initialRequests = await requests();
+  const initialRelease = await snapshot();
+  expect(initialRelease.every((release) => release.withdrawn_at !== null)).toBe(true);
+  const publicPage = await browser.newPage();
+  await page.goto('/studio/resume');
+  const original = page.getByLabel('Idioma original');
+  const summary = page.getByRole('textbox', { name: 'Resumo profissional' });
+  const save = page.getByRole('button', { name: 'Salvar rascunho' });
+  const publish = page.getByRole('button', { name: 'Publicar currículo' });
+  const withdraw = page.getByRole('button', { name: 'Retirar publicação' });
   const more = async () => {
     const details = page.locator('details').filter({ hasText: 'Idioma original e mais opções' });
     if (await details.getAttribute('open') === null) await details.locator('summary').click();
   };
-  const discard = async () => {
-    await select('Editar original');
+  const choose = async (locale: 'pt' | 'en') => {
     await more();
-    await page.getByRole('button', { name: 'Descartar rascunho' }).click();
-    await page.getByRole('button', { name: 'Confirmar descarte' }).click();
-    await expect(page.getByText('Rascunho descartado.', { exact: true })).toBeVisible();
+    if (await original.inputValue() === locale) return;
+    await original.selectOption(locale);
+    await page.getByRole('button', { name: 'Confirmar idioma' }).click();
+    await expect(original).toHaveValue(locale);
   };
-  await page.goto('/studio/resume');
-  const previous = await snapshot();
-  expect(previous.every((release) => release.withdrawn_at !== null)).toBe(true);
-  const source = page.getByRole('group', { name: 'Original · Inglês' }).getByRole('textbox', { name: 'Resumo profissional' });
-  const publish = page.getByRole('button', { name: 'Publicar nos dois idiomas' });
-  const prepare = page.getByRole('button', { name: 'Preparar publicação', exact: true });
-  const original = page.getByLabel('Idioma original');
-  await discard();
-  if (await original.inputValue() !== 'en') await original.selectOption('en');
-  await expect(source).toBeEmpty();
-  try {
-    await source.fill('Synthetic systems engineer.');
-    await select('Tradução e revisão');
-    await expect(publish).toBeHidden();
-    await select('Editar original');
-    await expect(source).toHaveValue('Synthetic systems engineer.');
-    await expect(page.locator('.studio-edit-actions .studio-button--primary:visible')).toHaveCount(1);
-    for (const heading of ['Resumo', 'Experiência', 'Formação', 'Competências']) {
-      await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible();
+  const saved = page.getByText('Rascunho salvo.', { exact: true });
+  const checkNoPublicDraft = async (text: string) => {
+    for (const locale of ['pt', 'en']) {
+      await publicPage.goto(new URL(`/${locale}/resume`, page.url()).href);
+      await expect(publicPage.getByText(text, { exact: true })).toHaveCount(0);
     }
-    await page.getByRole('button', { name: 'Salvar rascunho' }).click();
-    await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
-    expect(await requests()).toEqual([]);
-    await expect(publish).toBeHidden();
-    await prepare.click();
-    await expect(page.getByText('Tradução em fila.', { exact: true })).toBeVisible();
-    await page.reload();
-    await expect(page.getByText('Tradução em fila.', { exact: true })).toBeVisible();
-    const jobs = await requests();
-    expect(jobs).toHaveLength(1);
-    expect(jobs[0].source_locale).toBe('en');
-    // Simulate the provider result at the worker completion boundary.
-    const { data: leased, error: claimError } = await admin.rpc('claim_job');
-    if (claimError) throw claimError;
-    expect(leased.content_request_id).toBe(jobs[0].id);
-    const { error: finishError } = await admin.rpc('finish_content_translation_job', {
-      p_job_id: leased.id, p_lease_token: leased.lease_token,
-      p_result: { summary: 'Engenharia de sistemas.', experience: [], education: [], skills: [] },
-    });
-    if (finishError) throw finishError;
-    expect(await snapshot()).toEqual(previous);
-    await expect(page.getByText('Há uma tradução preparada para conferir.')).toBeVisible({ timeout: 15000 });
-    await page.reload();
-    await select('Tradução e revisão');
-    await expect(page.getByRole('tabpanel', { name: 'Português' })).toContainText('Ainda não há conteúdo neste rascunho.');
-    await expect(page.getByRole('button', { name: 'Confirmar revisão da tradução' })).toBeHidden();
-    await page.getByText('Prévia da tradução preparada', { exact: true }).click();
-    await expect(page.getByText('Engenharia de sistemas.', { exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Usar tradução preparada' }).click();
-    await expect(page.getByRole('tabpanel', { name: 'Português' })).toContainText('Engenharia de sistemas.');
-    await page.getByRole('tab', { name: 'Inglês' }).click();
-    await expect(page.getByRole('tabpanel', { name: 'Inglês' })).toContainText('Synthetic systems engineer.');
-    await page.getByRole('button', { name: 'Editar tradução manualmente' }).click();
-    const target = page.getByRole('group', { name: 'Tradução · Português' }).getByRole('textbox', { name: 'Resumo profissional' });
-    await target.fill('Engenharia de sistemas revisada.');
-    await page.getByRole('button', { name: 'Salvar tradução' }).click();
-    await expect(publish).toBeHidden();
-    await page.getByRole('button', { name: 'Confirmar revisão da tradução' }).click();
-    await publish.click();
-    await expect(page.getByText('Currículo publicado nos dois idiomas.', { exact: true })).toBeVisible();
-    const live = await snapshot();
-    expect(live[0].content).toMatchObject({
-      en: { summary: 'Synthetic systems engineer.' }, pt: { summary: 'Engenharia de sistemas revisada.' },
-    });
+  };
+  try {
+    await choose('en');
+    await expect(page.getByRole('group', { name: 'Original · Inglês' })).toHaveCount(1);
+    await expect(page.getByRole('tab')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Preparar publicação' })).toHaveCount(0);
+    await summary.fill('Synthetic résumé in English.');
+    await expect(publish).toHaveCount(0);
+    page.once('dialog', (dialog) => dialog.dismiss());
+    await page.getByRole('link', { name: 'Artigos', exact: true }).click();
+    await expect(page).toHaveURL(/\/studio\/resume$/);
+    await expect(summary).toHaveValue('Synthetic résumé in English.');
 
-    await select('Editar original');
-    await source.fill('Unpublished edits.');
-    await page.getByRole('button', { name: 'Salvar rascunho' }).click();
-    await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
-    expect(await requests()).toEqual([]);
-    await prepare.click();
-    await page.getByRole('button', { name: 'Confirmar substituição' }).click();
-    await expect(page.getByText('Tradução em fila.', { exact: true })).toBeVisible();
-    const { data: retry, error: retryError } = await admin.rpc('claim_job');
-    if (retryError) throw retryError;
-    const { error: failureError } = await admin.rpc('finish_job_step', {
-      p_job_id: retry.id, p_lease_token: retry.lease_token, p_status: 'failed', p_checkpoint: {},
-      p_error_code: 'BUDGET_EXCEEDED', p_retry: false, p_findings: [],
+    // A failed transport does not replace the buffer; the same save can retry.
+    await page.route('**/studio/resume', async (route) => {
+      if (route.request().headers()['next-action']) await route.abort();
+      else await route.continue();
     });
-    if (failureError) throw failureError;
-    await expect(page.getByText('Limite de gastos da IA atingido.')).toBeVisible({ timeout: 15000 });
-    expect(await snapshot()).toEqual(live);
-    await expect(publish).toBeHidden();
-    const history = page.getByRole('region', { name: 'Versões anteriores da tradução' });
-    await history.getByText('Versões anteriores da tradução', { exact: true }).click();
-    const archived = history.locator('details.studio-inset').filter({ hasText: 'Engenharia de sistemas.' }).first();
-    await archived.locator('summary').click();
-    await archived.getByRole('button', { name: 'Usar como rascunho manual' }).click();
-    await expect(target).toHaveValue('Engenharia de sistemas.');
-    await expect(publish).toBeHidden();
-    expect(await snapshot()).toEqual(live);
-    await page.getByRole('button', { name: 'Salvar tradução' }).click();
-    await expect(page.getByText('Tradução salva.', { exact: true })).toBeVisible();
-    await expect(publish).toBeHidden();
+    await save.click();
+    await expect(page.getByRole('alert')).toContainText('Tente novamente');
+    await expect(summary).toHaveValue('Synthetic résumé in English.');
+    await page.unroute('**/studio/resume');
+    await save.click();
+    await expect(saved).toBeVisible();
+    await expect(publish).toBeVisible();
+    await checkNoPublicDraft('Synthetic résumé in English.');
+    expect(await snapshot()).toEqual(initialRelease);
+    await publish.click();
+    await expect(page.getByText('Currículo publicado.', { exact: true })).toBeFocused();
+    const english = await snapshot();
+    expect(english[0]).toMatchObject({ source_locale: 'en', canonical_only: true, withdrawn_at: null });
+    expect(Object.keys(english[0].content)).toEqual(['en']);
+    await publicPage.goto(new URL('/pt', page.url()).href);
+    await expect(publicPage.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await expect(publicPage.locator('.portfolio-theme')).toBeEnabled(); // Wait for hydration before clicking.
+    await publicPage.getByRole('link', { name: 'Currículo', exact: true }).click();
+    await expect(publicPage).toHaveURL(/\/en\/resume$/);
+    await expect(publicPage.locator('html')).toHaveAttribute('lang', 'en-US');
+    await expect(publicPage.getByText('Synthetic résumé in English.', { exact: true })).toBeVisible();
+    await expect(publicPage.locator('link[rel=alternate][hreflang]')).toHaveCount(0);
+
+    await choose('pt');
+    await expect(page.getByRole('group', { name: 'Original · Português' })).toHaveCount(1);
+    await expect(summary).toHaveCount(1);
+    await summary.fill('Currículo sintético em português.');
+    await save.click();
+    await expect(saved).toBeVisible();
+    await checkNoPublicDraft('Currículo sintético em português.');
+    expect(await snapshot()).toEqual(english);
+    await publish.click();
+    await expect(page.getByText('Currículo publicado.', { exact: true })).toBeVisible();
+    const portuguese = await snapshot();
+    expect(portuguese[0]).toMatchObject({ source_locale: 'pt', canonical_only: true, withdrawn_at: null });
+    expect(Object.keys(portuguese[0].content)).toEqual(['pt']);
+    await publicPage.goto(new URL('/en', page.url()).href);
+    await expect(publicPage.locator('html')).toHaveAttribute('lang', 'en-US');
+    await expect(publicPage.locator('.portfolio-theme')).toBeEnabled();
+    await publicPage.getByRole('link', { name: 'Resume', exact: true }).click();
+    await expect(publicPage).toHaveURL(/\/pt\/resume$/);
+    await expect(publicPage.locator('html')).toHaveAttribute('lang', 'pt-BR');
+    await expect(publicPage.getByText('Currículo sintético em português.', { exact: true })).toBeVisible();
+
+    await choose('en');
+    await expect(summary).toHaveValue('Synthetic résumé in English.');
+    await expect(page.getByText('Conteúdo anterior (privado)')).toBeVisible();
+    await page.reload();
+    await expect(summary).toHaveValue('Synthetic résumé in English.');
+    expect(await snapshot()).toEqual(portuguese);
+    expect(await requests()).toEqual(initialRequests);
   } finally {
-    await page.goto('/studio/resume');
+    await page.unroute('**/studio/resume');
+    await page.reload();
     await more();
-    const withdraw = page.getByRole('button', { name: 'Retirar publicação' });
-    if (await withdraw.isVisible()) {
+    if (await withdraw.count()) {
       await withdraw.click();
       await page.getByRole('button', { name: 'Confirmar retirada' }).click();
-      await expect(page.getByText('Currículo retirado nos dois idiomas.', { exact: true })).toBeVisible();
+      await expect(page.getByText('Currículo retirado.', { exact: true })).toBeVisible();
     }
-    await discard();
-    if (await original.inputValue() !== 'pt') await original.selectOption('pt');
+    for (const locale of ['pt', 'en'] as const) {
+      await choose(locale);
+      const discard = page.getByRole('button', { name: 'Descartar rascunho' });
+      if (await discard.isEnabled()) {
+        await discard.click();
+        await page.getByRole('button', { name: 'Confirmar descarte' }).click();
+        await expect(page.getByText('Rascunho descartado.', { exact: true })).toBeVisible();
+      }
+    }
+    await choose('en');
+    await publicPage.close();
   }
 });

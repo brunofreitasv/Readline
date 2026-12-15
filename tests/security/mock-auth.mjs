@@ -86,6 +86,9 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
   const events = [];
   let nextLogin = 'owner';
   let nextLogoutRejection;
+  let publicProfile = null;
+  let publicResume = null;
+  let alternateEdition = null;
 
   function issueSession(role, options = {}) {
     if (!Object.hasOwn(users, role)) throw new Error('Unknown fixture identity.');
@@ -183,6 +186,13 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       return response.end();
     }
     if (path.startsWith('/rest/v1/')) {
+      if (method === 'POST' && path === '/rest/v1/rpc/read_blog_archive') {
+        const args = await readBody(request);
+        record('read');
+        const items = args.p_kind === 'blog' ? [snapshot, alternateEdition].filter((item) => item?.locale === args.p_locale
+          && !item.withdrawn_at).map((item) => ({ ...item, summary: item.body })) : [];
+        return json(response, 200, { items, hasMore: false, topics: [] });
+      }
       if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/get_studio_metrics') {
         record('read');
         return json(response, 200, {
@@ -192,33 +202,30 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
           jobs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, uncertain: 0 }, recent: [],
         });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v2'
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v3'
         && (await readBody(request)).p_action === 'status') {
         record('read');
-        return json(response, 200, { content: { pt: resumeLocale, en: resumeLocale },
-          revision: 0, reviewed: false, release: null, sourceLocale: 'pt', sourceVersion: 0,
-          translationSourceVersion: null, activeRequestId: null, preparationStatus: 'missing',
-          preparedCandidate: null, history: [], preparationError: null });
+        return json(response, 200, { content: resumeLocale, alternate: null,
+          revision: 0, release: null, sourceLocale: 'en', history: [] });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_settings_draft') {
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_settings_section_v3') {
         const args = await readBody(request);
-        if (args.p_action === 'status' && ['profile', 'identity'].includes(args.p_section)) {
+        if (['profile', 'identity'].includes(args.p_section)) {
           const profile = args.p_section === 'profile';
           record('read');
-          return json(response, 200, { section: args.p_section, revision: 0, sourceLocale: 'pt', sourceVersion: 0,
-            translationSourceVersion: 0, activeRequestId: null, preparationStatus: 'ready', preparationError: null,
-            preparedCandidate: null, reviewed: false, isPublished: true, localizedIsPublic: true, history: [],
+          return json(response, 200, { section: args.p_section, revision: 0, sourceLocale: 'pt', isPublished: false,
             localized: profile ? { pt: { title: 'Caderno técnico', bio: '' }, en: { title: 'Technical notebook', bio: '' } }
               : { pt: { slogan: 'Engenharia na fronteira.' }, en: { slogan: 'Engineering at the frontier.' } },
             shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline' },
           });
         }
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_article_preparation') {
+      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_published_translation') {
         const args = await readBody(request);
-        if (args.p_article_id === articleId && args.p_source_revision_id === revisionId) {
+        if (args.p_article_id === articleId) {
           record('read');
-          return json(response, 200, { status: 'missing', target: null, job: null, reviewed: false, published: { pt: null, en: null } });
+          return json(response, 200, { locale: 'en', source: { id: snapshot.id, revisionId, hash: 'a'.repeat(64), publishedAt: fixtureDate },
+            edition: null, job: null, sourceConflict: false });
         }
       }
       if (method !== 'GET' && method !== 'HEAD') {
@@ -236,6 +243,16 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
           article_heads: [{ locale: 'pt', article_revisions: { title: privateMarker } }],
         }]);
       }
+      if (path === '/rest/v1/article_edition_archive' && role === 'owner') {
+        return json(response, 200, [{ id: 'archive-fixture', archived_at: fixtureDate, snapshot: {
+          locale: 'en', title: 'Private exact edition title', slug: 'private-edition-url', body: 'Private exact published Markdown.',
+          tags: ['archived'], edition_kind: 'legacy', published_at: fixtureDate,
+        } }]);
+      }
+      if (path === '/rest/v1/content_translation_requests' && role === 'owner') {
+        return json(response, 200, [{ id: 'candidate-fixture', source_locale: 'pt', created_at: fixtureDate,
+          result: { ...resumeLocale, summary: 'Retired private CV candidate' } }]);
+      }
       if (path === '/rest/v1/article_heads' && role === 'owner'
         && url.searchParams.get('article_id') === 'eq.' + articleId) {
         return json(response, 200, [{ revision: draft }]);
@@ -244,10 +261,14 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
         && url.searchParams.get('article_id') === 'eq.' + articleId) {
         return json(response, 200, [draft]);
       }
-      if (path === '/rest/v1/publications' && url.searchParams.get('withdrawn_at') === 'is.null'
-        && [...url.searchParams.entries()].filter(([key]) => ['slug', 'locale', 'revision_id', 'article_id'].includes(key))
-          .every(([key, value]) => value === 'eq.' + snapshot[key])) {
-        return json(response, 200, [snapshot]);
+      if (path === '/rest/v1/publications' && url.searchParams.get('withdrawn_at') === 'is.null') {
+        return json(response, 200, [snapshot, alternateEdition].filter((row) => row && !row.withdrawn_at
+          && [...url.searchParams.entries()].filter(([key]) => ['slug', 'locale', 'revision_id', 'article_id'].includes(key))
+            .every(([key, value]) => value === 'eq.' + row[key])));
+      }
+      if (path === '/rest/v1/site_settings' && publicProfile) return json(response, 200, [publicProfile]);
+      if (path === '/rest/v1/resume_release' && publicResume && url.searchParams.get('withdrawn_at') === 'is.null') {
+        return json(response, 200, [publicResume]);
       }
       if (path === '/rest/v1/channel_versions' && role === 'owner'
         && url.searchParams.get('id') === null) {
@@ -274,6 +295,15 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
   return {
     origin,
     issueSession,
+    configurePublicLanguage(input) {
+      if ('profile' in input) publicProfile = input.profile;
+      if ('resume' in input) publicResume = input.resume;
+      if ('edition' in input) alternateEdition = input.edition && {
+        ...snapshot, locale: 'en', slug: 'fixture-edition', title: 'Fixture English edition', edition_kind: 'ai_translation',
+        id: '00000000-0000-4000-8000-000000000011', revision_id: '00000000-0000-4000-8000-000000000012',
+        ...input.edition,
+      };
+    },
     nextSignIn(role) {
       if (!Object.hasOwn(users, role)) throw new Error('Unknown fixture identity.');
       nextLogin = role;

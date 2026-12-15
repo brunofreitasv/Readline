@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 export async function checkResumeTranslation(db, owner) {
   const auth = () => db.exec(`reset role; set role authenticated; set "request.jwt.claim.sub" = '${owner}'`);
@@ -196,4 +197,204 @@ export async function checkLegacyResumeTranslation(db, fixture, reviewedDraft) {
   assert.deepEqual(prepared.content, current.content);
   assert.deepEqual(prepared.release, current.release);
   await db.exec('reset role');
+}
+
+export async function checkCanonicalResume(db, { owner, other }) {
+  const setRole = (role, id = '') => db.exec(`reset role; set role ${role}; set "request.jwt.claim.sub" = '${id}'`);
+  const change = async (action, revision = null, content = null, locale = null, publishedAt = null) => (await db.query(
+    'select public.change_resume_v3($1,$2,$3,$4,$5) as state', [action, revision, content, locale, publishedAt],
+  )).rows[0].state;
+  const snapshot = async () => (await db.query('select content,source_locale,canonical_only,source_revision,withdrawn_at from public.resume_release')).rows;
+  const cv = (summary) => ({ summary, experience: [], education: [], skills: [] });
+
+  await setRole('authenticated', other);
+  await assert.rejects(change('status'), /UNAUTHORIZED/);
+  await assert.rejects(change('publish', 0), /UNAUTHORIZED/);
+  await setRole('anon');
+  await assert.rejects(change('status'), /permission denied/);
+  await assert.rejects(db.query('select content from public.resume_draft'), /permission denied/);
+  await setRole('service_role');
+  await assert.rejects(change('status'), /permission denied/);
+  await setRole('authenticated', owner);
+  await db.exec('begin read only');
+  const initial = await change('status');
+  await db.exec('rollback');
+  assert.equal(initial.sourceLocale, 'en');
+  assert.equal(initial.revision, 0);
+  assert.equal(initial.release, null);
+  await assert.rejects(change('publish', initial.revision), /INVALID_RESUME/);
+  await assert.rejects(change('prepare', initial.revision), /INVALID_ACTION/);
+  await assert.rejects(db.query("select public.change_resume_v2('prepare',0)"), /permission denied/);
+  await assert.rejects(change('save', initial.revision, cv('Wrong language'), 'pt'), /INVALID_RESUME/);
+  await assert.rejects(change('save', initial.revision, { ...cv('Invalid'), surprise: true }, 'en'), /INVALID_RESUME/);
+  await assert.rejects(change('save', initial.revision, { ...cv('Invalid'), experience: [
+    { role: 'Lead', organization: 'Fixture', start: '2024-01', end: '2023-12', highlights: [] },
+  ] }, 'en'), /INVALID_RESUME/);
+  const saved = await change('save', initial.revision, cv('Systems engineer'), 'en');
+  await assert.rejects(change('publish', initial.revision), /STALE/);
+  await assert.rejects(change('publish', saved.revision, cv('Not the saved revision')), /INVALID_RESUME/);
+  await assert.rejects(change('save', initial.revision, cv('Stale content'), 'en'), /STALE/);
+  await setRole('anon');
+  assert.deepEqual(await snapshot(), [], 'saved draft must remain private');
+  await setRole('authenticated', owner);
+  const live = await change('publish', saved.revision);
+  assert.deepEqual((await change('publish', saved.revision)).release, live.release);
+  assert.equal(live.release.canonicalOnly, true);
+  const pt = await change('choose_language', saved.revision, null, 'pt');
+  assert.equal(pt.sourceLocale, 'pt');
+  assert.deepEqual(pt.content, cv(''), 'blank alternate is a manual draft, not a translation');
+  assert.deepEqual(pt.alternate, { locale: 'en', content: cv('Systems engineer') });
+  await assert.rejects(change('publish', saved.revision), /STALE/);
+  await assert.rejects(change('publish', pt.revision), /INVALID_RESUME/);
+  const ptSaved = await change('save', pt.revision, cv('Currículo em português'), 'pt');
+  await setRole('anon');
+  const stillLive = (await snapshot())[0];
+  assert.equal(stillLive.source_locale, 'en');
+  assert.equal(stillLive.canonical_only, true);
+  assert.deepEqual(stillLive.content, { en: cv('Systems engineer') });
+  await setRole('authenticated', owner);
+  const ptLive = await change('publish', ptSaved.revision);
+  assert.equal(ptLive.release.sourceLocale, 'pt');
+  await assert.rejects(change('withdraw', live.release.revision, null, null, live.release.publishedAt), /STALE/);
+  const enAgain = await change('choose_language', ptSaved.revision, null, 'en');
+  assert.deepEqual(enAgain.content, cv('Systems engineer'), 'use the meaningful existing alternate');
+  assert.ok(enAgain.history.some((entry) => entry.content.summary === 'Currículo em português'));
+  const discarded = await change('discard', enAgain.revision);
+  assert.deepEqual(discarded.content, cv(''));
+  assert.deepEqual(discarded.alternate.content, cv('Currículo em português'));
+  assert.deepEqual(discarded.release, ptLive.release);
+  assert.ok(discarded.history.some((entry) => entry.content.summary === 'Systems engineer'));
+  assert.equal((await change('discard', discarded.revision)).revision, discarded.revision);
+  const withdrawn = await change('withdraw', ptLive.release.revision, null, null, ptLive.release.publishedAt);
+  assert.deepEqual((await change('withdraw', ptLive.release.revision, null, null, ptLive.release.publishedAt)).release, withdrawn.release);
+  await setRole('anon');
+  assert.deepEqual(await snapshot(), []);
+  await setRole('authenticated', owner);
+  const again = await change('save', discarded.revision, cv('Systems engineer, revised'), 'en');
+  const republished = await change('publish', again.revision);
+  await change('withdraw', republished.release.revision, null, null, republished.release.publishedAt);
+  await assert.rejects(change('publish', again.revision), /WITHDRAWN/);
+  const newRevision = await change('save', again.revision, again.content, 'en');
+  assert.equal(newRevision.revision, again.revision + 1);
+  await change('publish', newRevision.revision);
+  await setRole('service_role');
+  assert.equal((await db.query("select count(*)::int as count from public.content_translation_requests where subject='resume'")).rows[0].count, 0);
+  await db.exec('reset role');
+}
+
+export async function checkCanonicalResumeUpgrade(db, owner) {
+  const role = (role, id = '') => db.exec(`reset role; set role ${role}; set "request.jwt.claim.sub" = '${id}'`);
+  await role('authenticated', owner);
+  const state = (await db.query("select public.change_resume_v3('status',null) as state")).rows[0].state;
+  assert.equal(state.sourceLocale, 'pt', 'keep meaningful PT instead of choosing the English default');
+  assert.equal(state.content.summary, 'Fonte privada do currículo');
+  assert.equal(state.alternate.content.summary, 'Updated unpublished English résumé');
+  assert.equal(state.release.canonicalOnly, false);
+  const frozen = (await db.query('select content from public.resume_release')).rows[0].content;
+  assert.notDeepEqual(frozen.pt, state.content);
+  assert.notDeepEqual(frozen.en, state.alternate.content);
+  assert.deepEqual(state.release.content, frozen, 'the owner can read the exact frozen legacy pair');
+  // The historical pair may exist at the same revision as the latest draft.
+  // Set it up without changing either payload, then exercise a delayed action.
+  await db.exec('reset role');
+  await db.query("update public.resume_release set source_revision=$1,published_at='2100-01-01T00:00:00Z'", [state.revision]);
+  await role('authenticated', owner);
+  const oldRelease = (await db.query("select public.change_resume_v3('status')->'release' as release")).rows[0].release;
+  assert.ok(state.history.some((entry) => entry.content.summary === 'Unpublished manual correction'));
+  await assert.rejects(db.query("select public.change_resume_v2('status',0)"), /permission denied/);
+  await db.query("select public.change_resume_v3('publish',$1)", [state.revision]);
+  const release = (await db.query('select content, canonical_only from public.resume_release')).rows[0];
+  assert.deepEqual(release, { content: { pt: state.content }, canonical_only: true });
+  const after = (await db.query("select public.change_resume_v3('status',null) as state")).rows[0].state;
+  assert.deepEqual(after.alternate, state.alternate);
+  assert.equal(after.release.revision, oldRelease.revision);
+  const { rows: [{ later }] } = await db.query('select $1::timestamptz > $2::timestamptz as later',
+    [after.release.publishedAt, oldRelease.publishedAt]);
+  assert.ok(later, 'the new release has a strictly newer identity even when the clock is behind the old release');
+  assert.deepEqual(after.release.content, { pt: state.content });
+  await assert.rejects(db.query("select public.change_resume_v3('withdraw',$1)", [oldRelease.revision]), /INVALID_RESUME/);
+  const withdraw = (timestamp) => db.query("select public.change_resume_v3('withdraw',$1,null,null,$2) as state",
+    [oldRelease.revision, timestamp]);
+  await assert.rejects(withdraw(oldRelease.publishedAt), /STALE/);
+  const replay = (await db.query("select public.change_resume_v3('publish',$1)->'release' as release", [state.revision])).rows[0].release;
+  assert.deepEqual(replay, after.release, 'replaying an active canonical publish preserves the exact identity');
+  const newlyWithdrawn = (await withdraw(after.release.publishedAt)).rows[0].state.release;
+  assert.ok(newlyWithdrawn.withdrawnAt);
+  assert.deepEqual(newlyWithdrawn.content, after.release.content);
+  assert.deepEqual((await withdraw(after.release.publishedAt)).rows[0].state.release, newlyWithdrawn);
+  await role('anon');
+  assert.deepEqual((await db.query('select content from public.resume_release')).rows, []);
+  await assert.rejects(db.query("select public.change_resume_v3('status')"), /permission denied/);
+  await role('authenticated', '00000000-0000-4000-8000-000000000002');
+  assert.deepEqual((await db.query('select content from public.resume_release')).rows, []);
+  await assert.rejects(db.query("select public.change_resume_v3('status')"), /UNAUTHORIZED/);
+  // A snapshot withdrawn before this migration remains private and readable.
+  await db.exec('reset role');
+  await db.query('update public.resume_release set content=$1,canonical_only=false', [frozen]);
+  await role('authenticated', owner);
+  const priorWithdrawal = (await db.query("select public.change_resume_v3('status')->'release' as release")).rows[0].release;
+  assert.ok(priorWithdrawal.withdrawnAt);
+  assert.deepEqual(priorWithdrawal.content, frozen);
+  assert.ok(after.history.some((entry) => entry.locale === 'en' && entry.content.summary !== state.alternate.content.summary));
+  await db.exec('reset role');
+}
+
+export async function checkResumeLeaseRetirement(db, owner, migrate) {
+  const value = async (sql, params = []) => (await db.query(sql, params)).rows[0]?.value;
+  await db.exec('begin');
+  try {
+    await db.query('insert into public.owners(user_id) values($1)', [owner]);
+    await db.exec(`set local role authenticated; set "request.jwt.claim.sub" = '${owner}'`);
+    const content = { summary: 'Fonte em português sem texto em inglês', experience: [], education: [], skills: [] };
+    const saved = await value("select public.change_resume_v2('save_source',0,$1,'pt') as value", [content]);
+    const queued = await value("select public.change_resume_v2('prepare',$1) as value", [saved.revision]);
+    await db.exec('set local role service_role');
+    const job = await value('select public.claim_job() as value');
+    assert.equal(job.content_request_id, queued.activeRequestId);
+    const reservation = await value('select public.reserve_ai_usage($1,$2,300,1000) as value', [job.id, `${job.lease_token}:resume`]);
+    await db.exec('reset role');
+    await migrate();
+    await db.exec('set local role service_role');
+    const retired = await value("select jsonb_build_array(status,lease_token,lease_until) as value from public.jobs where id=$1", [job.id]);
+    assert.deepEqual(retired, ['cancelled', null, null]);
+    const metered = await value("select jsonb_build_array(state,actual_microusd,estimated_microusd) as value from public.ai_usage_reservations where id=$1", [reservation]);
+    assert.deepEqual(metered, ['uncertain', null, 300]);
+    await db.exec('savepoint stale_worker');
+    await assert.rejects(db.query('select public.finish_content_translation_job($1,$2,$3)', [job.id, job.lease_token, content]), /STALE_LEASE/);
+    await db.exec('rollback to savepoint stale_worker');
+    await db.exec('savepoint retired_request');
+    await assert.rejects(db.query("select public.create_content_translation_request($1,'resume','pt',1,1,$2)", [owner, content]), /RESUME_TRANSLATION_RETIRED/);
+    await db.exec('rollback to savepoint retired_request');
+    assert.ok(await value("select public.create_content_translation_request($1,'identity','pt',1,1,$2) as value", [owner, { slogan: 'Fixture' }]));
+    await db.exec(`set local role authenticated; set "request.jwt.claim.sub" = '${owner}'`);
+    const state = await value("select public.change_resume_v3('status') as value");
+    assert.equal(state.sourceLocale, 'pt');
+    assert.deepEqual(state.content, content);
+    assert.equal(state.alternate, null);
+  } finally {
+    await db.exec('rollback');
+  }
+}
+
+
+export async function checkCanonicalResumeRestore(db, owner) {
+  await db.exec('begin');
+  try {
+    await db.query('insert into public.owners(user_id) values($1)', [owner]);
+    await db.query("select set_config('readline.restore_owner',$1,true),set_config('readline.restore_format','published-editions',true)", [owner]);
+    await db.exec(readFileSync('scripts/restore-guard.sql', 'utf8'));
+    const result = { summary: 'Previously prepared; never published', experience: [], education: [], skills: [] };
+    const { rows: [request] } = await db.query(`insert into public.content_translation_requests
+      (owner_id,subject,source_locale,source_version,expected_draft_revision,source,result)
+      values ($1,'resume','pt',1,1,public.empty_resume()->'pt',$2) returning id`, [owner, result]);
+    await db.query('insert into public.resume_draft(source_locale,active_request_id) values ($1,$2)', ['pt', request.id]);
+    await db.exec(readFileSync('scripts/restore-cleanup.sql', 'utf8'));
+    const { rows: [kept] } = await db.query('select result,invalidated_at from public.content_translation_requests where id=$1', [request.id]);
+    assert.deepEqual(kept.result, result);
+    assert.ok(kept.invalidated_at);
+    assert.deepEqual((await db.query('select active_request_id from public.resume_draft')).rows, [{ active_request_id: null }]);
+    assert.deepEqual((await db.query('select count(*)::int as count from public.jobs')).rows, [{ count: 0 }]);
+  } finally {
+    await db.exec('rollback');
+  }
 }

@@ -1,7 +1,9 @@
-import Link from 'next/link';
 import type { ReactNode } from 'react';
-import type { Locale, Revision } from '@/features/articles/types';
+import type { PublishedArticle } from './edition';
+import type { Locale } from '@/features/articles/types';
 import { getPublicSiteProfile } from '@/features/settings/service';
+import { getPublicResumeRelease } from '@/features/resume/service';
+import { sectionLanguage } from './section-language';
 import { BlogHeader } from './header';
 import { languageTag, publicSectionPath, sectionLabel, type PublicSection } from './metadata';
 import '@/app/portfolio.css';
@@ -9,21 +11,25 @@ import '@/app/portfolio.css';
 type Profile = Awaited<ReturnType<typeof getPublicSiteProfile>>;
 
 export async function PublicShell({ children, locale, section, article }: {
-  children: ReactNode; locale: Locale; section: PublicSection; article?: Revision;
+  children: ReactNode; locale: Locale; section: PublicSection; article?: PublishedArticle;
 }) {
   const pt = locale === 'pt';
-  const profile = await getPublicSiteProfile();
+  const [profile, resume] = await Promise.all([getPublicSiteProfile(), section === 'resume' ? getPublicResumeRelease() : null]);
+  const resumeLocale = resume?.canonicalOnly ? resume.sourceLocale : locale;
+  const policy = article ? null : sectionLanguage(section, locale, profile, resume);
   return <div className="portfolio" lang={languageTag(locale)}>
     <a href="#portfolio-content" className="portfolio-skip">{pt ? 'Ir para o conteúdo' : 'Skip to content'}</a>
-    <BlogHeader locale={locale} section={section} article={article} siteTitle={profile.site_title} />
+    <BlogHeader locale={locale} section={section} article={article} siteTitle={profile.site_title}
+      paired={policy?.paired ?? false} singleResume={section === 'resume' && !!resume?.canonicalOnly} />
     <main id="portfolio-content" tabIndex={-1}>{children}</main>
     <footer className="portfolio-footer">
       <p>{pt ? 'Publicação independente sobre software, inteligência e engenharia.'
         : 'Independent writing on software, intelligence and engineering.'}</p>
       <nav aria-label={pt ? 'Rodapé' : 'Footer'}>
-        <Link href={publicSectionPath(locale, 'resume')} aria-current={section === 'resume' ? 'page' : undefined}>
+        {/* The localized URL can redirect to a different document language. */}
+        <a href={publicSectionPath(resumeLocale, 'resume')} aria-current={section === 'resume' ? 'page' : undefined}>
           {sectionLabel(locale, 'resume')}
-        </Link>
+        </a>
         <a href={`/${locale}/rss.xml`} aria-label={pt ? 'Feed RSS em português' : 'English RSS feed'}>RSS</a>
       </nav>
     </footer>

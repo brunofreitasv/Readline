@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import type { Locale, Revision } from '@/features/articles/types';
+import { sectionLanguage } from './section-language';
+import { getPublicResumeRelease } from '@/features/resume/service';
 import { getPublicSiteProfile } from '@/features/settings/service';
 
 export function siteUrl(): string {
@@ -54,15 +56,18 @@ export function publicSectionPath(locale: Locale, section: PublicSection): strin
 
 export async function sectionMetadata(locale: Locale, section: PublicSection): Promise<Metadata> {
   const profile = await getPublicSiteProfile();
-  const canonical = siteUrl() + publicSectionPath(locale, section);
+  const resume = section === 'resume' ? await getPublicResumeRelease() : null;
+  const policy = sectionLanguage(section, locale, profile, resume);
+  const canonical = siteUrl() + publicSectionPath(policy.canonicalLocale, section);
   return {
     title: { absolute: `${sectionLabel(locale, section)} · ${profile.browser_title}` },
+    ...(section === 'resume' && !resume ? { robots: { index: false } } : {}),
     alternates: {
       canonical,
-      languages: {
+      languages: policy.paired ? {
         'pt-BR': siteUrl() + publicSectionPath('pt', section),
         'en-US': siteUrl() + publicSectionPath('en', section),
-      },
+      } : undefined,
     },
   };
 }

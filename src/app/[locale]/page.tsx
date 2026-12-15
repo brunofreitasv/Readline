@@ -3,7 +3,8 @@ import { notFound, redirect } from 'next/navigation';
 import { getPublicSiteProfile } from '@/features/settings/service';
 import { legacyArchiveHref } from '@/features/blog/archive-params';
 import { ArchiveRows, PublicationDate } from '@/features/blog/archive-list';
-import { isLocale, localePath, publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
+import { isLocale, languageTag, localePath, publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
+import { homepageOriginal } from '@/features/blog/section-language';
 import { PublicShell, SocialLinks } from '@/features/blog/public-shell';
 import { getPublished, readBlogArchive } from '@/features/blog/queries';
 
@@ -55,6 +56,7 @@ export default async function Home({ params, searchParams }: Props) {
     readBlogArchive(locale, 'blog', { query: '', tag: '', page: 1 }, { limit: 5 }),
   ]);
   const labels = copy[locale];
+  const slogan = homepageOriginal(profile, locale);
   const items = posts.ok ? posts.items : [];
   const candidate = items[0];
   const essay = candidate ? await getPublished(locale, candidate.slug) : null;
@@ -66,7 +68,7 @@ export default async function Home({ params, searchParams }: Props) {
   return <PublicShell locale={locale} section="home">
     <section className="portfolio-hero">
       <p className="portfolio-label">{labels.eyebrow}</p>
-      <h1>{locale === 'pt' ? profile.slogan_pt : profile.slogan_en}</h1>
+      <h1 lang={languageTag(slogan.locale)}>{slogan.slogan}</h1>
       <p className="portfolio-hero-description">{labels.description}</p>
       <SocialLinks locale={locale} profile={profile} includeRss />
     </section>

@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import { integrationClient, removeArticleFixture } from '../integration/fixtures';
 import { signInStudio } from './studio-session';
 
-test('shared site identity controls wordmark and browser title without changing localized copy', async ({ page, context, baseURL }) => {
+test('shared site identity controls wordmark and browser title with an explicit publication', async ({ page, context, baseURL }) => {
   test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY || !process.env.TEST_OWNER_EMAIL,
     'Requires the isolated local Supabase fixture and owner account');
   const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
@@ -15,7 +15,7 @@ test('shared site identity controls wordmark and browser title without changing 
   const revisionId = randomUUID();
   await signInStudio(context, baseURL!, 'owner');
   const identity = page.getByRole('region', { name: 'Identidade do site' });
-  const save = identity.getByRole('button', { name: 'Publicar somente campos compartilhados' });
+  const save = identity.getByRole('button', { name: 'Salvar e publicar' });
   let changed = false;
   try {
     const { error: articleError } = await admin.from('articles').insert({ id: articleId, owner_id: owner.user_id });
@@ -29,24 +29,27 @@ test('shared site identity controls wordmark and browser title without changing 
     if (publicationError) throw publicationError;
     await page.goto('/studio/settings');
     await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
+    await identity.getByLabel('Idioma do texto').selectOption('pt');
+    const slogan = oldProfile?.slogan_pt ?? 'Engenharia na fronteira.';
+    await identity.getByLabel('Slogan').fill(slogan);
     await identity.getByLabel('Título do site').fill('Linha Editorial.');
     await identity.getByLabel('Nome na aba do navegador').fill('Engineering %s Notes');
-    await identity.getByText('Mais opções', { exact: true }).click();
     await save.click();
-    await expect(identity.getByRole('status')).toHaveText('Campos compartilhados publicados.');
+    await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
     changed = true;
     await page.goto('/pt');
     await expect(page.locator('.portfolio-brand')).toHaveText('Linha Editorial.');
     await expect(page.getByRole('heading', { level: 1, name: oldProfile?.slogan_pt ?? 'Engenharia na fronteira.' })).toBeVisible();
     await expect(page).toHaveTitle('Início · Engineering %s Notes');
     await page.goto('/en');
-    await expect(page.getByRole('heading', { level: 1, name: oldProfile?.slogan_en ?? 'Engineering at the frontier.' })).toBeVisible();
     await expect(page).toHaveTitle('Home · Engineering %s Notes');
+    await expect(page.getByRole('heading', { level: 1, name: slogan })).toHaveAttribute('lang', 'pt-BR');
+    await expect(page.locator('link[rel=canonical]')).toHaveAttribute('href', /\/pt$/);
+    await expect(page.locator('link[rel=alternate][hreflang]')).toHaveCount(0);
     await page.goto(`/pt/artigos/${revision.slug}`);
     await expect(page).toHaveTitle('Artigo de identidade · Engineering %s Notes');
     await page.goto('/studio/settings');
     await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
-    await identity.getByText('Mais opções', { exact: true }).click();
     const title = identity.getByLabel('Título do site');
     await title.evaluate((element: HTMLInputElement) => element.removeAttribute('maxlength'));
     await title.fill('A'.repeat(65));
@@ -55,20 +58,16 @@ test('shared site identity controls wordmark and browser title without changing 
     await expect(title).toHaveValue('A'.repeat(65));
     await title.fill('A'.repeat(64));
     await save.click();
-    await expect(identity.getByRole('status')).toHaveText('Campos compartilhados publicados.');
+    await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/pt');
     await expect(page.locator('.portfolio-brand')).toHaveText(`${'A'.repeat(64)}.`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   } finally {
     if (changed) {
-      await page.goto('/studio/settings');
-      await page.getByRole('tab', { name: 'Identidade do site', exact: true }).click();
-      await identity.getByLabel('Título do site').fill(oldProfile?.site_title ?? 'readline');
-      await identity.getByLabel('Nome na aba do navegador').fill(oldProfile?.browser_title ?? 'Readline');
-      await identity.getByText('Mais opções', { exact: true }).click();
-      await save.click();
-      await expect(identity.getByRole('status')).toHaveText('Campos compartilhados publicados.');
+      const { error: restoreError } = oldProfile ? await admin.from('site_settings').upsert(oldProfile)
+        : await admin.from('site_settings').delete().eq('singleton', true);
+      if (restoreError) throw restoreError;
     }
     await removeArticleFixture(admin, articleId);
   }

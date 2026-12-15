@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getPublished, getPublishedTranslation } from '@/features/blog/queries';
+import { editionRelation } from '@/features/blog/edition';
+import { EditionNotice } from '@/features/blog/edition-notice';
 import { articleMetadata, languageTag } from '@/features/blog/metadata';
 import { legacyArchiveHref } from '@/features/blog/archive-params';
 import { PublicShell } from '@/features/blog/public-shell';
@@ -13,14 +15,16 @@ export const dynamic = 'force-dynamic';
 export async function generateMetadata({ params }: Props) {
   const { slug } = await params;
   const revision = await getPublished(locale, slug);
-  return revision ? articleMetadata(revision, await getPublishedTranslation(revision.articleId, 'en')) : {};
+  if (!revision) return {};
+  const counterpart = await getPublishedTranslation(revision.articleId, 'en');
+  return articleMetadata(revision, editionRelation(revision, counterpart) === 'current' ? counterpart : null);
 }
 
 export default async function Article({ params }: Props) {
   const { slug } = await params;
   const article = await getPublished(locale, slug);
   if (!article) notFound();
-  const body = await renderMarkdown(article.body);
+  const [body, counterpart] = await Promise.all([renderMarkdown(article.body), getPublishedTranslation(article.articleId, 'en')]);
   return <PublicShell locale={locale} section="blog" article={article}>
     <article className="portfolio-reading portfolio-article">
       <header>
@@ -28,6 +32,7 @@ export default async function Article({ params }: Props) {
           {new Date(article.createdAt).toLocaleDateString(languageTag(locale), { dateStyle: 'long', timeZone: 'UTC' })}
         </time>
         <h1>{article.title}</h1>
+        <EditionNotice article={article} counterpart={counterpart} />
         {!!article.tags.length && <ul className="portfolio-tags">
           {article.tags.map((tag, index) => <li key={index}><Link href={legacyArchiveHref(locale, tag)}>{tag}</Link></li>)}
         </ul>}

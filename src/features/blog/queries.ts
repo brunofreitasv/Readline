@@ -2,21 +2,24 @@ import 'server-only';
 import { cache } from 'react';
 import { ARCHIVE_PAGE_SIZE, type ArchiveKind, type ArchiveParams } from './archive-params';
 
-import type { Locale, Revision } from '@/features/articles/types';
+import type { PublishedArticle } from './edition';
+import type { Locale } from '@/features/articles/types';
 import { createClient } from '@/lib/supabase/server';
 
-const columns = 'id,article_id,locale,title,slug,body,tags,hash,source_revision_id, published_at';
+const columns = 'id,revision_id,article_id,locale,title,slug,body,tags,hash,source_revision_id,published_at,edition_kind,translation_source_published_at';
 
-function toRevision(row: Record<string, unknown>): Revision {
+function toRevision(row: Record<string, unknown>): PublishedArticle {
   return {
     id: String(row.id), articleId: String(row.article_id), locale: row.locale as Locale,
     title: String(row.title), slug: String(row.slug), body: String(row.body), tags: row.tags as string[],
     hash: String(row.hash), sourceRevisionId: row.source_revision_id ? String(row.source_revision_id) : null,
-    createdAt: String(row.published_at),
+    createdAt: String(row.published_at), revisionId: String(row.revision_id),
+    editionKind: row.edition_kind === 'ai_translation' ? 'ai_translation' : 'legacy',
+    translationSourcePublishedAt: row.translation_source_published_at ? String(row.translation_source_published_at) : null,
   };
 }
 
-export const getPublished = cache(async (locale: Locale, slug: string): Promise<Revision | null> => {
+export const getPublished = cache(async (locale: Locale, slug: string): Promise<PublishedArticle | null> => {
   if (locale !== 'pt' && locale !== 'en') return null;
   const supabase = await createClient();
   const { data, error } = await supabase.from('publications').select(columns)
@@ -25,7 +28,7 @@ export const getPublished = cache(async (locale: Locale, slug: string): Promise<
   return toRevision(data as Record<string, unknown>);
 });
 
-export async function listPublished(locale: Locale, tag?: string): Promise<Revision[]> {
+export async function listPublished(locale: Locale, tag?: string): Promise<PublishedArticle[]> {
   if (locale !== 'pt' && locale !== 'en') return [];
   const supabase = await createClient();
   let query = supabase.from('publications').select(columns).eq('locale', locale)
@@ -35,7 +38,7 @@ export async function listPublished(locale: Locale, tag?: string): Promise<Revis
   return error || !data ? [] : data.map((row) => toRevision(row as Record<string, unknown>));
 }
 
-export const getPublishedTranslation = cache(async (articleId: string, locale: Locale): Promise<Revision | null> => {
+export const getPublishedTranslation = cache(async (articleId: string, locale: Locale): Promise<PublishedArticle | null> => {
   const supabase = await createClient();
   const { data, error } = await supabase.from('publications').select(columns)
     .eq('article_id', articleId).eq('locale', locale).is('withdrawn_at', null).maybeSingle();

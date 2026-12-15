@@ -1,27 +1,27 @@
 import 'server-only';
 
 import { createClient } from '@/lib/supabase/server';
-import { settingsDraftSchema, type SettingsAction, type SettingsDraft, type SettingsInput, type SettingsSection } from './draft-schema';
+import { settingsDraftSchema, type SettingsDraft, type SettingsSave, type SettingsSection } from './draft-schema';
 
-export async function settingsOperation<S extends SettingsSection>(
-  section: S, action: SettingsAction, revision: number, input?: SettingsInput,
-): Promise<SettingsDraft<S>> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc('change_settings_draft', {
-    p_section: section,
-    p_action: action,
-    p_revision: revision,
-    p_content: input?.content ?? null,
-    p_source_locale: input?.locale ?? null,
-    p_request_id: input?.requestId ?? null,
-    p_replace_target: input?.replaceTarget === true,
-  });
-  if (error) throw new Error(error.message);
+function parseSection<S extends SettingsSection>(section: S, data: unknown): SettingsDraft<S> {
   const parsed = settingsDraftSchema.parse(data);
   if (parsed.section !== section) throw new Error('SETTINGS_READ_FAILED');
   return parsed as SettingsDraft<S>;
 }
 
 export async function getSettingsDraft<S extends SettingsSection>(section: S): Promise<SettingsDraft<S>> {
-  return settingsOperation(section, 'status', 0);
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('read_settings_section_v3', { p_section: section });
+  if (error) throw new Error(error.message);
+  return parseSection(section, data);
+}
+
+export async function publishSettingsSection(command: SettingsSave): Promise<SettingsDraft> {
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc('save_settings_section_v3', {
+    p_section: command.section, p_expected_revision: command.revision, p_locale: command.locale,
+    p_localized: command.localized, p_shared: command.shared,
+  });
+  if (error) throw new Error(error.message);
+  return parseSection(command.section, data);
 }

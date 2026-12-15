@@ -7,7 +7,7 @@ import { createClient } from '@/lib/supabase/server';
 export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 'title' | 'slug' | 'body' | 'tags' | 'hash' | 'sourceRevisionId'> & {
   findings: Array<{ id: string; status: 'supported' | 'contradicted' | 'inconclusive' }>;
   publishedRevisionId: string | null;
-  pairReviewed: boolean;
+  publishedSlug: string | null;
 };
 
 export class PublicationError extends Error {
@@ -16,7 +16,7 @@ export class PublicationError extends Error {
 
 function raise(error: { message?: string; code?: string }): never {
   const message = error.message ?? '';
-  const code = ['STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'REVIEW_REQUIRED', 'NOT_FOUND', 'INVALID_LOCALE'].find((value) => message.includes(value))
+  const code = ['STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'ORIGINAL_ONLY', 'NOT_FOUND', 'INVALID_LOCALE'].find((value) => message.includes(value))
     ?? (error.code === '42501' ? 'UNAUTHORIZED' : 'PUBLICATION_FAILED');
   throw new PublicationError(code);
 }
@@ -28,25 +28,19 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     .eq('id', revisionId).single();
   if (revisionError || !revision) raise(revisionError ?? { message: 'NOT_FOUND' });
   const { data: article, error: articleError } = await supabase.from('articles')
-    .select('owner_id,deleted_at').eq('id', revision.article_id).single();
+    .select('owner_id,deleted_at,source_locale').eq('id', revision.article_id).single();
   if (articleError || !article || article.owner_id !== owner.id || article.deleted_at) raise(articleError ?? { message: 'NOT_FOUND' });
+  if (revision.locale !== article.source_locale || revision.source_revision_id !== null) raise({ message: 'ORIGINAL_ONLY' });
   const { data: head, error: headError } = await supabase.from('article_heads')
     .select('revision_id').eq('article_id', revision.article_id).eq('locale', revision.locale).single();
   if (headError || head?.revision_id !== revision.id) raise({ message: 'STALE' });
   const { data: findings, error: findingsError } = await supabase.from('review_findings')
     .select('id,status').eq('revision_id', revision.id);
   if (findingsError) raise(findingsError);
-  const { data: publication, error: publicationError } = await supabase.from('publications').select('revision_id')
+  const { data: publication, error: publicationError } = await supabase.from('publications').select('revision_id,slug')
     .eq('article_id', revision.article_id).eq('locale', revision.locale).is('withdrawn_at', null).maybeSingle();
   if (publicationError) raise(publicationError);
-  const sourceId = revision.source_revision_id ?? revisionId;
-  const { data: pair, error: pairError } = await supabase.rpc('read_article_preparation', {
-    p_article_id: revision.article_id, p_source_revision_id: sourceId,
-  });
-  if (pairError && !pairError.message.includes('STALE_TRANSLATION')) raise(pairError);
-  const pairReviewed = pair?.reviewed === true && (sourceId === revisionId || pair.target?.id === revisionId);
   return {
-    pairReviewed,
     id: revision.id,
     articleId: revision.article_id,
     locale: revision.locale as Locale,
@@ -58,6 +52,7 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     sourceRevisionId: revision.source_revision_id,
     findings: (findings ?? []) as PublicationPreview['findings'],
     publishedRevisionId: publication?.revision_id ?? null,
+    publishedSlug: publication?.slug ?? null,
   };
 }
 

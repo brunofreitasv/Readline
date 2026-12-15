@@ -1,74 +1,71 @@
 import 'server-only';
 
-import { getArticleSourceLocale, getCurrentRevision, mapRevision } from '@/features/articles/repository';
-import type { Locale, Revision } from '@/features/articles/types';
-import { mapJob } from '@/features/jobs/queue';
-import type { Job } from '@/features/jobs/types';
 import type { Owner } from '@/features/auth/owner';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { readAiConfig } from '@/features/ai/budget';
+import type { Locale } from '@/features/articles/types';
+import type { JobStatus } from '@/features/jobs/types';
 import { createClient } from '@/lib/supabase/server';
-import type { PrepareStatus } from './direction';
-import { assertTranslationIntegrity, isTranslationCurrent, TranslationError } from './integrity';
-export { TranslationError, isTranslationCurrent, protectTranslationText, restoreTranslationText } from './integrity';
 
-type Preparation = { status: PrepareStatus; target: Revision | null; job: Job | null; reviewed: boolean;
-  published: Record<Locale, string | null> };
+type Source = { id: string; revisionId: string; hash: string; publishedAt: string };
+type Edition = { id: string; revisionId: string; publishedAt: string; kind: 'legacy' | 'ai_translation'; slug: string | null; withdrawnAt: string | null; current: boolean };
+type EditionJob = { id: string; status: JobStatus; errorCode: string | null; retryable: boolean; usageUnresolved: boolean };
+export type PublishedTranslationState = {
+  enabled: boolean;
+  sourceConflict: boolean;
+  locale: Locale;
+  source: Source | null;
+  edition: Edition | null;
+  job: EditionJob | null;
+};
+export type EditionChange = { operation: 'cancel'; jobId: string }
+  | { operation: 'withdraw'; publicationId: string; revisionId: string; publishedAt: string };
+export type EditionRequest = {
+  articleId: string;
+  source: Source;
+  targetRevisionId: string | null;
+  targetWithdrawnAt: string | null;
+  replaceManual: boolean;
+  retryJobId: string | null;
+};
 
 async function ownerClient(owner: Owner) {
   const client = await createClient();
   const { data } = await client.auth.getUser();
-  if (data.user?.id !== owner.id) throw new TranslationError('UNAUTHORIZED');
+  if (data.user?.id !== owner.id) throw new Error('UNAUTHORIZED');
   return client;
 }
 
-function mapPreparation(result: { status: PrepareStatus; target: Parameters<typeof mapRevision>[0] | null; job: Parameters<typeof mapJob>[0] | null; reviewed: boolean; published: Preparation['published'] }): Preparation {
-  return { status: result.status, target: result.target ? mapRevision(result.target) : null,
-    job: result.job ? mapJob({ ...result.job, lease_token: null }) : null, reviewed: result.reviewed, published: result.published };
+export async function loadPublishedTranslation(owner: Owner, articleId: string): Promise<PublishedTranslationState> {
+  const client = await ownerClient(owner);
+  const { data, error } = await client.rpc('read_published_translation', { p_article_id: articleId });
+  if (error || !data) throw new Error(error?.message ?? 'EDITION_READ_FAILED');
+  return { ...data, enabled: Boolean(readAiConfig()) };
 }
 
-/** The observed target comes from the editor, not a fresh read. */
-export async function prepareArticle(owner: Owner, sourceId: string, expectedTargetId: string | null, replaceManualTarget = false): Promise<Preparation> {
+export async function requestPublishedTranslation(owner: Owner, input: EditionRequest) {
   const client = await ownerClient(owner);
-  const { data, error } = await client.rpc('prepare_article_translation', {
-    p_source_revision_id: sourceId, p_expected_target_id: expectedTargetId, p_replace_manual_target: replaceManualTarget,
+  if (!readAiConfig()) throw new Error('AI_DISABLED');
+  const { data, error } = await client.rpc('request_published_translation', {
+    p_article_id: input.articleId,
+    p_source_publication_id: input.source.id,
+    p_expected_source_revision_id: input.source.revisionId,
+    p_expected_source_hash: input.source.hash,
+    p_expected_source_published_at: input.source.publishedAt,
+    p_expected_target_revision_id: input.targetRevisionId,
+    p_expected_target_withdrawn_at: input.targetWithdrawnAt,
+    p_replace_manual: input.replaceManual,
+    p_retry_job_id: input.retryJobId,
   });
-  if (error || !data) throw new TranslationError(error?.message ?? 'PREPARE_FAILED');
-  return mapPreparation(data);
+  if (error || !data) throw new Error(error?.code === '23505' ? 'SLUG_CONFLICT' : error?.message ?? 'EDITION_REQUEST_FAILED');
 }
 
-export async function loadArticlePreparation(owner: Owner, articleId: string, sourceId: string): Promise<Preparation> {
+export async function changePublishedTranslation(owner: Owner, articleId: string, change: EditionChange) {
   const client = await ownerClient(owner);
-  const { data, error } = await client.rpc('read_article_preparation', { p_article_id: articleId, p_source_revision_id: sourceId });
-  if (error || !data) throw new TranslationError(error?.message ?? 'PREPARE_READ_FAILED');
-  return mapPreparation(data);
-}
-
-export async function confirmArticlePair(owner: Owner, sourceId: string, targetId: string, sourceHash: string, targetHash: string): Promise<void> {
-  const client = await ownerClient(owner);
-  const { data, error: readError } = await client.from('article_revisions')
-    .select('id,article_id,locale,title,slug,body,tags,hash,source_revision_id,created_at')
-    .in('id', [sourceId, targetId]);
-  if (readError || data?.length !== 2) throw new TranslationError('STALE');
-  const revisions = data.map(mapRevision);
-  const original = revisions.find((revision) => revision.id === sourceId);
-  const target = revisions.find((revision) => revision.id === targetId);
-  if (!original || !target || original.hash !== sourceHash || target.hash !== targetHash
-    || !isTranslationCurrent(target, original)) throw new TranslationError('STALE');
-  assertTranslationIntegrity(original, target);
-  if (original.tags.length !== target.tags.length || original.tags.some((tag, index) => tag !== target.tags[index])) {
-    throw new TranslationError('TRANSLATION_INTEGRITY');
-  }
-
-  // The service RPC rechecks ownership and both current heads under the article lock.
-  const { error } = await createAdminClient().rpc('confirm_article_pair', {
-    p_owner_id: owner.id, p_source_id: original.id, p_target_id: target.id,
-    p_source_hash: original.hash, p_target_hash: target.hash,
+  const { error } = await client.rpc('change_published_translation', {
+    p_article_id: articleId, p_operation: change.operation,
+    p_expected_id: change.operation === 'cancel' ? change.jobId : change.revisionId,
+    p_expected_publication_id: change.operation === 'withdraw' ? change.publicationId : null,
+    p_expected_published_at: change.operation === 'withdraw' ? change.publishedAt : null,
   });
-  if (error) throw new TranslationError(error.message);
-}
-
-export async function assertTranslationCurrent(owner: Owner, revision: Revision): Promise<void> {
-  const sourceLocale = await getArticleSourceLocale(owner, revision.articleId);
-  const original = await getCurrentRevision(owner, revision.articleId, sourceLocale);
-  if (!original || !isTranslationCurrent(revision, original)) throw new TranslationError('STALE');
+  if (error) throw new Error(error.message);
 }

@@ -4,7 +4,7 @@ import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage } f
 import { GeminiProvider } from '@/features/ai/gemini';
 import { searchCommunity } from '@/features/ai/search';
 import { runContentTranslationJob } from '@/features/translations/content-worker';
-import { runTranslationJob } from '@/features/translations/worker';
+import { runPublishedTranslationJob } from '@/features/translations/worker';
 import { sendLinkedIn } from '@/features/channels/linkedin/publish';
 import { runAdaptationJob } from '@/features/channels/worker';
 import { REVIEW_LIMITS, type ReviewResult } from '@/features/ai/contracts';
@@ -91,7 +91,7 @@ export async function runNext(): Promise<{ processed: boolean }> {
   if (!job) return { processed: false };
   try {
     if (job.kind === 'review') await runReviewStep(job);
-    else if (job.kind === 'translation') await runTranslationJob(job, await getJobRevision(job));
+    else if (job.kind === 'translation') await runPublishedTranslationJob(job);
     else if (job.kind === 'adaptation_linkedin' || job.kind === 'adaptation_substack') await runAdaptationJob(job, await getJobRevision(job));
     else if (job.kind === 'linkedin_publish') await sendLinkedIn(job.id, job.leaseToken);
     else if (job.kind === 'content_translation') await runContentTranslationJob(job);

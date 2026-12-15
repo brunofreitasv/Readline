@@ -192,3 +192,125 @@ export async function checkSettingsTranslation(db, { owner, other }) {
   await assert.rejects(run('profile'), /permission denied/);
   assert.deepEqual(await live(), finalLive);
 }
+
+const readV3 = (db, name) => value(db, 'select public.read_settings_section_v3($1) as value', [name]);
+const saveV3 = (db, section, revision, locale, localized, shared) =>
+  value(db, 'select public.save_settings_section_v3($1,$2,$3,$4,$5) as value', [
+    section, revision, locale, JSON.stringify(localized), JSON.stringify(shared),
+  ]);
+const setRole = (db, role, owner = '') =>
+  db.exec(`reset role; set role ${role}; set "request.jwt.claim.sub" = '${owner}'`);
+const getLive = (db) => value(db, 'select to_jsonb(s) as value from public.site_settings s');
+
+export async function checkCanonicalSettingsUpgrade(db, { owner }, { ids }) {
+  const before = await getLive(db);
+  assert.equal(before.profile_source_locale, null);
+  assert.equal(before.identity_source_locale, null);
+  const job = await value(db, `select to_jsonb(t) as value from (
+    select j.status, r.invalidated_at is not null as retired
+    from public.content_translation_requests r join public.jobs j on j.content_request_id=r.id
+    where r.id=$1) t`, [ids.profileRequest]);
+  assert.deepEqual(job, { status: 'cancelled', retired: true });
+  await setRole(db, 'authenticated', owner);
+  const profile = await readV3(db, 'profile');
+  assert.deepEqual(profile, {
+    section: 'profile', revision: 0, sourceLocale: 'pt', isPublished: false,
+    localized: (await value(db, "select localized as value from public.settings_drafts where section='profile'")),
+    shared: (await value(db, "select shared as value from public.settings_drafts where section='profile'")),
+  });
+  const identity = await readV3(db, 'identity');
+  assert.equal(identity.sourceLocale, 'en', 'keep the meaningful recorded original language');
+  assert.equal(identity.isPublished, false);
+  assert.deepEqual(await getLive(db), before, 'owner read cannot change public legacy data');
+  await setRole(db, 'service_role');
+  await assert.rejects(db.query(`select public.create_content_translation_request($1,'identity','pt',0,0,'{"slogan":"Texto"}')`, [owner]), /SETTINGS_TRANSLATION_RETIRED/);
+  await db.exec('reset role');
+}
+
+export async function checkCanonicalSettings(db, { owner, other }) {
+  await setRole(db, 'authenticated', owner);
+  const start = await readV3(db, 'profile');
+  const identity = await readV3(db, 'identity');
+  const updated = { title: 'Perfil v3', bio: 'Biografia v3' };
+  const github = { ...start.shared, github_url: 'https://github.com/canonical-fixture' };
+  assert.equal(start.sourceLocale, 'pt');
+  assert.equal(start.revision, 0);
+  const before = await getLive(db);
+  await assert.rejects(saveV3(db, 'profile', start.revision, 'pt', updated, { ...github, github_url: 'https://github.com.evil.test/foo' }), /INVALID_SETTINGS/);
+  assert.deepEqual(await getLive(db), before);
+  const originalRequest = { title: ` ${updated.title} `, bio: updated.bio };
+  const sharedRequest = { ...github, github_url: ` ${github.github_url} ` };
+  const released = await saveV3(db, 'profile', start.revision, 'pt', originalRequest, sharedRequest);
+  assert.deepEqual(released, { ...start, revision: 1, isPublished: true, localized: { ...start.localized, pt: updated }, shared: github });
+  const publicRow = await getLive(db);
+  assert.equal(publicRow.profile_source_locale, 'pt');
+  assert.deepEqual(publicRow.profile_canonical, updated);
+  assert.equal(publicRow.title_en, start.localized.en.title);
+  assert.equal(publicRow.title_pt, start.localized.pt.title, 'public legacy locale slots remain frozen');
+  assert.deepEqual(await readV3(db, 'identity'), identity);
+  const ownerArchive = () => value(db, "select public.read_settings_history_v3('profile') as value");
+  const initialArchive = await ownerArchive();
+  assert.deepEqual(await saveV3(db, 'profile', start.revision, 'pt', originalRequest, sharedRequest), released,
+    'a lost response can be retried once the intended publication is already current');
+  assert.deepEqual(await saveV3(db, 'profile', released.revision, 'pt', updated, github), released,
+    'an unchanged current token remains a successful no-op');
+  assert.deepEqual(await getLive(db), publicRow, 'replay does not rewrite public data or advance its token');
+  assert.deepEqual(await ownerArchive(), initialArchive, 'replay does not write another archive record or timestamp');
+  await assert.rejects(saveV3(db, 'profile', start.revision, 'pt', { ...updated, bio: 'Divergent' }, github), /STALE/);
+  await assert.rejects(saveV3(db, 'profile', start.revision, 'pt', updated, { ...github, github_url: '' }), /STALE/);
+  await assert.rejects(saveV3(db, 'profile', start.revision, 'en', updated, github), /STALE/);
+  await assert.rejects(change(db, 'profile'), { code: '42501' });
+  await saveV3(db, 'identity', identity.revision, 'en', { slogan: 'English source' }, identity.shared);
+  const afterIdentity = await getLive(db);
+  assert.deepEqual(afterIdentity, { ...publicRow, identity_source_locale: 'en', identity_canonical: { slogan: 'English source' }, identity_revision: 1 });
+  const english = { title: 'English profile', bio: '' };
+  await saveV3(db, 'profile', released.revision, 'en', english, github);
+  await assert.rejects(saveV3(db, 'profile', start.revision, 'en', english, github), /STALE/,
+    'identical values with an older token are not acknowledged as this publication');
+  await assert.rejects(saveV3(db, 'profile', start.revision, 'pt', originalRequest, sharedRequest), /STALE/,
+    'an intervening publication fences the original retry');
+  assert.deepEqual((await readV3(db, 'profile')).localized.pt, updated, 'a previous canonical locale can be recovered without fabricating a translation');
+  const recovery = await value(db, "select public.read_settings_history_v3('profile') as value");
+  const archived = recovery.history.find((entry) => entry.snapshot?.sourceLocale === 'pt').snapshot;
+  assert.deepEqual(archived, { sourceLocale: 'pt', content: updated, shared: github });
+  const frozen = await getLive(db);
+  await setRole(db, 'authenticated', other);
+  await assert.rejects(saveV3(db, 'profile', 2, 'pt', updated, github), /UNAUTHORIZED/);
+  await assert.rejects(readV3(db, 'profile'), /UNAUTHORIZED/);
+  await assert.rejects(db.query("select public.read_settings_history_v3('profile')"), /UNAUTHORIZED/);
+  await setRole(db, 'anon');
+  await assert.rejects(readV3(db, 'profile'), { code: '42501' });
+  await assert.rejects(db.query('select * from public.settings_translation_history'), { code: '42501' });
+  assert.deepEqual(await getLive(db), frozen);
+  await db.exec('reset role');
+  assert.deepEqual((await db.query("select id from public.content_translation_requests where subject in ('profile','identity')")).rows, []);
+}
+
+export async function checkSettingsLeaseRetirement(db, owner, migrate) {
+  await db.exec('begin');
+  try {
+    await db.query('insert into public.owners(user_id) values($1)', [owner]);
+    await db.exec(`set local role authenticated; set "request.jwt.claim.sub" = '${owner}'`);
+    const profile = await change(db, 'profile', 'save_source', 0, { localized: { title: 'Fila', bio: '' } }, 'pt');
+    const queued = await change(db, 'profile', 'prepare', profile.revision, null, null, null, true);
+    await db.exec('set local role service_role');
+    const lease = await value(db, 'select public.claim_job() as value');
+    assert.equal(lease.content_request_id, queued.activeRequestId);
+    const settled = await value(db, 'select public.reserve_ai_usage($1,$2,100,1000) as value', [lease.id, `${lease.lease_token}:settled`]);
+    await db.query('select public.settle_metered_ai_usage($1,80,10,5,0)', [settled]);
+    const pending = await value(db, 'select public.reserve_ai_usage($1,$2,200,1000) as value', [lease.id, `${lease.lease_token}:pending`]);
+    await db.exec('reset role');
+    await migrate();
+    await db.exec('set local role service_role');
+    assert.deepEqual(await value(db, "select jsonb_build_array(status,lease_token,lease_until) as value from public.jobs where id=$1", [lease.id]), ['cancelled',null,null]);
+    assert.deepEqual(await value(db, "select jsonb_build_array(state,actual_microusd,estimated_microusd) as value from public.ai_usage_reservations where id=$1", [pending]),
+      ['uncertain',null,200]);
+    assert.deepEqual(await value(db, "select jsonb_build_array(state,actual_microusd,estimated_microusd) as value from public.ai_usage_reservations where id=$1", [settled]),
+      ['settled',80,100]);
+    await db.exec('savepoint stale_settings_lease');
+    await assert.rejects(db.query('select public.finish_content_translation_job($1,$2,$3)', [lease.id, lease.lease_token, { title: 'Popup', bio: '' }]), /STALE_LEASE/);
+    await db.exec('rollback to savepoint stale_settings_lease');
+  } finally {
+    await db.exec('rollback');
+  }
+}
