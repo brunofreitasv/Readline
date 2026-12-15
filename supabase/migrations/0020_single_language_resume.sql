@@ -1,3 +1,7 @@
+-- Keep the lock, backfill, old RPC retirement and new RPC creation in one
+-- explicit transaction even when the CLI executes individual statements.
+begin;
+
 -- Preserve both legacy draft payloads and the frozen public pair. Carry a
 -- separate flag so readers can distinguish a real bilingual snapshot from
 -- a canonical release; a new release never includes the private alternate.
@@ -167,3 +171,5 @@ end;
 $$;
 revoke all on function public.change_resume_v3(text,integer,jsonb,text,timestamptz) from public, anon, authenticated, service_role;
 grant execute on function public.change_resume_v3(text,integer,jsonb,text,timestamptz) to authenticated;
+
+commit;

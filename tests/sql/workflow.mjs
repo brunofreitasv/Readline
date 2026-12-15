@@ -29,9 +29,33 @@ async function initializeDb(db) {
 }
 
 const migrations = readdirSync('supabase/migrations').filter((name) => name.endsWith('.sql')).sort();
+// Supabase CLI may send one statement per execution. For the résumé
+// migration, exercise that boundary rather than letting a whole-file exec
+// implicitly supply the transaction required by LOCK TABLE. The migration's
+// SQL uses ordinary quoted strings, dollar-quoted bodies and SQL comments.
+function splitResumeMigration(sql) {
+  const statements = [];
+  let start = 0;
+  const tokens = /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:''|[^'])*'|"(?:""|[^"])*"|\$([A-Za-z_][A-Za-z_0-9]*)?\$[\s\S]*?\$\1\$|;/g;
+  for (const token of sql.matchAll(tokens)) {
+    if (token[0] !== ';') continue;
+    statements.push(sql.slice(start, token.index + 1));
+    start = token.index + 1;
+  }
+  assert.equal(sql.slice(start).trim(), '', 'migration must end with a statement terminator');
+  return statements;
+}
+
 async function applyMigrations(db, files) {
   for (const file of files) {
-    try { await db.exec(readFileSync('supabase/migrations/' + file, 'utf8')); }
+    try {
+      const sql = readFileSync('supabase/migrations/' + file, 'utf8');
+      if (file === '0020_single_language_resume.sql') {
+        for (const statement of splitResumeMigration(sql)) await db.exec(statement);
+      } else {
+        await db.exec(sql);
+      }
+    }
     catch (error) { throw new Error(file + ': ' + error.message, { cause: error }); }
   }
 }
@@ -195,15 +219,36 @@ await checkSettingsTranslation(db, { owner, other });
 console.log(`pass: ${bilingualMigrations.length} migrations through 0017, owner authorization, PT/EN publication, idempotency, distribution, uncertain LinkedIn outcome, article withdrawal, archive and bilingual résumé/settings`);
 await db.close();
 
+// The résumé upgrade commits its own transaction; test active legacy leases
+// in an isolated database rather than trying to roll back a committed schema.
+const canonicalResumeMigration = migrations.indexOf('0020_single_language_resume.sql');
+const resumeLeaseDb = new PGlite();
+try {
+  await initializeDb(resumeLeaseDb);
+  await applyMigrations(resumeLeaseDb, migrations.slice(0, canonicalResumeMigration));
+  const resumeStatements = splitResumeMigration(readFileSync('supabase/migrations/' + migrations[canonicalResumeMigration], 'utf8'));
+  assert.equal(resumeStatements.at(-1).trim(), 'commit;', 'migration must commit only after all changes');
+  // Simulate a failed final statement, then verify the schema can be retried.
+  for (const statement of resumeStatements.slice(0, -1)) await resumeLeaseDb.exec(statement);
+  await assert.rejects(resumeLeaseDb.exec('select 1 / 0'), { code: '22012' });
+  await resumeLeaseDb.exec('rollback');
+  const rolledBack = await resumeLeaseDb.query(`select exists (
+    select 1 from information_schema.columns where table_schema='public'
+    and table_name='resume_release' and column_name='canonical_only'
+  ) as applied`);
+  assert.equal(rolledBack.rows[0].applied, false, 'failed transaction must not leave the new release column');
+  await checkResumeLeaseRetirement(resumeLeaseDb, owner, () => applyMigrations(resumeLeaseDb, migrations.slice(canonicalResumeMigration, canonicalResumeMigration + 1)));
+  console.log('PASS: statement-by-statement résumé upgrade and active legacy lease retirement');
+} finally {
+  await resumeLeaseDb.close();
+}
+
 // Run current contracts independently on a clean, fully migrated schema.
 const latest = new PGlite();
 try {
   await initializeDb(latest);
-  const canonicalResumeMigration = migrations.indexOf('0020_single_language_resume.sql');
-  await applyMigrations(latest, migrations.slice(0, canonicalResumeMigration));
-  await checkResumeLeaseRetirement(latest, owner, () => applyMigrations(latest, migrations.slice(canonicalResumeMigration, canonicalResumeMigration + 1)));
   const canonicalSettingsMigration = migrations.indexOf("0021_single_language_settings.sql");
-  await applyMigrations(latest, migrations.slice(canonicalResumeMigration, canonicalSettingsMigration));
+  await applyMigrations(latest, migrations.slice(0, canonicalSettingsMigration));
   await checkSettingsLeaseRetirement(latest, owner, () => applyMigrations(latest, migrations.slice(canonicalSettingsMigration, canonicalSettingsMigration + 1)));
   await applyMigrations(latest, migrations.slice(canonicalSettingsMigration));
   await checkCanonicalResumeRestore(latest, owner);

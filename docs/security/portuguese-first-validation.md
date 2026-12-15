@@ -29,3 +29,16 @@ Each implementation task had focused independent review. The independent final r
 - Disposable Supabase/PostgREST/Auth integration, two-session native PostgreSQL lock contention, and real PostgreSQL dump/restore via PowerShell are NOT RUN. PGlite and the synthetic HTTP fixture do not replace them.
 - Real Gemini semantic/usage checks, Google OAuth over stable HTTPS, LinkedIn initiation, dependency registry audit and scheduler reachability are NOT RUN. Original publication without configured AI is verified in local contracts.
 - Before hosted rollout, reconcile 0013–0017 migration history against the applied schema, rehearse full backup and recovery in a disposable environment, pause Studio writes/scheduler and drain old workers, then coordinate 0018–0021 with the matching app. Do not rerun historical migrations blindly. Follow the updated [deployment guide](../operations/deployment.md) and [testing guide](../operations/testing.md). Merge/deploy/hosted operations require a separate decision.
+
+## Migration runner compatibility follow-up
+
+The hosted deployment stopped at migration 0020's first `LOCK TABLE` with
+SQLSTATE 25P01. The hosted ledger and schema were inspected read-only:
+0018–0019 were applied; 0020–0021 were not. The [Supabase CLI issue #6347](https://github.com/supabase/cli/issues/6347)
+describes the protocol behavior. Migration 0020 now explicitly brackets all
+changes with BEGIN/COMMIT; 0018, 0019 and 0021 are unchanged. The SQL harness
+reproduced 25P01 on the original 0020 when executed statement by statement,
+then passed after the fix. It also injects a failure before COMMIT and checks
+rollback before rerunning against a committed legacy lease fixture. Latest
+SQL suite (all 21 migrations), 126 unit tests, lint, typecheck and diff check
+passed. Actual CLI/hosted execution has not been repeated by this work.

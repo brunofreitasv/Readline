@@ -131,7 +131,11 @@ editor or recover old drafts or translations.
    in-flight calls. After ledger reconciliation, apply only missing migrations
    in order. The Portuguese-first release needs all of 0018 through 0021
    (original publishing, optional article editions, canonical CV and settings)
-   and all earlier prerequisites. Deploy the matching app and worker code
+   and all earlier prerequisites. Migration 0020 owns its transaction: do not
+   strip its BEGIN/COMMIT or execute through separate database sessions.
+   If the CLI loses its connection around commit/history recording, inspect
+   the live schema and ledger before any retry; never blindly replay SQL.
+   Deploy the matching app and worker code
    before reopening either Studio writes or dispatch; do not mix old write
    paths and new RPCs. Pending legacy translation work is retired by subject.
    Existing results and historical billing remain preserved; ambiguous

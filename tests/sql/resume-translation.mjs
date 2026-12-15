@@ -353,7 +353,11 @@ export async function checkResumeLeaseRetirement(db, owner, migrate) {
     assert.equal(job.content_request_id, queued.activeRequestId);
     const reservation = await value('select public.reserve_ai_usage($1,$2,300,1000) as value', [job.id, `${job.lease_token}:resume`]);
     await db.exec('reset role');
+    // The migration now owns its transaction. Commit the legacy fixture
+    // before upgrading; the caller supplies a dedicated disposable database.
+    await db.exec('commit');
     await migrate();
+    await db.exec('begin');
     await db.exec('set local role service_role');
     const retired = await value("select jsonb_build_array(status,lease_token,lease_until) as value from public.jobs where id=$1", [job.id]);
     assert.deepEqual(retired, ['cancelled', null, null]);
