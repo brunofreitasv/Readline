@@ -20,7 +20,7 @@ const nextConfig: NextConfig = {
         source,
         headers: [{ key: 'Cache-Control', value: 'private, no-store' }],
       })),
-      ...['/auth/callback', '/api/linkedin/callback'].map(source => ({
+      ...['/auth/callback'].map(source => ({
         source,
         headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }],
       })),

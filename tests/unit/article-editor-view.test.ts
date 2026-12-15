@@ -10,6 +10,8 @@ vi.mock('@/features/articles/actions', () => ({}));
 vi.mock('@/features/ai/review-actions', () => ({}));
 vi.mock('@/features/publishing/actions', () => ({}));
 
+const callbacks = { onPublicationChange: () => {}, onFindingsChange: async () => {} };
+
 const original: Revision = {
   id: 'original', articleId: 'article', locale: 'en', title: 'English original', body: 'Draft',
   slug: 'original', tags: [], hash: 'a'.repeat(64), sourceRevisionId: null, createdAt: '2026-12-15T00:00:00Z',
@@ -40,45 +42,45 @@ describe('one editable original', () => {
     };
     const markup = renderToStaticMarkup(createElement(ArticleEditor, props));
     expect(markup).toContain('Arquivo preservado');
-    expect(markup).toContain('Revisão fundamentada');
+    expect(markup).toContain('Revisar artigo');
     expect(markup).not.toMatch(/Versão em|Cancelar tradução|Gerar versão|Em fila/);
   });
 
   it('offers one enabled publication action for the saved original without pair review or AI', () => {
-    const html = renderToStaticMarkup(createElement(ApprovalPanel, {
-      preview: { ...original, findings: [], publishedRevisionId: null, publishedSlug: null },
+    const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
+      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
     }));
-    expect(html.match(/>Publicar original<\/button>/g) ?? []).toHaveLength(1);
-    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar original/);
+    expect(html.match(/>Publicar<\/button>/g) ?? []).toHaveLength(1);
+    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
     expect(html).not.toMatch(/Preparar publicação|revisão das duas versões/);
   });
 
   it('keeps article-level withdrawal for an older live edition without exposing an edition editor', () => {
-    const preview = { ...original, findings: [], publishedRevisionId: null, publishedSlug: null, hasHistoricalPublication: true };
-    const html = renderToStaticMarkup(createElement(ApprovalPanel, { preview }));
+    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false, hasHistoricalPublication: true };
+    const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, preview }));
     expect(html).toContain('Retirar do blog');
     expect(html).not.toMatch(/Preparar LinkedIn|Retirar versão em|Gerar versão/);
   });
 
   it('explains a conflicting historical publication and enables deliberate withdrawal, not publication', () => {
-    const preview = { ...original, findings: [], publishedRevisionId: null, publishedSlug: null,
+    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: true,
       hasHistoricalPublication: true, publicationSourceConflict: true };
-    const html = renderToStaticMarkup(createElement(ApprovalPanel, { preview }));
+    const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, preview }));
     expect(html).toContain('Retire o artigo e todas as versões publicadas antes de publicar o original deste editor.');
-    expect(html).toMatch(/<button[^>]+disabled="">Publicar original/);
+    expect(html).toMatch(/<button[^>]+disabled="">Publicar atualização/);
     expect(html).toMatch(/<button[^>]*class="studio-button studio-button--danger" type="button">Retirar do blog/);
   });
 
   it('blocks publication while unsaved or while saved findings are unacknowledged', () => {
     for (const props of [
       { publishDisabled: true, findings: [] },
-      { findings: [{ id: 'finding', status: 'inconclusive' as const }] },
+      { findings: [{ id: 'finding', quote: 'Trecho', phase: 'factual' as const }] },
     ]) {
-      const html = renderToStaticMarkup(createElement(ApprovalPanel, {
+      const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
         publishDisabled: props.publishDisabled,
-        preview: { ...original, findings: props.findings, publishedRevisionId: null, publishedSlug: null },
+        preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: props.findings, publishedRevisionId: null, publishedSlug: null, wasPublished: false },
       }));
-      expect(html).toMatch(/<button[^>]+disabled="">Publicar original/);
+      expect(html).toMatch(/<button[^>]+disabled="">Publicar/);
     }
   });
 

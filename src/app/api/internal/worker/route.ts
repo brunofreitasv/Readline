@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { runPublicationOutbox } from '@/features/distribution/outbox';
 import { runNext } from '@/features/jobs/runner';
 
 export const runtime = 'nodejs';
@@ -14,9 +15,11 @@ export async function POST(request: Request) {
   if (!secret || !timingSafeEqual(digest(supplied), digest(`Bearer ${secret}`))) {
     return Response.json({ error: 'UNAUTHORIZED' }, { status: 401 });
   }
-  try {
-    return Response.json(await runNext());
-  } catch {
+  // Give each queue its own work slot and isolate failures. A slow or failing
+  // webhook cannot consume the review slot (or vice versa).
+  const [jobs, outbox] = await Promise.allSettled([runNext(), runPublicationOutbox()]);
+  if (jobs.status === 'rejected' || outbox.status === 'rejected') {
     return Response.json({ error: 'WORKER_FAILED' }, { status: 500 });
   }
+  return Response.json({ processed: jobs.value.processed || outbox.value.processed });
 }

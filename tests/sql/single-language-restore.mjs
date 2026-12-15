@@ -56,5 +56,36 @@ export async function checkSingleLanguageRestore(db, owner) {
     await db.query('update public.resume_draft set canonical_content=$1 where singleton',[cv('Do not overwrite')]);
     await assert.rejects(db.exec(guard),/non-pristine résumé draft/);
   } finally {await db.exec('rollback');}
-  console.log('PASS: actual restore SQL scripts preserve old/new canonical CV and settings, frozen withdrawn release, guard and pristine seed');
+  await begin('true');
+  try {
+    const ownerRole = async () => {
+      await db.exec('set local role authenticated');
+      await db.query("select set_config('request.jwt.claim.sub',$1,true)",[owner]);
+    };
+    await db.exec(guard);
+    await ownerRole();
+    const hash = 'a'.repeat(64);
+    const revision = (await db.query("select public.save_article_revision_v2(null,'pt','Restored','restored','Public snapshot',array[]::text[],$1,null,null) id",[hash])).rows[0].id;
+    await db.exec('reset role');
+    await db.query(`insert into public.publications(article_id,revision_id,locale,title,slug,body,tags,hash)
+      select article_id,id,locale,title,slug,body,tags,hash from public.article_revisions where id=$1`,[revision]);
+    await db.exec(cleanup);
+    await db.exec(canonical);
+    assert.equal((await db.query('select count(*)::int n from public.publication_outbox')).rows[0].n,0);
+    assert.equal((await db.query('select body from public.publications')).rows[0].body,'Public snapshot');
+    await ownerRole();
+    await db.query("select public.unpublish_article(article_id,'pt') from public.article_revisions where id=$1",[revision]);
+    await db.query(`select public.approve_and_publish_review_v3($1,$2,$3,null,null,public.owner_publication_lifecycle(article_id)->>'lifecycleToken') from public.article_revisions where id=$1`,[revision,hash,[]]);
+    await db.exec('reset role; savepoint expected_cleanup_failure');
+    await assert.rejects(db.exec(cleanup),/Restore must not enqueue publication events/);
+  } finally {await db.exec('rollback');}
+  await begin('true');
+  try {
+    // Outbox records intentionally have no mutable foreign-key dependency.
+    // Even an otherwise-empty target can have delivery state from another cutoff.
+    await db.exec(`insert into public.publication_outbox(event_id,article_id,publication_id,revision_id,publication_version,published_at,slug,snapshot)
+      values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),1,now(),'older-event','{}')`);
+    await assert.rejects(db.exec(guard),/Restore needs an empty target: public.publication_outbox/);
+  } finally {await db.exec('rollback');}
+  console.log('PASS: actual restore SQL scripts preserve old/new canonical CV and settings, frozen withdrawn release, pristine seed and the outbox no-replay fence');
 }

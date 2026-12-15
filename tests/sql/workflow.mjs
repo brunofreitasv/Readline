@@ -1,3 +1,6 @@
+import { checkDistributionRetirement, seedLegacyDistribution } from './distribution-retirement.mjs';
+import { checkPublicationOutbox } from './publication-outbox.mjs';
+import { checkEditorialReviewV2 } from './editorial-review-v2.mjs';
 import { checkSingleLanguageRestore } from './single-language-restore.mjs';
 import { checkUnifiedPublicArchive } from './unified-public-archive.mjs';
 import { checkSingleLanguageSettings } from './single-language-settings.mjs';
@@ -58,7 +61,7 @@ async function applyMigrations(db, files) {
   for (const file of files) {
     try {
       const sql = readFileSync('supabase/migrations/' + file, 'utf8');
-      if (file === '0020_single_language_resume.sql') {
+      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql'].includes(file)) {
         for (const statement of splitResumeMigration(sql)) await db.exec(statement);
       } else {
         await db.exec(sql);
@@ -296,14 +299,74 @@ try {
   await finalDb.close();
 }
 
+// Pin the review contracts to 0026; the next migration changes publish's
+// exact RPC contract. Verify a statement-wise interrupted upgrade first.
+const editorialDb = new PGlite();
+try {
+  await initializeDb(editorialDb);
+  await applyMigrations(editorialDb, allMigrations.filter(name => name.slice(0, 4) < '0026'));
+  const file = '0026_editorial_review.sql';
+  const statements = splitResumeMigration(readFileSync('supabase/migrations/' + file, 'utf8'));
+  assert.equal(statements.at(-1).trim(), 'commit;');
+  for (const statement of statements.slice(0, -1)) await editorialDb.exec(statement);
+  await assert.rejects(editorialDb.exec('select 1 / 0'), { code: '22012' });
+  await editorialDb.exec('rollback');
+  const rolledBack = await editorialDb.query(
+    "select to_regprocedure('public.apply_editorial_suggestions(uuid,text,uuid[],text,text)') is null as ok");
+  assert.equal(rolledBack.rows[0].ok, true);
+  await applyMigrations(editorialDb, [file]);
+  await checkEditorialReviewV2(editorialDb, { owner, other });
+  console.log('PASS: editorial review phases, exact selected spans, stale/lease/ACL gates, active publish fence and 0026 rollback');
+} finally {
+  await editorialDb.close();
+}
+
 const retiredTopologyDb = new PGlite();
 try {
   await initializeDb(retiredTopologyDb);
   await applyMigrations(retiredTopologyDb, bilingualMigrations);
   const oldTopology = await seedLegacyPublicationTopology(retiredTopologyDb);
-  await applyMigrations(retiredTopologyDb, allMigrations.slice(editorialCheckpoint));
+  await applyMigrations(retiredTopologyDb, allMigrations.slice(editorialCheckpoint).filter(name => name.slice(0, 4) <= "0025"));
   await checkLegacyPublicationTopologyRetirement(retiredTopologyDb, oldTopology);
   console.log('PASS: legacy conflicting publish fails closed through 0025; explicit withdrawal preserves archived snapshot');
 } finally {
   await retiredTopologyDb.close();
+}
+
+
+// 0027 introduces a new exact-approval RPC: independently interrupt a
+// statement-wise upgrade and confirm both trigger/table and RPC revert.
+const outboxDb = new PGlite();
+try {
+  await initializeDb(outboxDb);
+  await applyMigrations(outboxDb, allMigrations.filter(name => name.slice(0, 4) < '0027'));
+  const statement = "select pg_get_functiondef('public.approve_and_publish_review_v2(uuid,text,uuid[],uuid,text)'::regprocedure) as body";
+  const before = (await outboxDb.query(statement)).rows[0].body;
+  const file = '0027_publication_outbox.sql';
+  const statements = splitResumeMigration(readFileSync('supabase/migrations/' + file, 'utf8'));
+  assert.equal(statements.at(-1).trim(), 'commit;');
+  for (const part of statements.slice(0, -1)) await outboxDb.exec(part);
+  await assert.rejects(outboxDb.exec('select 1 / 0'), { code: '22012' });
+  await outboxDb.exec('rollback');
+  assert.equal((await outboxDb.query("select to_regclass('public.publication_outbox') as value")).rows[0].value, null);
+  assert.equal((await outboxDb.query(statement)).rows[0].body, before);
+  await applyMigrations(outboxDb, [file]);
+  await checkPublicationOutbox(outboxDb, { owner, other });
+  console.log('PASS: immutable publication outbox, exact owner/worker gates and 0027 rollback; v2 mutator retired');
+} finally {
+  await outboxDb.close();
+}
+
+const distributionDb = new PGlite();
+try {
+  await initializeDb(distributionDb);
+  await applyMigrations(distributionDb, allMigrations.filter(name => name.slice(0, 4) < '0028'));
+  await distributionDb.query('insert into public.owners(user_id) values ($1)', [owner]);
+  const legacy = await seedLegacyDistribution(distributionDb, owner);
+  const migration = '0028_retire_builtin_distribution.sql';
+  for (const part of splitResumeMigration(readFileSync('supabase/migrations/' + migration, 'utf8'))) await distributionDb.exec(part);
+  await checkDistributionRetirement(distributionDb, legacy, owner);
+  console.log('PASS: old provider/lease protections, active queue retirement, continued review claiming and 0028 upgrade');
+} finally {
+  await distributionDb.close();
 }

@@ -58,8 +58,10 @@ export async function cancelJob(owner: Owner, id: string): Promise<void> {
 
 export async function latestJob(owner: Owner, kind: ArticleJobKind, revisionId: string): Promise<Job | null> {
   const client = await createClient();
-  const { data, error } = await client.from('jobs').select('*').eq('owner_id', owner.id).eq('kind', kind)
-    .eq('revision_id', revisionId).order('created_at', { ascending: false }).limit(1).maybeSingle();
+  const query = client.from('jobs').select('*').eq('owner_id', owner.id).eq('kind', kind).eq('revision_id', revisionId);
+  const ordered = kind === 'review' ? query.order('review_generation', { ascending: false })
+    : query.order('created_at', { ascending: false }).order('id', { ascending: false });
+  const { data, error } = await ordered.limit(1).maybeSingle();
   if (error) throw new Error(error.message);
   return data ? mapJob(data) : null;
 }

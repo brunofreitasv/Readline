@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createChunks } from '@supabase/ssr';
-import { articleId, channelVersionId, privateMarker, publicMarker, revisionId } from './mock-auth.mjs';
+import { articleId, privateMarker, publicMarker } from './mock-auth.mjs';
 import { assertLocation, cookieHeader, request } from './http-fixture.mjs';
 
 function sessionHeaders(session) {
@@ -13,19 +13,22 @@ function sessionHeaders(session) {
 export async function checkRoleBoundaries(app, ownerJar) {
   const studioPaths = [
     '/studio', '/studio/articles/new', '/studio/articles/' + articleId,
-    '/studio/distribution/' + revisionId, '/studio/settings', '/studio/metrics', '/studio/resume',
+    '/studio/settings', '/studio/metrics', '/studio/resume',
   ];
-  const withoutLinkedIn = '/studio?linkedin=not_configured';
   const apiPaths = [
-    ['GET', '/api/exports/' + channelVersionId, 200],
-    ['GET', '/api/linkedin/callback', 303],
-    ['POST', '/api/linkedin/connect', 303],
+    ['GET', '/api/exports/00000000-0000-4000-8000-000000000004', 404],
+    ['GET', '/api/linkedin/callback', 404],
+    ['POST', '/api/linkedin/connect', 404],
   ];
   const owner = { Cookie: cookieHeader(ownerJar) };
   const manifest = JSON.parse(readFileSync(new URL('../../.next/server/server-reference-manifest.json', import.meta.url), 'utf8'));
-  const retiredActions = new Set(['readPublishedTranslationAction', 'requestPublishedTranslationAction', 'changePublishedTranslationAction']);
+  const retiredActions = new Set([
+    'readPublishedTranslationAction', 'requestPublishedTranslationAction', 'changePublishedTranslationAction',
+    'requestAdaptationAction', 'recordManualPublicationAction', 'editChannelDraftAction',
+    'disconnectLinkedInAction', 'approveLinkedInAction', 'confirmLinkedInAction', 'decideFindingAction',
+  ]);
   assert.ok(Object.values(manifest.node).every(({ exportedName }) => !retiredActions.has(exportedName)),
-    'a cached owner client cannot invoke a removed translation Server Action');
+    'a cached owner client cannot invoke a retired Server Action');
   const protectedActions = [
     ['/studio/settings', 'src/features/settings/draft-actions.ts', 'saveSettingsSection',
       [{ section: 'profile', revision: 0, locale: 'pt', localized: { title: 'Dados sintéticos', bio: '' },
@@ -48,7 +51,7 @@ export async function checkRoleBoundaries(app, ownerJar) {
       assert.match(body, /Private exact published Markdown/);
       assert.match(body, /private-edition-url/);
       assert.doesNotMatch(body, /Versão em|Gerar versão|Cancelar tradução|Configure o Gemini e o orçamento para gerar uma tradução/);
-      assert.match(body, /Revisão fundamentada/);
+      assert.match(body, /Revisar artigo/);
       assert.equal((body.match(/<textarea\b/g) ?? []).length, 1, 'only the original Markdown editor is rendered');
     }
     if (path === '/studio/resume') {
@@ -67,8 +70,6 @@ export async function checkRoleBoundaries(app, ownerJar) {
   for (const [method, path, status] of apiPaths) {
     const response = await request(path, { method, headers: owner });
     assert.equal(response.status, status, path);
-    if (status === 303) assertLocation(response, withoutLinkedIn);
-    else assert.ok((await response.text()).includes('Synthetic export draft.'), path);
   }
 
   const other = sessionHeaders(app.fixture.issueSession('other'));
@@ -80,7 +81,7 @@ export async function checkRoleBoundaries(app, ownerJar) {
   ];
   for (const [label, headers, destination] of cases) {
     const before = app.fixture.events().length;
-    for (const [method, path] of [...studioPaths.map((path) => ['GET', path]), ...apiPaths]) {
+    for (const [method, path] of [...studioPaths.map((path) => ['GET', path])]) {
       const response = await request(path, { method, headers });
       assertLocation(response, destination);
       assert.match(response.headers.get('cache-control') ?? '', /no-store/, label + ' ' + path);

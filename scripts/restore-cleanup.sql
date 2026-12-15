@@ -39,6 +39,11 @@ begin
     update public.content_translation_requests set invalidated_at=now()
       where subject in ('profile','identity') and invalidated_at is null;
   end if;
+  if to_regclass('public.publication_outbox') is not null then
+    if exists (select 1 from public.publication_outbox) then
+      raise exception 'Restore must not enqueue publication events';
+    end if;
+  end if;
   if exists (select 1 from public.jobs) then
     raise exception 'Restore must not enqueue jobs';
   end if;

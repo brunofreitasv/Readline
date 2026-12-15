@@ -12,7 +12,7 @@ const links = [
 
 export function StudioNavigation() {
   const pathname = usePathname();
-  const articleSection = pathname.startsWith('/studio/articles/') || pathname.startsWith('/studio/distribution/');
+  const articleSection = pathname.startsWith('/studio/articles/');
 
   return <nav className="studio-navigation" aria-label="Navegação do estúdio">
     {links.map(({ href, label }) => <Link

@@ -1,6 +1,6 @@
 # Setup and deployment
 
-Readline runs on Next.js and Vercel. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; set up Gemini, Tavily, and LinkedIn only when you want to use those features.
+Readline runs on Next.js and Vercel. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; add Gemini, Tavily and n8n only for optional review, factual checking and distribution.
 
 ## 1. Run locally
 
@@ -25,13 +25,14 @@ To recreate **only a disposable local database** and reapply migrations, run `su
 | `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` | URL and public key for the same Supabase instance. Use `supabase status` locally or the Supabase project settings for a hosted instance. These are the only variables in this table that should have the `NEXT_PUBLIC_` prefix. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Administrative key for that same instance. Server-only; required by the worker and administrative operations. Never put it in browser code, issues, or logs. |
 | `SITE_URL` | Required app origin without a path: `http://localhost:3000` locally or `https://<domain>` when hosted. Used for OAuth, canonical URLs, links in distributed content, and auth-cookie security. Hosted HTTP origins and missing/invalid values fail closed. |
-| `GEMINI_API_KEY`, `GEMINI_MODEL` | A [Google AI Studio key](https://ai.google.dev/gemini-api/docs/api-key) and a supported [Gemini Flash model](https://ai.google.dev/gemini-api/docs/models) enabled for your account, such as `gemini-2.5-flash` if available. These are not your Google sign-in credentials. |
-| `TAVILY_API_KEY` | [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) for source-backed review. Channel adaptation uses Gemini, not Tavily; translation is retired. |
-| `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Integers in millionths of a US dollar (US$0.01 = `10000`). The monthly budget must be greater than zero. Enter your actual prices per million tokens or per search as indicated. Enter zero for a unit price only if that usage is covered. The app estimates costs; this is not a provider billing limit. |
+| `GEMINI_API_KEY`, `GEMINI_MODEL` | Optional. A [Google AI Studio key](https://ai.google.dev/gemini-api/docs/api-key) and a supported [Gemini Flash model](https://ai.google.dev/gemini-api/docs/models) enabled for your account, such as `gemini-2.5-flash` if available. These are not your Google sign-in credentials. |
+| `TAVILY_API_KEY` | Optional. A [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) and a configured search price enable source-backed factual checking. Without them, Gemini editorial review can still run; the factual phase reports search unavailable. |
+| `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Integers in millionths of a US dollar (US$0.01 = `10000`). The monthly budget must be greater than zero. For Gemini review configure the budget and both token rates. Configure the search rate to enable Tavily, using the actual price per request. Enter zero for a unit price only if that usage is covered. The app estimates costs; this is not a provider billing limit. |
 | `WORKER_SECRET` | Private random secret of at least 32 characters. In a hosted environment, put the same value in Supabase Vault. Use a different secret per environment. |
-| `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_TOKEN_KEY`, `LINKEDIN_API_VERSION` | Optional. See the [LinkedIn guide](integrations.md) for scopes, the callback, key generation, and API versioning. |
+| `N8N_WEBHOOK_URL`, `N8N_WEBHOOK_SECRET` | Optional. Use the exact HTTPS production ingress webhook URL (no credentials, query, fragment, or redirect) and its Header Auth bearer. Missing/invalid config leaves events pending without consuming attempts. |
+| `PUBLICATION_STATUS_SECRET` | Required for n8n delivery, independent of ingress and worker secrets. n8n uses this bearer to check whether the event still matches the current public article. See [integration details](integrations.md). |
 
-Generate the worker secret locally, for example:
+Generate a separate value for each bearer and environment. The n8n ingress and status values must each use 32–512 visible ASCII bytes; do not reuse either as the worker secret. For example:
 
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -61,7 +62,7 @@ There are **two different callbacks**. Google redirects to **Supabase**; Supabas
 ## 4. Deploy on Vercel
 
 1. Create separate Supabase projects for **staging** and **production**. Apply the migrations in `supabase/migrations/` before using each project. Confirm the linked project reference before pushing. For an existing Readline
-   database, first [reconcile the ledger and rehearse the upgrade](#7-upgrade-to-single-language-editorial).
+   database, first [reconcile the ledger and rehearse the upgrade](#7-upgrade-from-schema-0025).
    Execute the final push only in the approved environment and rollout window:
    ```sh
    supabase login
@@ -86,12 +87,13 @@ changes, verify the exact chain and browser behavior before updating the CSP.
 
 ## 5. Optional: set up the hosted worker
 
-Skip this section if you do not use optional AI review or channel adaptation. Settings and résumé never enqueue jobs. Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
+Skip this section if you do not use optional AI review or n8n event delivery. Settings and résumé never enqueue jobs. Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
 
 - `blog_worker_url`: the exact HTTPS URL, for example `https://<domain>/api/internal/worker`, without a trailing slash or query string.
 - `blog_worker_secret`: the same value as `WORKER_SECRET` in the Vercel deployment.
+- `blog_worker_outbox_enabled`: optional non-secret switch stored with the Cron configuration in Vault. Set it to the literal `true` only after the Readline n8n delivery configuration and receiver have been verified. Leaving it absent or setting it to `false` prevents pending outbox work alone from waking the endpoint; review work remains eligible and unconfigured delivery consumes no attempts.
 
-Run [`scripts/configure-worker.sql`](../../scripts/configure-worker.sql) in the SQL Editor. It enables the required extensions and schedules `blog-ia-worker` once per minute. It calls the app only when there is eligible work. Verify the schedule in [Supabase Cron](https://supabase.com/docs/guides/cron) and make sure **Supabase can reach the route**. Vercel Deployment Protection can block the POST even with the correct Bearer secret. Do not disable protection on a Preview deployment that contains private data; use a suitable test environment instead.
+Run [`scripts/configure-worker.sql`](../../scripts/configure-worker.sql) in the SQL Editor. It enables the required extensions and schedules `blog-ia-worker` once per minute. It calls the app for due outbox work when explicitly enabled, or for eligible review work. A worker tick can process one step from each queue independently; an active review lease does not block distribution. Verify the schedule in [Supabase Cron](https://supabase.com/docs/guides/cron) and make sure **Supabase can reach the route**. Vercel Deployment Protection can block the POST even with the correct Bearer secret. Do not disable protection on a Preview deployment that contains private data; use a suitable test environment instead.
 
 The function declares `maxDuration = 60`. Check the [Vercel function limits](https://vercel.com/docs/functions/limitations) for your plan. If jobs stay queued, verify the domain and Supabase project, make sure the environment and Vault secrets match, check Cron and function logs, and confirm that the Supabase project is active. To run the worker locally without Cron, see [Run the worker locally](testing.md#run-the-worker-locally).
 
@@ -108,54 +110,11 @@ confirm only `/pt/resume` is listed in the sitemap. After withdrawal, the
 canonical page no longer exposes the released text. A signed-in non-owner
 cannot open the editor or access private history.
 
-## 7. Upgrade to single-language editorial
+## 7. Upgrade from schema 0025
 
-1. **Reconcile the migration ledger before any hosted apply.** One previously
-   observed environment recorded only through 0012 although some 0013–0017
-   changes appeared present. This is not proof of the current hosted state.
-   Confirm the project reference; compare `supabase migration list --linked`
-   and the actual schema (columns, constraints, RPC definitions, grants, RLS,
-   and data backfills) with each checked-in migration. Inspect the dry run.
-   Do not replay applied SQL or mark a migration applied from a file name,
-   column existence or prior report alone. If a version is fully equivalent,
-   use a separately approved, audited ledger reconciliation after backup and
-   rehearsal; for partial/mismatched state, stop and design a forward repair.
-2. On disposable staging, rehearse the upgrade from a copy at the verified
-   current state. Keep the old app unchanged while taking a protected full
-   recovery backup and testing recovery, including Auth, metering and
-   distribution; the [editorial archive](restore.md) is not a full backup.
-   Capture baseline public URLs, snapshots, draft and job state. Keep staging
-   credentials separate and external sends disabled.
-3. For each rollout, pause Studio writes and worker scheduling and drain
-   in-flight calls. After ledger reconciliation, apply only missing migrations
-   in order. The single-language release requires migrations 0001–0025,
-   including 0022 (single Settings contract), 0023 (single CV contract),
-   0024 (retire translation and fence publication conflicts), and 0025
-   (unified public archive). If the verified ledger is through 0021, the dry
-   run should list exactly 0022–0025. Follow the transaction boundaries in the
-   files; do not strip BEGIN/COMMIT or use separate sessions for statements.
-   On staging, inspect `select * from public.audit_unified_public_archive();`
-   using the privileged migration/maintenance role. Resolve any ambiguous
-   legacy originals with the owner before opening the new archive; do not
-   rewrite or expose private content to guess which original is correct.
-   If the CLI loses its connection around commit/history recording, inspect
-   the live schema and ledger before any retry; never blindly replay SQL.
-   Deploy the matching app and worker code
-   before reopening either Studio writes or dispatch; do not mix old write
-   paths and new RPCs. Pending legacy translation work is retired; existing
-   results and historical billing remain preserved, and ambiguous reservations
-   are not assumed refunded. AI review and channel adaptation are unaffected.
-4. Validate [the manual smoke test](testing.md#manual-smoke-test) with AI off
-   before enabling a worker. Verify legacy URLs and no public drafts,
-   actual PT/EN original article URLs, redirects from old sections, the single
-   résumé, canonical metadata and one RSS feed/sitemap, independent settings
-   sections, and JWT/RLS boundaries. Then, only if opting
-   into AI, verify provider settlement and safe retries on disposable content
-   with the matching worker before resuming scheduled dispatch. Do not test
-   real LinkedIn sends. Obtain explicit production approval and repeat
-   project-reference, ledger and backup checks before migrating production.
-5. If rollout fails, pause writes and workers. Prefer a reviewed forward fix.
-   If recovery is needed, restore the tested pre-upgrade database and matching
-   app separately, reconcile all intervening writes, metering and external
-   outcomes, and verify before switching traffic. Do not run destructive
-   reverse migrations or restore an editorial archive over a live database.
+1. Verify the project reference, schema and migration ledger before an approved apply. The baseline for this release is **0001–0025 already applied**; the dry run must list exactly `0026_editorial_review`, `0027_publication_outbox`, and `0028_retire_builtin_distribution`. Stop for a different baseline or mismatched schema and reconcile it explicitly. Do not replay applied migrations, strip transaction boundaries, or mark SQL applied based on a filename or partial schema match. After an interrupted push, inspect both the schema and ledger before retrying.
+2. Rehearse on a disposable staging copy using an encrypted full recovery backup. Record public URLs, publication hashes, pending jobs, spend reservations and old delivery receipts. Compare the restored state before relying on it. An [editorial content archive](restore.md) is not enough for rollback. Keep real destinations disabled and production secrets out of staging.
+3. Quiesce **before** applying SQL: pause Studio writes, disable `blog-ia-worker` and any other scheduler/manual worker invocation, block access to old worker/LinkedIn routes (including old deployment URLs), and wait for in-flight requests to drain. Check unresolved LinkedIn outcomes independently; an already-dispatched request cannot be recalled. Turn off n8n processing/approval/send triggers until the environment is reconciled. Do not reset queue state or assume ambiguous sends failed.
+4. Apply only the three missing migrations, deploy the matching app and remove old deployment access before reopening Studio writes or dispatch. 0028 closes the old send/export/adaptation paths and retires queued work without deleting receipt history or treating uncertain sends or spend as refunded. Remove unused LinkedIn configuration from the new deployment; removing the application flow does not revoke provider-side authorization. Publishing, Settings and CV do not need AI or n8n.
+5. Smoke-test the public archive, native article URLs and historical editions, owner/non-owner separation, exact revision publication and disabled legacy endpoints. Check old receipt/uncertainty preservation and that no historical release was enqueued. Then configure [n8n in dry-run](integrations.md), bind the three distinct secrets, reinstall the updated Cron schedule, and validate one new original and one update on disposable content. **Do not enable live X or attach an X account.** The initial release is not approval to publish to a social account.
+6. For a failed rollout pause writes and all dispatch again. Prefer a reviewed forward fix. For recovery, restore the verified pre-upgrade DB and matching app separately, reconcile writes/spend/receipts made during the window, and keep legacy send and X dispatch disabled until reconciled. Do not put old worker/app code against the new DB or reverse the migration destructively. Switching to a content-only restore is not a queue rollback.

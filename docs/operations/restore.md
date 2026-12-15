@@ -28,15 +28,42 @@ untrusted files.
   archive preserves its existing canonical payload and untouched sections
   verbatim. No release is republished or reset.
 
-The archive excludes Auth users and sessions, the owners table, credentials and
-Vault, queue/jobs (all states), usage reservations and metrics, article review
-findings, and social connections/adaptations/distribution records. Restoring
-does not enqueue jobs, retranslate copy, republish or send anything. Article
-translation jobs are retired: never requeue an old translation after restore.
-Résumé and settings remain manually editable in their single canonical payload. **Do not resume workers in a recovery
-environment until you reconcile current-month provider usage and uncertain
-outcomes against independently retained records.** This archive does not
-restore the old budget balance or establish whether an external send occurred.
+The archive excludes Auth/owners/sessions, credentials, Vault, all jobs,
+usage reservations, article review findings, historical social delivery records,
+the Readline publication outbox, and all n8n state. It is not a replay source.
+The importer requires an empty publication outbox when the target schema has
+one, uses data-only writes, and checks that no publication event was created.
+Restoring a public snapshot does not republish it or enqueue anything. A
+later intentional publication update is a new action, not a replay. Never
+requeue retired translation or channel jobs.
+
+## Full disaster recovery
+
+Pause Studio publication writes and both sides of distribution: stop Cron and
+manual worker calls, n8n intake/processor/approvals, and any live connector.
+Drain in-flight work and record the cutoff. Take coordinated encrypted backups
+of the full Readline database (including Auth, Vault, queue, review/spend and
+publication outbox identity, envelopes and versions), n8n inbox/destinations
+(including watermarks, approval latches, attempts and receipts), and the n8n
+application database, credentials and encryption key. Back up secrets
+securely/separately. Keep matching app and workflow versions and a recovery
+manifest. A consistent cutoff across databases matters more than dump order.
+
+Restore and validate all three stores together in a private environment. Keep
+dispatch and approvals off while comparing each article’s current publication
+and outbox UUID/version with inbox watermarks/receipts and the remote record.
+Reconcile uncertain deliveries/sends and monthly provider usage; never reset a
+destination send latch or blindly replay an event. Verify origin/credentials
+and explicitly reopen dry-run dispatch first. Do not infer authorization for
+live X from a restored credential or a previously dry-run approval.
+
+If only editorial content was recovered, keep the old inbox isolated. Restored
+article UUIDs can match retained inbox watermarks even though the event UUIDs
+and version counters were not restored. Do not point the recovered app at the
+old inbox or try to reseed historical events. Reconcile versions, approvals
+and receipts with an operator-approved plan before pairing those stores, or
+start a separately isolated dry-run rehearsal. Neither archive nor restore
+establishes whether an external send happened.
 
 ## Run a disposable restore drill
 
@@ -59,14 +86,14 @@ restore the old budget balance or establish whether an external send occurred.
    `./scripts/restore.ps1 -Archive editorial.dump -OwnerId <archive-owner-uuid> -ConfirmDisposableTarget`.
    This allows only an exact, duplicate-free set of data-only archive entries.
    Restore is transactional, requires the owner UUID and empty editorial/queue
-   state, and replaces only the unmodified résumé seed row. Migrations remain
+   state (including the outbox when present), and replaces only the unmodified résumé seed row. Migrations remain
    responsible for ACLs/RLS; the restore does not import or disable them.
 4. Compare public URLs, frozen hashes/timestamps, withdraw state, article
    directions and existing pair reviews, generated editions and exact displaced
    copies, the legacy paired or canonical résumé release, both settings sections
    and their source markers, and historic request results. Verify anonymous
    visitors and signed-in non-owners cannot see private copies, withdrawn rows
-   or drafts, and that the job queue is empty.
+   or drafts, and that both the job queue and the outbox (when present) are empty.
 
 For a legacy six-table archive, restore it onto a disposable instance at the
 **archive's original schema version**, then apply the newer migrations in

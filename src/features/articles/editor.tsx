@@ -144,13 +144,13 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
 
   function applyReviewedRevision(revision: Revision) {
     if (dirty.current) {
-      setStatus('A sugestão criou uma revisão. Seu texto local continua aqui. Copie-o antes de atualizar a página.');
+      setStatus('As sugestões criaram uma revisão. Seu texto local continua aqui. Copie-o antes de atualizar a página.');
       return;
     }
     setHead(revision);
     setDraft((current) => ({ ...current, body: revision.body }));
     setHistory((items) => [revision, ...items]);
-    setStatus('Sugestão salva em uma nova revisão');
+    setStatus('Sugestões salvas em uma nova revisão');
   }
 
   async function deleteDraft() {

@@ -4,6 +4,7 @@ declare
   archive_format text := current_setting('readline.restore_format');
   name text;
   populated boolean;
+  outbox_tables text[] := array[]::text[];
   optional_tables text[] := array[
     'article_pair_reviews', 'content_translation_requests', 'resume_draft', 'resume_release',
     'resume_translation_history', 'settings_drafts', 'settings_translation_history'
@@ -11,6 +12,9 @@ declare
 begin
   if archive_format not in ('legacy','bilingual','published-editions') then
     raise exception 'Unknown restore format';
+  end if;
+  if to_regclass('public.publication_outbox') is not null then
+    outbox_tables := array['publication_outbox'];
   end if;
   if archive_format = 'published-editions' or to_regclass('public.article_edition_archive') is not null then
     optional_tables := optional_tables || array['article_edition_archive'];
@@ -24,7 +28,7 @@ begin
     'articles', 'article_revisions', 'article_heads', 'publication_approvals', 'publications',
     'site_settings', 'jobs', 'ai_usage_reservations', 'ai_usage_months', 'review_findings',
     'channel_versions', 'channel_version_heads', 'manual_channel_publications', 'linkedin_publications'
-  ] || optional_tables loop
+  ] || optional_tables || outbox_tables loop
     if to_regclass(format('public.%I', name)) is null then
       if archive_format='legacy' and name=any(optional_tables) then continue; end if;
       raise exception 'Missing target table public.%', name;

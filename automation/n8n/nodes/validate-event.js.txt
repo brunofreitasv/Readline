@@ -1,0 +1,55 @@
+const { URL } = require("url");
+const item = $input.first();
+const fail = (code = 400) => [{ json: { code } }];
+const keys = ['schemaVersion','eventId','eventType','articleId','publicationId','revisionId','publicationVersion',
+  'publishedAt','contentHash','locale','title','bodyMarkdown','tags','canonicalUrl','imageUrl'];
+const uuid = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
+const timestamp = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/;
+const size = (s, limit) => typeof s === 'string' && [...s].length <= limit;
+const clean = (s) => typeof s === 'string' && !s.includes('\u0000') && s.isWellFormed();
+const isUuid = (s) => typeof s === 'string' && uuid.test(s);
+const httpsUrl = (s) => {
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' && s === u.origin + u.pathname ? u : null;
+  } catch { return null; }
+};
+if (!/^application\/json(?:\s*;.*)?$/i.test(item.json.headers['content-type'] ?? '') ||
+    item.json.headers['content-encoding'] && item.json.headers['content-encoding'] !== 'identity') return fail(415);
+let raw;
+try { raw = await this.helpers.getBinaryDataBuffer(0, 'data'); } catch { return fail(); }
+if (raw.length > 1048576) return fail(413);
+let b;
+try {
+  const decoded = raw.toString('utf8');
+  if (!Buffer.from(decoded).equals(raw)) return fail();
+  b = JSON.parse(decoded);
+} catch { return fail(); }
+if (!b || typeof b !== 'object' || Array.isArray(b) || Object.keys(b).length !== keys.length ||
+  !keys.every(k => Object.hasOwn(b,k)) || b.schemaVersion !== 1 ||
+  ![b.eventId,b.articleId,b.publicationId,b.revisionId].every(isUuid) ||
+  !['article.published','article.updated'].includes(b.eventType) ||
+  !Number.isSafeInteger(b.publicationVersion) || b.publicationVersion <= 0 ||
+  !(typeof b.publishedAt === 'string' && timestamp.test(b.publishedAt)) ||
+  typeof b.contentHash !== 'string' || !/^[0-9a-f]{64}$/.test(b.contentHash) ||
+  !['pt','en'].includes(b.locale) || !size(b.title,1000) || !clean(b.title) || !/[^ ]/u.test(b.title) ||
+  !size(b.bodyMarkdown,100000) || !clean(b.bodyMarkdown) ||
+  !Array.isArray(b.tags) || b.tags.length > 100 || !b.tags.every(clean) ||
+  typeof b.canonicalUrl !== 'string' || (b.imageUrl !== null && !size(b.imageUrl,2048))) return fail();
+// Reject calendar dates JavaScript Date would silently roll over.
+const [,year,month,day] = timestamp.exec(b.publishedAt).map(Number);
+const lastDay = [31,year%4===0 && (year%100!==0 || year%400===0)?29:28,31,30,31,30,31,31,30,31,30,31][month-1];
+if (!lastDay || day < 1 || day > lastDay) return fail();
+const canonical = httpsUrl(b.canonicalUrl);
+const expectedOrigin = $('Site config').first().json.publicOrigin;
+const articlePath = b.locale === 'pt' ? /^\/pt\/artigos\/[a-z0-9]+(?:-[a-z0-9]+)*$/ : /^\/en\/articles\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+if (!canonical || canonical.origin !== expectedOrigin || !articlePath.test(canonical.pathname) ||
+    canonical.pathname.split('/').at(-1).length > 200) return fail();
+// The v1 ingress rejects invalid image strings. Valid provided images are
+// metadata only; this first connector intentionally never fetches/uploads media.
+if (b.imageUrl !== null) {
+  const image = httpsUrl(b.imageUrl);
+  if (!image || image.origin !== canonical.origin ||
+      !/^\/(?:[a-z\d_-][a-z\d._-]*\/)*[a-z\d_-][a-z\d._-]*\.(?:avif|gif|jpe?g|png|webp)$/i.test(image.pathname)) return fail();
+}
+return [{ json: { code: 202, eventId: b.eventId, event: b } }];

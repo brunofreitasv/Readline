@@ -24,7 +24,7 @@ export function buildContentSecurityPolicy(
   { development, supabaseOrigin }: { development: boolean; supabaseOrigin: string },
 ): string {
   const authOrigin = httpOrigin(supabaseOrigin)?.origin;
-  const formSources = ["'self'", authOrigin, 'https://accounts.google.com', 'https://www.linkedin.com'];
+  const formSources = ["'self'", authOrigin, 'https://accounts.google.com'];
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ''}`,

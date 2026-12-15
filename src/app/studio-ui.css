@@ -539,18 +539,13 @@
   accent-color: var(--editorial-accent);
 }
 
-.studio-channel-status {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 24px;
+.studio-publication-preview summary {
+  cursor: pointer;
+  font-weight: 550;
+  min-height: 32px;
 }
 
-.studio-channel-status div {
-  display: grid;
-  gap: 4px;
-}
-
-.studio-channel-status dt { font-weight: 550; }
+.studio-review-diff ins { text-decoration: underline; }
 
 .studio-resume-status { margin: 0; }
 

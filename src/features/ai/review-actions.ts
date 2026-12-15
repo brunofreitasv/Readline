@@ -1,42 +1,60 @@
 'use server';
 
 import { requireOwner } from '@/features/auth/owner';
-import { getArticleSourceLocale, getCurrentRevision, revisionHash } from '@/features/articles/repository';
-import type { Revision } from '@/features/articles/types';
+import { z } from 'zod';
+import { mapRevision, revisionHash } from '@/features/articles/repository';
 import { cancelJob, enqueue, latestJob } from '@/features/jobs/queue';
 import { createClient } from '@/lib/supabase/server';
-import { readAiConfig } from './budget';
-import type { Finding } from './contracts';
-import { replaceFindingQuote } from './review';
+import { readAiConfig, readReviewSearchKey } from './budget';
+import { REVIEW_LIMITS, type EditorialCategory, type FactualOutcome, type Finding } from './contracts';
+import { applyEditorialEdits, reviewPhaseStatuses } from './review';
 
-export type ReviewFinding = Finding & { decision: 'accepted' | 'rejected' | null };
+export type ReviewFinding = Finding & {
+  decision: 'accepted' | 'rejected' | null;
+  phase: 'editorial' | 'factual' | null;
+  editorialCategory: EditorialCategory | null;
+  outcome: FactualOutcome | 'suggestion' | null;
+  jobId: string | null;
+};
 
 export async function loadReviewAction(revisionId: string) {
   const owner = await requireOwner();
   const client = await createClient();
-  const [job, findings] = await Promise.all([
-    latestJob(owner, 'review', revisionId),
-    client.from('review_findings').select('id,quote,category,status,explanation,suggestion,evidence,decision')
-      .eq('revision_id', revisionId).order('created_at'),
+  // A terminal phase is committed in the same transaction as its findings.
+  // Read the job first so a just-completed poll cannot report "completed"
+  // paired with an earlier missing result.
+  const job = await latestJob(owner, 'review', revisionId);
+  const selectFindings = () => client.from('review_findings')
+    .select('id,quote,category,status,explanation,suggestion,evidence,decision,phase,editorialCategory:editorial_category,outcome,jobId:job_id')
+    .eq('revision_id', revisionId);
+  const history = selectFindings();
+  if (job) history.or(`job_id.is.null,job_id.neq.${job.id}`);
+  // A long review history may hit the API's row cap. Fetch the current,
+  // bounded job separately so older runs cannot hide its findings.
+  const [current, previous] = await Promise.all([
+    job ? selectFindings().eq('job_id', job.id).order('created_at').order('id') : { data: [], error: null },
+    history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
   ]);
-  if (findings.error) throw new Error('REVIEW_READ_FAILED');
+  if (current.error || previous.error) throw new Error('REVIEW_READ_FAILED');
   const calls = Array.isArray(job?.checkpoint.calls) ? job.checkpoint.calls : [];
+  const config = readAiConfig();
+  const enabled = config !== null;
   return {
-    enabled: readAiConfig() !== null && Boolean(process.env.TAVILY_API_KEY?.trim()),
+    enabled,
+    ...reviewPhaseStatuses(job, enabled, Boolean(readReviewSearchKey(config))),
     job: job && { id: job.id, status: job.status, errorCode: job.errorCode, steps: calls.length },
-    findings: (findings.data ?? []) as ReviewFinding[],
+    findings: [...(current.data ?? []), ...(previous.data ?? [])] as ReviewFinding[],
   };
 }
 
 export async function requestReviewAction(revisionId: string) {
   const owner = await requireOwner();
   if (!readAiConfig()) return { ok: false as const, code: 'AI_DISABLED' };
-  if (!process.env.TAVILY_API_KEY?.trim()) return { ok: false as const, code: 'SEARCH_NOT_CONFIGURED' };
   try {
     await enqueue(owner, 'review', revisionId);
     return { ok: true as const };
-  } catch {
-    return { ok: false as const, code: 'QUEUE_FAILED' };
+  } catch (error) {
+    return { ok: false as const, code: error instanceof Error && error.message === 'STALE' ? 'STALE' : 'QUEUE_FAILED' };
   }
 }
 
@@ -45,39 +63,48 @@ export async function cancelReviewAction(id: string) {
   await cancelJob(owner, id);
 }
 
-export async function decideFindingAction(id: string, decision: 'accepted' | 'rejected') {
-  const owner = await requireOwner();
+const applySelectionSchema = z.object({
+  revisionId: z.uuid(),
+  expectedHash: z.string().regex(/^[a-f0-9]{64}$/),
+  findingIds: z.array(z.uuid()).min(1).max(REVIEW_LIMITS.claims),
+});
+
+export async function applyReviewSuggestionsAction(input: z.input<typeof applySelectionSchema>) {
+  await requireOwner();
+  const parsed = applySelectionSchema.safeParse(input);
+  if (!parsed.success || new Set(parsed.data.findingIds).size !== parsed.data.findingIds.length) {
+    return { ok: false as const, code: 'INVALID_SELECTION' };
+  }
+  const { revisionId, expectedHash, findingIds } = parsed.data;
   const client = await createClient();
-  let newBody: string | undefined;
-  let newHash: string | undefined;
-  let current: Revision | null = null;
-  if (decision === 'accepted') {
-    const { data: finding } = await client.from('review_findings').select('revision_id,quote,suggestion,article_revisions!review_findings_revision_id_fkey(article_id,locale)')
-      .eq('id', id).maybeSingle();
-    const source = finding?.article_revisions as unknown as { article_id: string; locale: Revision['locale'] } | null;
-    if (!finding?.suggestion || !source) return { ok: false as const, code: 'NOT_FOUND' };
-    current = await getCurrentRevision(owner, source.article_id, source.locale);
-    if (!current || current.id !== finding.revision_id) return { ok: false as const, code: 'STALE' };
-    try {
-      newBody = replaceFindingQuote(current.body, finding.quote, finding.suggestion);
-    } catch {
-      return { ok: false as const, code: 'AMBIGUOUS_QUOTE' };
-    }
-    if (newBody.length > 100000) return { ok: false as const, code: 'INPUT_TOO_LARGE' };
-    const update = { ...current, body: newBody };
-    if (current.sourceRevisionId !== null || current.locale !== await getArticleSourceLocale(owner, current.articleId)) {
-      return { ok: false as const, code: 'ORIGINAL_ONLY' };
-    }
-    newHash = revisionHash(update);
+  const { data: row, error: readError } = await client.from('article_revisions').select('*').eq('id', revisionId).maybeSingle();
+  if (readError || !row) return { ok: false as const, code: 'NOT_FOUND' };
+  const revision = mapRevision(row);
+  if (revision.sourceRevisionId !== null) return { ok: false as const, code: 'ORIGINAL_ONLY' };
+  if (revision.hash !== expectedHash) return { ok: false as const, code: 'STALE' };
+
+  const { data: findings, error: findingsError } = await client.from('review_findings')
+    .select('id,quote,suggestion,phase,decision').eq('revision_id', revisionId).in('id', findingIds);
+  if (findingsError || findings?.length !== findingIds.length) return { ok: false as const, code: 'INVALID_SELECTION' };
+  const edits = findings.flatMap(row => row.phase === 'editorial' && row.decision === null && typeof row.suggestion === 'string'
+    ? [{ quote: String(row.quote), suggestion: row.suggestion }] : []);
+  if (edits.length !== findingIds.length) return { ok: false as const, code: 'INVALID_SELECTION' };
+  let body: string;
+  try {
+    body = applyEditorialEdits(revision.body, edits);
+  } catch (error) {
+    return { ok: false as const, code: error instanceof Error ? error.message : 'INVALID_SELECTION' };
   }
-  const { data, error } = await client.rpc('decide_review_finding', {
-    p_finding_id: id, p_decision: decision, p_new_body: newBody ?? null, p_new_hash: newHash ?? null,
+
+  const hash = revisionHash({ ...revision, body });
+  const { data: nextId, error } = await client.rpc('apply_editorial_suggestions', {
+    p_revision_id: revisionId, p_expected_hash: expectedHash, p_finding_ids: findingIds, p_new_body: body, p_new_hash: hash,
   });
-  if (error) return { ok: false as const, code: ['CONFLICT', 'INVALID_TRANSLATION_SOURCE'].includes(error.message) ? 'STALE' : 'DECISION_FAILED' };
-  if (current && data && newBody !== undefined && newHash) {
-    const { data: saved } = await client.from('article_revisions').select('created_at').eq('id', data).single();
-    if (!saved) return { ok: false as const, code: 'REVISION_RELOAD_FAILED' };
-    return { ok: true as const, revision: { ...current, id: data as string, body: newBody, hash: newHash, createdAt: saved.created_at } };
-  }
-  return { ok: true as const, revision: null };
+  if (error || typeof nextId !== 'string') return { ok: false as const,
+    code: error && ['STALE', 'REVIEW_ACTIVE', 'INVALID_SELECTION', 'AMBIGUOUS_QUOTE', 'OVERLAPPING_SPANS', 'NO_CHANGE', 'INPUT_TOO_LARGE'].includes(error.message)
+      ? error.message : 'DECISION_FAILED' };
+
+  const { data: saved } = await client.from('article_revisions').select('*').eq('id', nextId).single();
+  if (!saved) return { ok: false as const, code: 'REVISION_RELOAD_FAILED' };
+  return { ok: true as const, revision: mapRevision(saved) };
 }

@@ -83,3 +83,13 @@ adapter. Set PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH to an installed Chromium binary
 only when the regular browser is unavailable, and READLINE_SCREENSHOT_DIR to
 retain screenshots. Browser enforcement and workflows requiring real
 Supabase need separate checks in [disposable local environments](../../docs/operations/testing.md).
+
+### Hydrated editorial workflow
+
+Run the isolated article checks with the production Next.js bundle, fixture Auth, and a disposable PGlite database migrated through the latest SQL:
+
+```sh
+READLINE_SECURITY_TEST=1 READLINE_EDITORIAL_ARTICLE=1 npm run test:e2e -- editorial-studio.spec.ts
+```
+
+Use `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` if a local Chromium binary is needed. The fixture seeds synthetic review findings and preview evidence, and never runs the Gemini/Tavily worker or an external delivery. Its small HTTP adapter invokes the real SQL for article saves, review queue/cancel, batch application, publication, and delivery status. The fixture simulates a failed and accepted delivery via the actual claim/finish RPCs and verifies that Studio retries the same event; it is not a substitute for exercising real PostgREST in a disposable integration environment.

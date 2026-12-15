@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 import { createChunks } from '@supabase/ssr';
-import { channelVersionId, mockOrigin, privateMarker, runWithFixtureApp } from './mock-auth.mjs';
+import { mockOrigin, privateMarker, runWithFixtureApp } from './mock-auth.mjs';
 import { assertLocation, authCookieWrites, cookieHeader, request, setCookies, signIn } from './http-fixture.mjs';
 
 const localTls = process.argv.includes('--local-tls');
@@ -30,7 +30,7 @@ function assertPolicy(response) {
   assert.ok(directives.includes(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`));
   assert.ok(directives.includes("frame-ancestors 'none'"));
   assert.ok(directives.includes("object-src 'none'"));
-  assert.ok(directives.includes(`form-action 'self' ${mockOrigin} https://accounts.google.com https://www.linkedin.com`));
+  assert.ok(directives.includes(`form-action 'self' ${mockOrigin} https://accounts.google.com`));
   assert.equal(response.headers.get('x-nonce'), null, 'nonce is forwarded internally, not as a separate response header');
   return nonce;
 }
@@ -152,17 +152,7 @@ await runWithFixtureApp(async (app) => {
   const owner = await request('/studio', { headers: { cookie: cookieHeader(jar) } });
   assertPrivate(owner);
   assert.ok((await assertDocument(owner, 'pt-BR')).html.includes(privateMarker));
-  assertPrivate(await request('/api/linkedin/connect', { method: 'POST', headers: { cookie: cookieHeader(jar) } }));
-  assertPrivate(await request('/api/linkedin/callback', { headers: { cookie: cookieHeader(jar) } }));
   assertPrivate(await request('/api/internal/worker', { method: 'POST' }));
-  for (const [format, type] of [['html', 'text/html'], ['md', 'text/markdown']]) {
-    const exported = await request(`/api/exports/${channelVersionId}?format=${format}`, { headers: { cookie: cookieHeader(jar) } });
-    assert.equal(exported.status, 200);
-    assertPrivate(exported);
-    assert.equal(exported.headers.get('content-type'), type + '; charset=utf-8');
-    assert.equal(exported.headers.get('content-disposition'), `attachment; filename="channel-${channelVersionId}.${format}"`);
-    assert.ok((await exported.text()).includes('Synthetic export draft.'));
-  }
 
   const sessionKey = 'sb-127-auth-token';
   const session = app.fixture.issueSession('owner', { expired: true, largeOnRefresh: true });

@@ -1,13 +1,11 @@
 import Link from 'next/link';
 import { requireOwner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
-import { LinkedInConnectionPanel } from '@/features/channels/linkedin/panel';
 
 const updatedDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'UTC' });
 
-export default async function StudioPage({ searchParams }: { searchParams: Promise<{ linkedin?: string | string[] }> }) {
+export default async function StudioPage() {
   const owner = await requireOwner();
-  const { linkedin } = await searchParams;
   const client = await createClient();
   const { data: articles, error } = await client.from('articles')
     .select('id,updated_at,source_locale,article_heads(locale,article_revisions(title))')
@@ -26,6 +24,5 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
         <time dateTime={article.updated_at}>Atualizado em {updatedDate.format(new Date(article.updated_at))}</time>
       </li>;
     })}</ul> : <p className="studio-index-empty">Você ainda não criou artigos.</p>}
-    <LinkedInConnectionPanel owner={owner} notice={linkedin} />
   </main>;
 }

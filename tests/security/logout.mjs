@@ -5,7 +5,6 @@ import { privateMarker, runWithFixtureApp } from './mock-auth.mjs';
 import { assertLocation, authCookieWrites, cookieHeader, request, setCookies, signIn } from './http-fixture.mjs';
 
 const sessionKey = 'sb-127-auth-token';
-const fixtureExport = '/api/exports/00000000-0000-4000-8000-000000000004';
 
 function cookieJar(session) {
   const value = 'base64-' + Buffer.from(JSON.stringify(session)).toString('base64url');
@@ -111,7 +110,7 @@ await runWithFixtureApp(async (app) => {
   assertLocation(retry, '/login');
   expectClear(retry, jar);
 
-  for (const path of ['/studio', '/studio/settings', fixtureExport]) {
+  for (const path of ['/studio', '/studio/settings', '/studio/metrics']) {
     const denied = await visit(path, jar);
     assertLocation(denied, '/login');
     assert.ok(!(await denied.text()).includes(privateMarker));

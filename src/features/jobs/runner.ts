@@ -1,12 +1,10 @@
 import 'server-only';
 
-import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage } from '@/features/ai/budget';
-import { GeminiProvider } from '@/features/ai/gemini';
+import { actualUsage, estimateUsage, readAiConfig, readReviewSearchKey, reserveUsage, settleUsage } from '@/features/ai/budget';
+import { GeminiProvider, ReviewOutputError } from '@/features/ai/gemini';
 import { searchCommunity } from '@/features/ai/search';
-import { sendLinkedIn } from '@/features/channels/linkedin/publish';
-import { runAdaptationJob } from '@/features/channels/worker';
-import { REVIEW_LIMITS, type ReviewResult } from '@/features/ai/contracts';
-import type { ReviewCheckpoint } from '@/features/ai/review';
+import { REVIEW_LIMITS, type ReviewStepResult, type Usage } from '@/features/ai/contracts';
+import { isPublicResearchQuery, type ReviewCheckpointV2 } from '@/features/ai/review';
 import { mapRevision } from '@/features/articles/repository';
 import type { Revision } from '@/features/articles/types';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -29,59 +27,95 @@ function isTransient(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network/i.test(error.message);
 }
 
-function checkpointFor(job: ArticleLeasedJob): ReviewCheckpoint | null {
-  if (!('findings' in job.checkpoint)) return null;
-  return job.checkpoint as ReviewCheckpoint;
-}
-
 async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
+  // A pre-upgrade in-flight checkpoint restarts from its immutable source. Its
+  // past reservations stay in the usage ledger; do not reinterpret old findings.
+  const checkpoint: ReviewCheckpointV2 = job.checkpoint.version === 2
+    ? job.checkpoint as ReviewCheckpointV2
+    : { version: 2, nextPhase: 'editorial', editorialStatus: 'pending', factualStatus: 'pending',
+      claims: [], cursor: 0, calls: [] };
+  const phase = checkpoint.nextPhase;
   const config = readAiConfig();
-  if (!config) {
-    await finishJobStep(job, { status: 'failed', errorCode: 'AI_DISABLED' });
-    return;
-  }
+  const searchKey = readReviewSearchKey(config);
+  const completeWithoutSearch = async () => finishJobStep(job, { status: 'succeeded',
+    checkpoint: { ...checkpoint, nextPhase: 'done', factualStatus: 'unavailable', claims: [] } });
+  const fail = async (errorCode: string, retry = false) => finishJobStep(job, {
+    status: 'failed', errorCode, retry,
+    checkpoint: !retry ? { ...checkpoint, nextPhase: 'done', claims: [],
+      editorialStatus: phase === 'editorial' ? (errorCode === 'AI_DISABLED' ? 'disabled' : 'failed') : checkpoint.editorialStatus,
+      factualStatus: errorCode === 'AI_DISABLED' ? 'disabled' : (searchKey ? 'failed' : 'unavailable') } : checkpoint,
+  });
+
+  if (!config) return fail('AI_DISABLED');
+  if (!searchKey && phase !== 'editorial') return completeWithoutSearch();
   const revision = await getJobRevision(job);
-  if (revision.body.length > REVIEW_LIMITS.characters) {
-    await finishJobStep(job, { status: 'failed', errorCode: 'INPUT_TOO_LARGE' });
-    return;
+  if (revision.body.length > REVIEW_LIMITS.characters) return fail('INPUT_TOO_LARGE');
+  const claim = phase === 'assessment' ? checkpoint.claims[checkpoint.cursor] : undefined;
+  if (phase === 'done' || (phase === 'assessment' && !claim)) return fail('INVALID_REVIEW_CHECKPOINT');
+
+  const query = claim?.searchQuery;
+  const willSearch = Boolean(query && isPublicResearchQuery(query));
+  let result: ReviewStepResult | null = null;
+  if (claim && !willSearch) {
+    // A claim with no approved public query is reportable, but not verified.
+    result = { findings: [claim], usage: { model: config.model, inputTokens: 0, outputTokens: 0, searchRequests: 0 } };
+  } else {
+    const input = claim ? { claim: claim.quote } : { title: revision.title, language: revision.locale, body: revision.body };
+    const estimated = estimateUsage(config, JSON.stringify(input) + (willSearch ? ' '.repeat(80_000) : ''), willSearch);
+    let reservation: string;
+    try {
+      reservation = await reserveUsage(job.id, `${job.leaseToken}:review:${phase}`, estimated, config);
+    } catch (error) {
+      if (error instanceof Error && error.message === 'BUDGET_EXCEEDED') return fail('BUDGET_EXCEEDED');
+      throw error;
+    }
+    let searchRequests = 0;
+    try {
+      const provider = new GeminiProvider(config.apiKey, config.model);
+      if (phase === 'editorial') result = await provider.extractEditorial(revision, AbortSignal.timeout(30_000));
+      else if (phase === 'claims') result = await provider.extractFactualClaims(revision, AbortSignal.timeout(30_000));
+      else if (claim && query && searchKey) {
+        const sources = await searchCommunity(query, searchKey, AbortSignal.timeout(10_000));
+        searchRequests = 1;
+        result = sources.length
+          ? await provider.assessFact(revision, claim, sources, AbortSignal.timeout(30_000))
+          : { findings: [claim], usage: { model: config.model, inputTokens: 0, outputTokens: 0, searchRequests: 0 } };
+      }
+      if (!result) throw new Error('INVALID_REVIEW_CHECKPOINT');
+    } catch (error) {
+      if (error instanceof ReviewOutputError) {
+        const usage = { ...error.usage, searchRequests };
+        await settleUsage(reservation, actualUsage(config, usage), usage);
+        return fail('AI_REVIEW_OUTPUT_INVALID');
+      }
+      // Unknown provider outcomes still encumber the reserved estimate.
+      await settleUsage(reservation, null);
+      const transient = isTransient(error);
+      return fail(transient ? 'AI_TEMPORARY' : 'AI_REVIEW_FAILED', transient && job.attempts < 3);
+    }
+    const usage: Usage = { ...result.usage, searchRequests };
+    await settleUsage(reservation, actualUsage(config, usage), usage);
+    checkpoint.calls = [...checkpoint.calls, { usage }];
   }
-  const checkpoint = checkpointFor(job);
-  const findingIndex = checkpoint?.nextFinding ?? -1;
-  const finding = checkpoint?.findings[findingIndex];
-  const searchKey = process.env.TAVILY_API_KEY?.trim();
-  if (!searchKey) {
-    await finishJobStep(job, { status: 'failed', errorCode: 'SEARCH_NOT_CONFIGURED' });
-    return;
+  if (phase === 'editorial') {
+    checkpoint.editorialStatus = 'completed';
+    checkpoint.factualStatus = searchKey ? 'pending' : 'unavailable';
+    checkpoint.nextPhase = searchKey ? 'claims' : 'done';
+  } else if (phase === 'claims') {
+    checkpoint.claims = result.findings.filter(finding => finding.phase === 'factual');
+    checkpoint.cursor = 0;
+    checkpoint.nextPhase = checkpoint.claims.length ? 'assessment' : 'done';
+    checkpoint.factualStatus = checkpoint.claims.length ? 'pending' : 'completed';
+  } else {
+    checkpoint.cursor++;
+    if (checkpoint.cursor >= checkpoint.claims.length) {
+      checkpoint.nextPhase = 'done';
+      checkpoint.factualStatus = 'completed';
+      checkpoint.claims = [];
+    }
   }
-  const input = finding ? { claim: finding.quote } : { title: revision.title, language: revision.locale, body: revision.body };
-  const willSearch = Boolean(finding?.searchQuery);
-  const estimated = estimateUsage(config, JSON.stringify(input) + (willSearch ? ' '.repeat(80_000) : ''), willSearch);
-  const reservation = await reserveUsage(job.id, `${job.leaseToken}:review`, estimated, config);
-  let result: ReviewResult;
-  try {
-    const provider = new GeminiProvider(config.apiKey, config.model);
-    const sources = finding?.searchQuery
-      ? await searchCommunity(finding.searchQuery, searchKey, AbortSignal.timeout(10_000))
-      : [];
-    result = await provider.review({ revision, finding, sources }, AbortSignal.timeout(30_000));
-    result.usage.searchRequests = Number(willSearch);
-  } catch (error) {
-    await settleUsage(reservation, null);
-    const retry = isTransient(error);
-    await finishJobStep(job, { status: 'failed', retry, errorCode: retry ? 'AI_TEMPORARY' : 'AI_REVIEW_FAILED' });
-    return;
-  }
-  await settleUsage(reservation, actualUsage(config, result.usage), result.usage);
-  const findings = checkpoint?.findings ?? result.findings;
-  if (checkpoint && result.findings[0]) findings[findingIndex] = { ...result.findings[0], id: findings[findingIndex].id };
-  const nextFinding = findings.findIndex((entry, index) => index > findingIndex && Boolean(entry.searchQuery));
-  const completed = nextFinding < 0;
-  const nextCheckpoint: ReviewCheckpoint = {
-    findings, nextFinding,
-    calls: [...(checkpoint?.calls ?? []), { usage: result.usage, searchAttributions: result.searchAttributions }],
-  };
-  await finishJobStep(job, { status: completed ? 'succeeded' : 'queued', checkpoint: nextCheckpoint,
-    findings: completed ? findings : [] });
+  await finishJobStep(job, { status: checkpoint.nextPhase === 'done' ? 'succeeded' : 'queued', checkpoint,
+    findings: phase === 'claims' ? [] : result.findings });
 }
 
 export async function runNext(): Promise<{ processed: boolean }> {
@@ -92,13 +126,10 @@ export async function runNext(): Promise<{ processed: boolean }> {
     // Compatibility when the app updates before the schema (or a legacy lease is served).
     else if (job.kind === 'translation') await finishJobStep(job, { status: 'failed', errorCode: 'ARTICLE_TRANSLATION_RETIRED' });
     else if (job.kind === 'content_translation') await finishJobStep(job, { status: 'failed', errorCode: 'CONTENT_TRANSLATION_RETIRED' });
-    else if (job.kind === 'adaptation_linkedin' || job.kind === 'adaptation_substack') await runAdaptationJob(job, await getJobRevision(job));
-    else if (job.kind === 'linkedin_publish') await sendLinkedIn(job.id, job.leaseToken);
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
-    if (job.kind === 'linkedin_publish' && message !== 'STALE_LEASE') throw error;
     if (message !== 'STALE_LEASE') {
-      const code = ['BUDGET_EXCEEDED', 'NOT_FOUND', 'STALE_CHANNEL_VERSION'].includes(message) ? message : 'WORKER_STEP_FAILED';
+      const code = ['BUDGET_EXCEEDED', 'NOT_FOUND'].includes(message) ? message : 'WORKER_STEP_FAILED';
       try {
         await finishJobStep(job, { status: 'failed', errorCode: code });
       } catch (finishError) {

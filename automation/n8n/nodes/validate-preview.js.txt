@@ -1,0 +1,25 @@
+const r = $input.first().json;
+const work = $('Gemini request').first().json.work;
+const ev = work.event;
+let preview = null;
+try {
+  const first = r.body?.candidates?.[0];
+  const chunks = first?.content?.parts?.filter(p => !p.thought);
+  const output = first?.finishReason === 'STOP' && chunks?.length === 1 && typeof chunks[0].text === 'string' &&
+    chunks[0].text.length <= 4096 && JSON.parse(chunks[0].text);
+  const clean = (s) => {
+    if (typeof s !== 'string' || !s.trim() || !s.isWellFormed()) return false;
+    const t = s.normalize('NFKC');
+    return !/[\p{C}\r\n#@]/u.test(t) &&
+      !/(?:https?\b|www\b|:\/\/|[\p{L}\p{N}][.\u3002\uff61][\p{L}\p{N}])/iu.test(t);
+  };
+  if (r.statusCode === 200 && output && Object.keys(output).length === 2 && clean(output.summary) && clean(output.hook)) {
+    const summary = output.summary.trim().normalize('NFC');
+    const hook = output.hook.trim().normalize('NFC');
+    if ([...summary,...hook].length <= 120) {
+      preview = {eventId:ev.eventId,channel:'x',locale:ev.locale,summary,hook,canonicalUrl:ev.canonicalUrl,
+        imageUrl:null,text:summary+'\n'+hook+'\n'+ev.canonicalUrl};
+    }
+  }
+} catch { /* invalid provider output, eligible for bounded retry */ }
+return [{json:{eventId:ev.eventId,lease:work.lease,decision:preview ? 'ok' : 'retry',preview}}];

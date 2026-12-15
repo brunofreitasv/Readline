@@ -33,8 +33,5 @@ for (const path of ['/studio', '/studio/settings', '/studio/resume', '/studio/me
     await expect(signOut).toHaveCount(0);
     await page.goto(path);
     await expect(page).toHaveURL(/\/login$/);
-    const exported = await context.request.get('/api/exports/00000000-0000-4000-8000-000000000004', { maxRedirects: 0 });
-    expect(exported.status()).toBe(307);
-    expect(exported.headers().location).toBe('/login');
   });
 }

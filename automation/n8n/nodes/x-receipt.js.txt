@@ -1,0 +1,7 @@
+const r = $input.first().json;
+const work = $('Arm single send').first().json.work;
+const id = r.body?.data?.id;
+const status = r.statusCode;
+const posted = status === 201 && !r.error && !r.body?.errors?.length && typeof id === 'string' && /^[0-9]{1,32}$/.test(id);
+const definitiveRejection = [400,401,403,404,422,429].includes(status);
+return [{json:{...work, outcome:posted ? 'posted' : definitiveRejection ? 'failed' : 'uncertain',receipt:posted ? id : null}}];

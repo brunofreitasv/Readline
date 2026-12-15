@@ -34,7 +34,7 @@ for (const locale of ['pt', 'en'] as const) {
       expect((await page.request.get(publicPath + slug)).status()).toBe(404);
       const translation = page.getByRole('button', { name: /Gerar versão em|Atualizar versão em|Cancelar tradução|Retirar versão em/ });
       await expect(translation).toHaveCount(0);
-      const publish = page.getByRole('button', { name: 'Publicar original', exact: true });
+      const publish = page.getByRole('button', { name: 'Publicar', exact: true });
       await expect(publish).toBeEnabled();
       await publish.click();
       await expect(page.getByRole('status').filter({ hasText: 'Publicado no blog.' })).toBeVisible();
@@ -42,11 +42,10 @@ for (const locale of ['pt', 'en'] as const) {
       const { data: live, error } = await admin.from('publications').select('locale,revision_id,body').eq('article_id', articleId);
       if (error) throw error;
       expect(live).toEqual([{ locale, revision_id: expect.any(String), body: liveBody }]);
-      await expect(page.getByRole('link', { name: 'Preparar LinkedIn e Substack' })).toHaveAttribute('href', `/studio/distribution/${live![0].revision_id}`);
       expect((await page.request.get(alternatePath + slug)).status()).toBe(404);
       await expect(translation).toHaveCount(0);
       await expect(page.getByRole('heading', { name: /Versão em (inglês|português)/ })).toHaveCount(0);
-      await expect(page.getByRole('heading', { name: 'Revisão fundamentada' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Revisar artigo' })).toBeVisible();
       await page.reload();
       await expect(translation).toHaveCount(0);
       await expect(markdown).toHaveValue(liveBody);
