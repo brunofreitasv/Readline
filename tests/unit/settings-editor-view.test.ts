@@ -2,10 +2,15 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { SettingsSectionForm } from '@/features/settings/section-form';
-import { SettingsHistory } from '@/features/settings/settings-history';
+import SettingsPage from '@/app/studio/settings/page';
 import { SettingsViews } from '@/features/settings/settings-views';
 import { settingsSaveSchema, type SettingsDraft } from '@/features/settings/draft-schema';
 vi.mock('@/features/settings/draft-actions', () => ({ saveSettingsSection: vi.fn() }));
+const mocks = vi.hoisted(() => ({ getSettingsDraft: vi.fn(), getSettingsRecovery: vi.fn() }));
+vi.mock('@/features/auth/owner', () => ({ requireOwner: async () => ({ id: 'owner' }) }));
+vi.mock('@/features/ai/budget', () => ({ readAiConfig: () => null }));
+vi.mock('@/features/settings/service', () => ({ getMonthlyUsage: async () => 0 }));
+vi.mock('@/features/settings/draft-service', () => mocks);
 const initial: SettingsDraft<'profile'> = {
   section: 'profile', revision: 1, sourceLocale: 'pt', isPublished: false,
   content: { title: 'Novo perfil', bio: 'Texto' },
@@ -41,15 +46,19 @@ describe('settings editor presentation', () => {
     expect(html).not.toContain('Old text');
     expect(html).not.toMatch(/Tradução|Preparar publicação|Revisão|Histórico/);
   });
-  it('does not label older or reconstructed settings records as a private draft', () => {
-    const html = renderToStaticMarkup(createElement(SettingsHistory, {
-      recovery: { legacyPublished: null, legacyDraft: { localized: { en: { slogan: 'Old public slogan' } } }, history: [] },
-    }));
-    expect(html).toContain('<details');
-    expect(html).not.toMatch(/<details[^>]*open/);
-    expect(html).toContain('Registro legado');
-    expect(html).toContain('Old public slogan');
-    expect(html).not.toMatch(/rascunho/i);
-    expect(html).not.toContain('<form');
+  it('renders both editable settings sections without loading or showing historical records', async () => {
+    mocks.getSettingsDraft.mockImplementation(async (section) => section === 'profile' ? initial : {
+      section: 'identity', revision: 1, sourceLocale: 'pt', isPublished: true,
+      content: { slogan: 'Current slogan' }, shared: { site_title: 'Readline', browser_title: 'Blog' },
+    });
+    mocks.getSettingsRecovery.mockResolvedValue({
+      legacyPublished: { en: { bio: 'Old public text' } },
+      legacyDraft: { localized: { en: { slogan: 'Old public slogan' } } }, history: [],
+    });
+    const html = renderToStaticMarkup(await SettingsPage());
+    expect(html).toContain('Novo perfil');
+    expect(html).toContain('Current slogan');
+    expect(html).not.toMatch(/Histórico somente para consulta|Registro legado|Textos publicados antes da versão única|Old public/);
+    expect(mocks.getSettingsRecovery).not.toHaveBeenCalled();
   });
 });

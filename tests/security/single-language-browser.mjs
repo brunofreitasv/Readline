@@ -47,6 +47,8 @@ await runWithFixtureApp(async (app) => {
     await page.getByRole('button', { name: 'Entrar com Google' }).click();
     await expect(page).toHaveURL(appOrigin + '/studio');
     await page.goto(appOrigin + '/studio/settings');
+    await expect(page.getByText('Histórico somente para consulta', { exact: true })).toHaveCount(0);
+    await expect(page.locator('main pre')).toHaveCount(0);
     const profile = page.getByRole('region', { name: 'Perfil público' });
     await expect(profile.getByRole('textbox', { name: 'Nome' })).toHaveValue('Perfil público de teste');
     await expect(profile.getByRole('combobox')).toHaveCount(0);
@@ -88,6 +90,8 @@ await runWithFixtureApp(async (app) => {
     await screenshot(page, 'settings-identity-mobile-dark.png');
 
     await page.goto(appOrigin + '/studio/resume');
+    await expect(page.getByText('Conteúdo anterior (privado)', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Traduções antigas do currículo (privado)', { exact: true })).toHaveCount(0);
     const cv = page.getByRole('textbox', { name: 'Resumo profissional' });
     await expect(cv).toHaveValue('Original English CV');
     await expect(page.getByRole('combobox')).toHaveCount(0);

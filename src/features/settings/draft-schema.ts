@@ -42,10 +42,3 @@ export const settingsSaveSchema = z.discriminatedUnion('section', [
   z.strictObject({ ...saveFields, section: z.literal('identity'), content: identityLocalInput, shared: identityShared }),
 ]);
 export type SettingsSave = z.input<typeof settingsSaveSchema>;
-
-export const settingsRecoverySchema = z.strictObject({
-  legacyPublished: z.json(),
-  legacyDraft: z.json(),
-  history: z.array(z.json()),
-});
-export type SettingsRecovery = z.infer<typeof settingsRecoverySchema>;

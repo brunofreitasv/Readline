@@ -4,11 +4,9 @@ import { useCallback, useEffect, useRef, useState, useTransition } from 'react';
 import type { Locale } from '@/features/articles/types';
 import { updateResume } from './actions';
 import { reconcileResumeWithdrawal } from './editor-state';
-import { localizedDraftSchema, localizedPublishSchema, resumeLimits, type LocalizedResume, type ResumeCommand } from './schema';
-import { ResumeContent } from './resume-content';
+import { localizedPublishSchema, resumeLimits, type LocalizedResume, type ResumeCommand } from './schema';
 import type { ResumeStudioState } from './service';
 
-const languages = ['pt', 'en'] as const;
 const names = { pt: 'Português', en: 'Inglês' };
 const contentLanguages = { pt: 'pt-BR', en: 'en-US' };
 
@@ -119,13 +117,6 @@ function hasText(value: LocalizedResume) {
   return Boolean(value.summary || value.experience.length || value.education.length || value.skills.length);
 }
 
-function ArchiveContent({ locale, content }: { locale: Locale; content: unknown }) {
-  return <div lang={contentLanguages[locale]}>{localizedDraftSchema.safeParse(content).success
-    ? <ResumeContent content={content as LocalizedResume} locale={locale} />
-    : <pre className="studio-archive-text">{JSON.stringify(content, null, 2)}</pre>}
-  </div>;
-}
-
 type Confirmation = { action: 'discard' | 'withdraw' };
 
 export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
@@ -205,12 +196,6 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
   const confirmText = confirmation?.action === 'discard'
     ? 'Descartar o rascunho atual? A versão publicada não muda.'
     : 'Retirar o currículo do site? Seu rascunho não muda.';
-  const legacyLocales = languages.filter((locale) => {
-    const content = state.legacyDrafts?.[locale];
-    const parsed = localizedDraftSchema.safeParse(content);
-    return content !== undefined && (parsed.success ? hasText(parsed.data) : content !== null);
-  });
-
   return <div className="studio-panel studio-flow studio-edit-workspace">
     <div className="studio-edit-status">
       {live ? <p className="studio-resume-status studio-feedback">Publicado em <time className="studio-meta" dateTime={live.publishedAt}>
@@ -265,27 +250,5 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
       </div>
     </div>}
 
-    {(state.release || legacyLocales.length > 0 || state.history.length > 0) && <details className="studio-edit-details">
-      <summary>Conteúdo anterior (privado)</summary>
-      <p className="studio-feedback">As versões abaixo estão disponíveis apenas no estúdio para consulta e cópia.</p>
-      {state.release && <details className="studio-inset">
-        <summary>{state.release.withdrawnAt ? 'Versão retirada do site' : 'Versão publicada no site'}</summary>
-        {languages.map((locale) => {
-          const content = state.release?.content[locale];
-          return content && <section key={locale} lang={contentLanguages[locale]}>
-            <h3>{names[locale]}</h3>
-            <ResumeContent content={content} locale={locale} />
-          </section>;
-        })}
-      </details>}
-      {legacyLocales.map((locale) => <details className="studio-inset" key={locale}>
-        <summary>Rascunho antigo · {names[locale]}</summary>
-        <ArchiveContent locale={locale} content={state.legacyDrafts?.[locale]} />
-      </details>)}
-      {state.history.map((entry) => <details className="studio-inset" key={entry.id}>
-        <summary>{names[entry.locale]} · {new Date(entry.createdAt).toLocaleString('pt-BR', { timeZone: 'UTC' })} (UTC)</summary>
-        <ArchiveContent locale={entry.locale} content={entry.content} />
-      </details>)}
-    </details>}
   </div>;
 }

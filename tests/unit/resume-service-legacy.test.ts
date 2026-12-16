@@ -20,7 +20,7 @@ const pt = {
 const en = { ...pt, summary: 'Historic résumé' };
 const publishedAt = '2026-12-01T00:00:00Z';
 
-test('Studio loads legacy optional blank education dates without modifying draft, history, or release bytes', async () => {
+test('Studio preserves exact draft bytes and exposes only publication metadata, not historical payloads', async () => {
   const snapshot = {
     content: pt, sourceLocale: 'pt', revision: 4,
     release: { canonicalOnly: false, sourceLocale: 'pt', publishedAt, withdrawnAt: null, revision: 3, content: { pt, en } },
@@ -28,7 +28,11 @@ test('Studio loads legacy optional blank education dates without modifying draft
     history: [{ id: '00000000-0000-4000-8000-000000000001', locale: 'en', content: en, createdAt: publishedAt }],
   };
   mock.rpc.mockResolvedValueOnce({ data: snapshot, error: null });
-  expect(await getResumeStudio()).toEqual(snapshot);
+  const release = { canonicalOnly: false, sourceLocale: 'pt', publishedAt, withdrawnAt: null, revision: 3 };
+  expect(await getResumeStudio()).toEqual({
+    content: pt, sourceLocale: 'pt', revision: 4, release,
+  });
+  expect(snapshot.legacyDrafts).toEqual({ pt, en });
 });
 
 test('public reader renders both historic and single-language release snapshots without a blank date', async () => {
