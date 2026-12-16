@@ -122,37 +122,3 @@ export async function unpublish(owner: Owner, articleId: string, locale: Locale)
   const { error } = await supabase.rpc('unpublish_article', { p_article_id: articleId, p_locale: locale });
   if (error) raise(error);
 }
-
-export type PublicationDeliveryStatus = {
-  eventId: string;
-  revisionId: string;
-  status: 'pending' | 'accepted' | 'failed';
-};
-
-async function clientForPublicationOwner(owner: Owner, id: string) {
-  if (typeof id !== 'string' || !UUID.test(id)) throw new PublicationError('NOT_FOUND');
-  const supabase = await createClient();
-  const { data } = await supabase.auth.getUser();
-  if (data.user?.id !== owner.id) throw new PublicationError('UNAUTHORIZED');
-  return supabase;
-}
-
-export async function readPublicationDelivery(owner: Owner, articleId: string): Promise<PublicationDeliveryStatus | null> {
-  const supabase = await clientForPublicationOwner(owner, articleId);
-  const { data, error } = await supabase.rpc('owner_publication_outbox_status', { p_article_id: articleId });
-  if (error) raise(error);
-  if (data === null) return null;
-  if (typeof data?.eventId !== 'string' || !UUID.test(data.eventId)
-    || typeof data.revisionId !== 'string' || !UUID.test(data.revisionId)
-    || (data.status !== 'pending' && data.status !== 'accepted' && data.status !== 'failed')) {
-    throw new PublicationError('DELIVERY_STATUS_FAILED');
-  }
-  return { eventId: data.eventId, revisionId: data.revisionId, status: data.status };
-}
-
-export async function retryPublicationDelivery(owner: Owner, eventId: string): Promise<void> {
-  const supabase = await clientForPublicationOwner(owner, eventId);
-  const { data, error } = await supabase.rpc('retry_publication_event', { p_event_id: eventId });
-  if (error) raise(error);
-  if (data !== true) throw new PublicationError('DELIVERY_NOT_RETRYABLE');
-}

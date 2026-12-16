@@ -1,3 +1,4 @@
+import { seedBufferUpgrade, checkBufferDistribution } from './buffer-distribution.mjs';
 import { checkDistributionRetirement, seedLegacyDistribution } from './distribution-retirement.mjs';
 import { checkPublicationOutbox } from './publication-outbox.mjs';
 import { checkEditorialReviewV2 } from './editorial-review-v2.mjs';
@@ -61,7 +62,7 @@ async function applyMigrations(db, files) {
   for (const file of files) {
     try {
       const sql = readFileSync('supabase/migrations/' + file, 'utf8');
-      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql'].includes(file)) {
+      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql', '0029_buffer_distribution.sql'].includes(file)) {
         for (const statement of splitResumeMigration(sql)) await db.exec(statement);
       } else {
         await db.exec(sql);
@@ -369,4 +370,17 @@ try {
   console.log('PASS: old provider/lease protections, active queue retirement, continued review claiming and 0028 upgrade');
 } finally {
   await distributionDb.close();
+}
+
+const bufferDb = new PGlite();
+try {
+  await initializeDb(bufferDb);
+  await applyMigrations(bufferDb, allMigrations.filter(name => name.slice(0, 4) < '0029'));
+  const legacy = await seedBufferUpgrade(bufferDb, owner);
+  const migration = '0029_buffer_distribution.sql';
+  await applyMigrations(bufferDb, [migration]);
+  await checkBufferDistribution(bufferDb, { owner, other, legacy });
+  console.log('PASS: Buffer forward upgrade, exact event-scoped approval, one-time arm, state and role boundaries');
+} finally {
+  await bufferDb.close();
 }

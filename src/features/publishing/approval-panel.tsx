@@ -1,10 +1,11 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { ReviewPhaseStatus } from '@/features/ai/contracts';
 import { editorialSnapshotKey } from '@/features/ai/editorial-snapshot';
-import { approveAndPublishAction, publicationOutboxStatusAction, retryPublicationOutboxAction, unpublishAction } from '@/features/publishing/actions';
-import type { PublicationDeliveryStatus, PublicationPreview } from '@/features/publishing/service';
+import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
+import { ArticleDistributionPanel } from '@/features/distribution/article-panel';
+import type { PublicationPreview } from '@/features/publishing/service';
 
 export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, factualStatus, onPublicationChange, onFindingsChange }: {
   preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; factualStatus?: ReviewPhaseStatus;
@@ -14,38 +15,10 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   const [ack, setAck] = useState<{ token: string; ids: string[] }>({ token, ids: [] });
   const acknowledged = ack.token === token ? ack.ids : [];
   const [message, setMessage] = useState('');
-  const [delivery, setDelivery] = useState<PublicationDeliveryStatus | null>(null);
-  const [deliveryError, setDeliveryError] = useState('');
-  const [operation, setOperation] = useState<'publish' | 'withdraw' | 'retry' | null>(null);
-  const request = useRef(0);
+  const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
   const publishedRevision = preview.publishedRevisionId;
   const hasLive = publishedRevision || preview.hasHistoricalPublication || preview.publicationSourceConflict;
   const allAcknowledged = preview.findings.every((finding) => acknowledged.includes(finding.id));
-  const readDelivery = useCallback(async () => {
-    const version = ++request.current;
-    try {
-      const result = await publicationOutboxStatusAction(preview.articleId);
-      if (version !== request.current) return;
-      if (!result.ok) throw new Error();
-      setDelivery(result.delivery);
-      setDeliveryError('');
-    } catch {
-      if (version !== request.current) return;
-      setDelivery(null);
-      setDeliveryError('Não foi possível consultar a entrega.');
-    }
-  }, [preview.articleId]);
-
-  useEffect(() => {
-    if (!publishedRevision) return;
-    const timer = window.setTimeout(() => void readDelivery(), 0);
-    return () => window.clearTimeout(timer);
-  }, [publishedRevision, readDelivery]);
-  useEffect(() => {
-    if (!publishedRevision || delivery?.revisionId !== publishedRevision || delivery?.status !== 'pending') return;
-    const timer = window.setInterval(() => void readDelivery(), 8000);
-    return () => window.clearInterval(timer);
-  }, [publishedRevision, delivery?.revisionId, delivery?.status, readDelivery]);
 
   async function publish() {
     setOperation('publish');
@@ -92,18 +65,6 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
     }
   }
 
-  async function retry(eventId: string) {
-    setOperation('retry');
-    setMessage('');
-    try {
-      const result = await retryPublicationOutboxAction(eventId);
-      setMessage(result.ok ? 'Entrega colocada na fila novamente.' : 'Esta entrega não está disponível para nova tentativa.');
-      await readDelivery();
-    } catch {
-      setMessage('Não foi possível colocar a entrega na fila.');
-    } finally { setOperation(null); }
-  }
-
   const articlePath = `/${preview.locale}/${preview.locale === 'pt' ? 'artigos' : 'articles'}`;
   const changing = publishedRevision !== preview.id;
   return (
@@ -133,7 +94,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
         </fieldset>
       )}
       {publishedRevision && <p className="studio-meta">{!changing
-        ? `Publicado · ${preview.locale.toUpperCase()}` : 'Uma revisão anterior está publicada.'}</p>}
+        ? `Publicado no blog · ${preview.locale.toUpperCase()}` : 'Uma revisão anterior está publicada no blog.'}</p>}
       {preview.publicationSourceConflict && <p className="studio-feedback" role="status">As edições no blog não correspondem ao idioma do original atual. Retire o artigo e todas as versões publicadas antes de publicar o original deste editor.</p>}
       <div className="studio-actions studio-panel-divider">
         {changing && <button className="studio-button studio-button--primary" type="button"
@@ -145,16 +106,9 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
         {hasLive && <button className="studio-button studio-button--danger" type="button" disabled={operation !== null || publishDisabled}
           onClick={() => void withdraw()}>Retirar do blog</button>}
       </div>
-      {publishedRevision && delivery?.revisionId === publishedRevision && <div className="studio-actions">
-        <p className="studio-meta" role="status">Entrega do evento: {delivery.status === 'pending' ? 'pendente' : delivery.status === 'failed'
-          ? 'falhou' : 'aceita pelo serviço de distribuição. Isso não confirma uma publicação externa.'}</p>
-        {delivery.status === 'failed' && <button className="studio-button" type="button" disabled={operation !== null}
-          onClick={() => void retry(delivery.eventId)}>Tentar entrega novamente</button>}
-      </div>}
-      {publishedRevision && deliveryError && <div className="studio-actions">
-        <p className="studio-meta" role="status">{deliveryError}</p>
-        <button className="studio-button" type="button" onClick={() => void readDelivery()}>Consultar entrega novamente</button>
-      </div>}
+      {(publishedRevision || preview.wasPublished || preview.hasHistoricalPublication) &&
+        <ArticleDistributionPanel key={JSON.stringify([preview.articleId, preview.lifecycleToken])}
+          articleId={preview.articleId} published={Boolean(publishedRevision)} />}
       {message && <p className="studio-feedback" role="status">{message}</p>}
     </section>
   );

@@ -16,6 +16,21 @@ describe('worker queue fairness', () => {
   beforeEach(() => { vi.resetAllMocks(); vi.stubEnv('WORKER_SECRET', secret); });
   afterEach(() => vi.unstubAllEnvs());
 
+  it('denies unauthenticated ticks before either worker reads any jobs', async () => {
+    const response = await POST(new Request('http://localhost/api/internal/worker', { method: 'POST' }));
+    expect(response.status).toBe(401);
+    expect(runNext).not.toHaveBeenCalled();
+    expect(runPublicationOutbox).not.toHaveBeenCalled();
+  });
+
+  it('returns a normal idle response when both queues have no work', async () => {
+    vi.mocked(runNext).mockResolvedValueOnce({ processed: false });
+    vi.mocked(runPublicationOutbox).mockResolvedValueOnce({ processed: false });
+    const response = await POST(request());
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ processed: false });
+  });
+
   it.each([
     { blocked: 'review', slow: runNext, other: runPublicationOutbox },
     { blocked: 'outbox', slow: runPublicationOutbox, other: runNext },

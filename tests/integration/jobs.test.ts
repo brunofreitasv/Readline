@@ -42,16 +42,22 @@ describe('job concurrency (local Supabase)', () => {
     return job.data.lease_token as string;
   }
 
-  it('lease_fences_old_worker', async () => {
-    const expired = await lease();
-    const result = await admin.from('jobs').update({ lease_until: '2000-01-01T00:00:00Z' }).eq('id', jobId);
-    expect(result.error).toBeNull();
+  it('a new lease on a requeued job fences the preceding worker token', async () => {
+    const previous = await lease();
+    const requeued = await admin.rpc('finish_job_step', {
+      p_job_id: jobId, p_lease_token: previous, p_status: 'queued', p_checkpoint: {},
+    });
+    expect(requeued.error).toBeNull();
     const active = await lease();
-    expect(active).not.toBe(expired);
+    expect(active).not.toBe(previous);
     const staleUpdate = await admin.rpc('finish_job_step', {
-      p_job_id: jobId, p_lease_token: expired, p_status: 'succeeded', p_checkpoint: {},
+      p_job_id: jobId, p_lease_token: previous, p_status: 'succeeded', p_checkpoint: {},
     });
     expect(staleUpdate.error?.message).toBe('STALE_LEASE');
+    const completed = await admin.rpc('finish_job_step', {
+      p_job_id: jobId, p_lease_token: active, p_status: 'succeeded', p_checkpoint: {},
+    });
+    expect(completed.error).toBeNull();
   });
 
   it('budget_reservation_is_atomic', async () => {

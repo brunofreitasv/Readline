@@ -1,0 +1,268 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
+import { ApiError } from '@google/genai';
+import { buildChannelCopy, runNextDistributionPreview } from '@/features/distribution/preview';
+import type { PublicationEvent } from '@/features/distribution/event-schema';
+import type { SelectedChannel } from '@/features/distribution/types';
+
+const fake = vi.hoisted(() => ({ rpc: vi.fn(), generate: vi.fn() }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: fake.rpc }) }));
+vi.mock('@google/genai', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@google/genai')>()),
+  GoogleGenAI: class { models = { generateContent: fake.generate }; },
+}));
+
+const event: PublicationEvent = {
+  schemaVersion: 1, eventId: '63d4f984-465f-46d2-ac07-8326306f4fa3', eventType: 'article.published',
+  articleId: 'fd2416a2-f7d0-45c4-b322-779361fa916e', publicationId: '9f454ca2-412a-475e-9634-bdb1265df64f',
+  revisionId: '980fa999-c161-43a1-8fa9-c20f33260c21', publicationVersion: 1,
+  publishedAt: '2026-12-15T01:02:03+00:00', contentHash: 'a'.repeat(64), locale: 'pt', title: 'Public title',
+  bodyMarkdown: 'Public body', tags: ['public tag'], canonicalUrl: 'https://blog.example.org/pt/artigos/publico', imageUrl: null,
+};
+const x: SelectedChannel = { channelId: 'x', service: 'twitter', mode: 'draft', generation: 2, accountId: 'account', organizationId: 'org' };
+const li: SelectedChannel = { ...x, channelId: 'li', service: 'linkedin' };
+const goodCopy = [{ channelId: 'li', summary: 'LinkedIn summary', hook: 'LinkedIn hook' }, { channelId: 'x', summary: 'X summary', hook: 'X hook' }];
+const job = { id: 'job', owner_id: 'owner', revision_id: event.revisionId, publication_event_id: event.eventId, status: 'running',
+  lease_token: 'lease', kind: 'distribution_preview', attempts: 1, payload: {}, checkpoint: {} };
+const claimed = { job, event: { ...event, canonicalUrl: undefined }, slug: 'publico', channels: [x, li] };
+const usageMetadata = { promptTokenCount: 10, candidatesTokenCount: 6, thoughtsTokenCount: 1 };
+const rpcCalls = () => fake.rpc.mock.calls.map(call => call[0]);
+const finish = () => fake.rpc.mock.calls.find(call => call[0] === 'finish_buffer_preview')?.[1];
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  vi.stubEnv('SITE_URL', 'https://blog.example.org');
+  vi.stubEnv('BUFFER_API_KEY', 'fake-buffer-key');
+  vi.stubEnv('GEMINI_API_KEY', 'fake-gemini-key');
+  vi.stubEnv('GEMINI_MODEL', 'gemini-3-flash');
+  vi.stubEnv('AI_MONTHLY_BUDGET_MICROUSD', '1000000');
+  vi.stubEnv('AI_INPUT_MICROUSD_PER_MILLION', '1000000');
+  vi.stubEnv('AI_OUTPUT_MICROUSD_PER_MILLION', '1000000');
+  fake.rpc.mockImplementation(async (name: string) => ({
+    data: ({ claim_buffer_preview: claimed, buffer_preview_is_current: true, reserve_ai_usage: 'reservation',
+      finish_buffer_preview: true } as Record<string, unknown>)[name],
+    error: null,
+  }));
+  fake.generate.mockResolvedValue({ text: JSON.stringify(goodCopy), usageMetadata });
+});
+afterEach(() => { vi.unstubAllEnvs(); });
+
+it('appends only one canonical URL and computes the PostgreSQL-compatible immutable hash', () => {
+  const copy = buildChannelCopy(event, x, ' Um resumo é útil. ', ' Hook 🧪 ');
+  expect(copy.text).toBe('Hook 🧪\n\nUm resumo é útil.\n\n' + event.canonicalUrl);
+  expect(copy.previewHash).toBe(createHash('sha256').update(JSON.stringify([
+    'readline-buffer-v1', event.eventId, 'account', 'org', 'x', 'twitter', '2', 'draft', copy.text,
+  ])).digest('hex'));
+  for (const c of [{ ...x, channelId: 'x2' }, { ...x, accountId: 'a2' }, { ...x, organizationId: 'o2' },
+    { ...x, mode: 'live' as const }, { ...x, generation: 3 }, { ...x, service: 'substack' as const }]) {
+    expect(buildChannelCopy(event, c, copy.summary, copy.hook).previewHash).not.toBe(copy.previewHash);
+  }
+  expect(buildChannelCopy({ ...event, eventId: '68b8980c-508d-4bc2-b8f4-26d04c35fbbd' }, x, copy.summary, copy.hook).previewHash).not.toBe(copy.previewHash);
+  expect(buildChannelCopy(event, x, 'Outro resumo.', copy.hook).previewHash).not.toBe(copy.previewHash);
+});
+
+it.each(['https://evil.test', 'evil.test/path', 'mailto:somebody', 'www．evil．test', '[link](/other)', '@person', '＃hashtag', '192.0.2.1'])(
+  'rejects prohibited generated content %s', (text) => {
+    expect(() => buildChannelCopy(event, x, 'Safe', text)).toThrow('INVALID_PREVIEW');
+  },
+);
+
+it('counts Unicode code points, including separators, within conservative channel caps', () => {
+  expect(() => buildChannelCopy(event, x, '漢'.repeat(117), 'É')).not.toThrow();
+  expect(() => buildChannelCopy(event, x, '漢'.repeat(118), 'É')).toThrow('INVALID_PREVIEW');
+  for (const service of ['linkedin', 'substack'] as const) {
+    expect(() => buildChannelCopy(event, { ...li, service }, '🧪'.repeat(997), 'É')).not.toThrow();
+    expect(() => buildChannelCopy(event, { ...li, service }, '🧪'.repeat(998), 'É')).toThrow('INVALID_PREVIEW');
+  }
+});
+
+it('passes only the immutable published content and channel instructions to Gemini, meters before calling and settles before saving', async () => {
+  await expect(runNextDistributionPreview('draft')).resolves.toEqual({ processed: true });
+  const [request] = fake.generate.mock.calls[0];
+  expect(JSON.parse(request.contents)).toEqual({
+    title: event.title, bodyMarkdown: event.bodyMarkdown, tags: event.tags, locale: 'pt',
+    channels: [{ channelId: 'x', service: 'twitter', maxCopyCodePoints: 120 }, { channelId: 'li', service: 'linkedin', maxCopyCodePoints: 1000 }],
+  });
+  expect(request.config.systemInstruction).toContain('Brazilian Portuguese');
+  expect(request.config.responseJsonSchema.items.properties.channelId.enum).toEqual(['x', 'li']);
+  expect(request.config.tools).toBeUndefined();
+  expect(fake.rpc.mock.invocationCallOrder[rpcCalls().indexOf('reserve_ai_usage')]).toBeLessThan(fake.generate.mock.invocationCallOrder[0]);
+  expect(fake.rpc.mock.calls.find(call => call[0] === 'reserve_ai_usage')?.[1]).toMatchObject({ p_job_id: 'job', p_attempt_key: 'lease:distribution:preview' });
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_metered_ai_usage', {
+    p_reservation_id: 'reservation', p_actual_microusd: '17', p_input_tokens: 10, p_output_tokens: 7, p_search_requests: 0,
+  }]);
+  expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null,
+    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\n' + event.canonicalUrl, previewHash: expect.any(String) },
+      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\n' + event.canonicalUrl, previewHash: expect.any(String) }] });
+});
+
+it('builds English instructions and an event-bound English link on an updated release', async () => {
+  fake.rpc.mockImplementation(async (name: string) => ({ data: name === 'claim_buffer_preview'
+    ? { ...claimed, event: { ...claimed.event, locale: 'en', eventType: 'article.updated' } }
+    : name === 'reserve_ai_usage' ? 'reservation' : true, error: null }));
+  await runNextDistributionPreview('draft');
+  expect(fake.generate.mock.calls[0][0].config.systemInstruction).toContain('English');
+  expect(finish().p_copies[0].text).toContain('/en/articles/publico');
+});
+
+it.each([
+  '{', JSON.stringify([]), JSON.stringify([goodCopy[0], goodCopy[0]]),
+  JSON.stringify([goodCopy[0], { ...goodCopy[1], channelId: 'third' }]),
+  JSON.stringify([...goodCopy, goodCopy[0]]),
+  JSON.stringify([goodCopy[0], { ...goodCopy[1], summary: 42 }]),
+  JSON.stringify([goodCopy[0], { ...goodCopy[1], extra: 'unexpected' }]),
+  JSON.stringify([goodCopy[0], { ...goodCopy[1], summary: 'https://evil.test' }]),
+])('settles metered invalid output and stores no copy: %s', async (text) => {
+  fake.generate.mockResolvedValue({ text, usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(rpcCalls()).toContain('settle_metered_ai_usage');
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW', p_retry: false });
+});
+
+it('never claims or spends when no Buffer key is configured', async () => {
+  vi.stubEnv('BUFFER_API_KEY', ' ');
+  await expect(runNextDistributionPreview('draft')).resolves.toEqual({ processed: false });
+  expect(fake.rpc).not.toHaveBeenCalled();
+  expect(fake.generate).not.toHaveBeenCalled();
+});
+
+it.each(['missing lease', 'no destination', 'stale lease', 'wrong mode', 'no Gemini key', 'untrusted canonical origin', 'budget exhausted'])(
+  'never calls Gemini for %s', async (condition) => {
+    if (condition === 'no Gemini key') vi.stubEnv('GEMINI_API_KEY', '');
+    if (condition === 'untrusted canonical origin') vi.stubEnv('SITE_URL', 'https://user@blog.example.org');
+    fake.rpc.mockImplementation(async (name: string) => {
+      if (name === 'claim_buffer_preview') return { error: null, data: condition === 'missing lease' ? null
+        : condition === 'no destination' ? { ...claimed, channels: [] } : claimed };
+      if (name === 'reserve_ai_usage' && condition === 'budget exhausted') return { data: null, error: { message: 'BUDGET_EXCEEDED' } };
+      return { error: null, data: name === 'buffer_preview_is_current' && condition === 'stale lease' ? false : true };
+    });
+    await runNextDistributionPreview(condition === 'wrong mode' ? 'live' : 'draft');
+    expect(fake.generate).not.toHaveBeenCalled();
+    if (condition !== 'budget exhausted') expect(rpcCalls()).not.toContain('reserve_ai_usage');
+    if (condition === 'budget exhausted') expect(finish()).toMatchObject({ p_error_code: 'BUDGET_EXCEEDED', p_retry: false });
+  },
+);
+
+it('rechecks eligibility after reserving and settles zero if the event went stale before the model call', async () => {
+  fake.rpc.mockResolvedValueOnce({ data: claimed, error: null })
+    .mockResolvedValueOnce({ data: true, error: null })
+    .mockResolvedValueOnce({ data: 'reservation', error: null })
+    .mockResolvedValueOnce({ data: false, error: null });
+  await runNextDistributionPreview('draft');
+  expect(fake.generate).not.toHaveBeenCalled();
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_ai_usage', { p_reservation_id: 'reservation', p_actual_microusd: '0' }]);
+});
+
+it.each([1, 3])('encumbers unknown transient usage, retrying only within the bounded attempt limit (%i)', async (attempts) => {
+  fake.rpc.mockResolvedValueOnce({ data: { ...claimed, job: { ...job, attempts } }, error: null });
+  fake.generate.mockRejectedValue(Object.assign(new Error('untrusted provider details'), { status: 503 }));
+  await runNextDistributionPreview('draft');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_ai_usage', { p_reservation_id: 'reservation', p_actual_microusd: null }]);
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'PREVIEW_FAILED', p_retry: attempts < 3 });
+});
+
+it('holds the estimate rather than recording zero spend if provider metadata omits token counts', async () => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify(goodCopy), usageMetadata: {} });
+  await runNextDistributionPreview('draft');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_ai_usage', { p_reservation_id: 'reservation', p_actual_microusd: null }]);
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'PREVIEW_FAILED' });
+});
+
+it('rejects identical text suggested for different services', async () => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify([goodCopy[0], { ...goodCopy[0], channelId: 'x' }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW' });
+});
+
+it('does not accept a valid snapshot if the claim binds another event from the same revision', async () => {
+  fake.rpc.mockResolvedValueOnce({ data: { ...claimed,
+    job: { ...job, publication_event_id: '2b408d98-ff16-4e16-835c-a35f01744bc6' } }, error: null });
+  await runNextDistributionPreview('draft');
+  expect(rpcCalls()).not.toContain('reserve_ai_usage');
+  expect(fake.generate).not.toHaveBeenCalled();
+});
+
+it('treats a lease lost during reservation as normal stale work without calling the model', async () => {
+  fake.rpc.mockResolvedValueOnce({ data: claimed, error: null })
+    .mockResolvedValueOnce({ data: true, error: null })
+    .mockResolvedValueOnce({ data: null, error: { message: 'STALE_LEASE' } });
+  await expect(runNextDistributionPreview('draft')).resolves.toEqual({ processed: true });
+  expect(fake.generate).not.toHaveBeenCalled();
+  expect(finish()).toBeUndefined();
+});
+
+it.each(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000'])(
+  'uses a deterministic %s canonical link for isolated local drafts', async site => {
+    vi.stubEnv('SITE_URL', site);
+    await runNextDistributionPreview('draft');
+    expect(finish().p_copies[0].text).toContain(site + '/pt/artigos/publico');
+  },
+);
+
+it.each(['http://localhost:3000', 'https://localhost:444', 'https://127.0.0.2', 'http://blog.example.org'])(
+  'never generates live copy for a loopback or HTTP origin %s', async site => {
+    vi.stubEnv('SITE_URL', site);
+    fake.rpc.mockResolvedValueOnce({ data: { ...claimed, channels: [{ ...x, mode: 'live' }] }, error: null });
+    await runNextDistributionPreview('live');
+    expect(rpcCalls()).not.toContain('reserve_ai_usage');
+    expect(fake.generate).not.toHaveBeenCalled();
+  },
+);
+
+it.each([
+  ['missing candidate and total counts', { promptTokenCount: 10 }],
+  ['zero candidate count with nonempty text', { promptTokenCount: 10, candidatesTokenCount: 0, thoughtsTokenCount: 1 }],
+  ['negative candidates masked by positive thoughts', { promptTokenCount: 10, candidatesTokenCount: -2, thoughtsTokenCount: 4 }],
+  ['fractional components whose sum is an integer', { promptTokenCount: 10, candidatesTokenCount: 2.5, thoughtsTokenCount: 0.5 }],
+  ['malformed candidate count despite an aggregate total', { promptTokenCount: 10, candidatesTokenCount: null, totalTokenCount: 17 }],
+  ['non-finite thought count', { promptTokenCount: 10, candidatesTokenCount: 6, thoughtsTokenCount: Infinity }],
+  ['total smaller than declared component counts', { ...usageMetadata, totalTokenCount: 16 }],
+  ['total covering thinking but no candidate output', { promptTokenCount: 10, thoughtsTokenCount: 7, totalTokenCount: 17 }],
+])('encumbers the estimate and never saves copy with %s', async (_label, metadata) => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify(goodCopy), usageMetadata: metadata });
+  await runNextDistributionPreview('draft');
+  expect(rpcCalls()).not.toContain('settle_metered_ai_usage');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_ai_usage', { p_reservation_id: 'reservation', p_actual_microusd: null }]);
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'PREVIEW_FAILED' });
+});
+
+it('derives output tokens from documented total even if the candidate breakdown is unavailable', async () => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify(goodCopy), usageMetadata: { promptTokenCount: 10, totalTokenCount: 17 } });
+  await runNextDistributionPreview('draft');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_metered_ai_usage', {
+    p_reservation_id: 'reservation', p_actual_microusd: '17', p_input_tokens: 10, p_output_tokens: 7, p_search_requests: 0,
+  }]);
+  expect(finish()).toMatchObject({ p_error_code: null });
+});
+
+it('settles known metered usage for empty output with explicit zero candidates', async () => {
+  fake.generate.mockResolvedValue({ text: '', usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 0 } });
+  await runNextDistributionPreview('draft');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_metered_ai_usage', {
+    p_reservation_id: 'reservation', p_actual_microusd: '10', p_input_tokens: 10, p_output_tokens: 0, p_search_requests: 0,
+  }]);
+  expect(finish()).toMatchObject({ p_error_code: 'INVALID_PREVIEW' });
+});
+
+it.each([401, 403])('releases a reservation for an explicit Gemini credential refusal (%i) without automatic retry', async (status) => {
+  fake.generate.mockRejectedValue(new ApiError({ message: 'untrusted provider details', status }));
+  await runNextDistributionPreview('draft');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_ai_usage', { p_reservation_id: 'reservation', p_actual_microusd: '0' }]);
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'AI_UNAVAILABLE', p_retry: false });
+});
+
+it('does not assume an arbitrary exception decorated with HTTP status was a Gemini credential refusal', async () => {
+  fake.generate.mockRejectedValue(Object.assign(new Error('untrusted provider details'), { status: 401 }));
+  await runNextDistributionPreview('draft');
+  expect(fake.rpc.mock.calls).toContainEqual(['settle_ai_usage', { p_reservation_id: 'reservation', p_actual_microusd: null }]);
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'PREVIEW_FAILED', p_retry: false });
+});
+
+it('allows identical copy for separate channels on the same service and binds distinct exact hashes', async () => {
+  fake.rpc.mockResolvedValueOnce({ data: { ...claimed, channels: [li, { ...li, channelId: 'li2' }] }, error: null });
+  fake.generate.mockResolvedValue({ text: JSON.stringify([goodCopy[0], { ...goodCopy[0], channelId: 'li2' }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  const [first, second] = finish().p_copies;
+  expect(first.text).toBe(second.text);
+  expect(first.previewHash).not.toBe(second.previewHash);
+});

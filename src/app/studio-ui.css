@@ -650,3 +650,46 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.studio-distribution,
+.studio-distribution-form {
+  display: grid;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.studio-distribution h3,
+.studio-distribution h4,
+.studio-distribution p {
+  margin: 0;
+}
+
+.studio-distribution .studio-inset,
+.studio-distribution-preview,
+.studio-distribution-previous {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.studio-distribution .studio-check,
+.studio-distribution .studio-plain-preview {
+  overflow-wrap: anywhere;
+}
+
+.studio-distribution-list {
+  display: grid;
+  gap: 0.65rem;
+  margin: 0.5rem 0;
+  padding: 0;
+  list-style: none;
+}
+
+.studio-distribution-channels {
+  margin-block: 0.8rem;
+}
+
+.studio-distribution form label:not(.studio-check) {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 26rem;
+}

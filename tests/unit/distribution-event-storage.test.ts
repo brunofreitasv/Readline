@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { expect, it } from 'vitest';
 import { parsePublicationEvent } from '@/features/distribution/event-schema';
-import published from '../../automation/n8n/fixtures/article-published.json';
+import published from '../fixtures/publication/article-published.json';
 
 it('accepts the exact approved snapshot returned by the owner publication RPC', async () => {
   const db = new PGlite();

@@ -44,6 +44,13 @@ begin
       raise exception 'Restore must not enqueue publication events';
     end if;
   end if;
+  if to_regclass('public.buffer_settings') is not null then
+    if exists (select 1 from public.buffer_settings)
+      or exists (select 1 from public.buffer_channels)
+      or exists (select 1 from public.buffer_destinations) then
+      raise exception 'Restore must not import Buffer distribution state';
+    end if;
+  end if;
   if exists (select 1 from public.jobs) then
     raise exception 'Restore must not enqueue jobs';
   end if;

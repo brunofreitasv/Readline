@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { integrationClient, removeArticleFixture, requireIdleIntegrationQueue } from '../integration/fixtures';
+import { integrationClient, removeArticleFixture, requireIdleIntegrationQueue, requiredIntegrationEnv } from '../integration/fixtures';
 import { signInStudio } from './studio-session';
 
 test('Login restores the saved public theme across a full page load', async ({ page }) => {
@@ -162,11 +162,13 @@ test.describe('owner Studio shell', () => {
   test('Studio Metrics keeps empty and populated activity in the dark palette and scrolls wide tables', async ({ page }) => {
     test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
     const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
+    const owner = integrationClient('NEXT_PUBLIC_SUPABASE_ANON_KEY');
+    const session = await owner.auth.signInWithPassword({
+      email: requiredIntegrationEnv('TEST_OWNER_EMAIL'),
+      password: requiredIntegrationEnv('TEST_OWNER_PASSWORD'),
+    });
+    if (session.error) throw session.error;
     await requireIdleIntegrationQueue(admin);
-    const { data: owner, error: ownerError } = await admin.from('owners').select('user_id').single();
-    if (ownerError) throw ownerError;
-    const articleId = randomUUID();
-    const revisionId = randomUUID();
     const errorCode = `STUDIO_METRICS_${randomUUID()}`;
     const activity = page.getByRole('region', { name: 'Atividade do sistema' });
     const empty = activity.getByText('As tarefas aparecem aqui conforme você usa o estúdio.');
@@ -175,18 +177,26 @@ test.describe('owner Studio shell', () => {
     await expect(empty).toBeVisible();
     await expect(activity.getByRole('table')).toHaveCount(0);
 
-    const article = await admin.from('articles').insert({ id: articleId, owner_id: owner.user_id });
+    const revision = await owner.rpc('save_article_revision_v2', {
+      p_article_id: null, p_locale: 'pt', p_title: 'Métricas de teste', p_slug: `metrics-${randomUUID()}`,
+      p_body: 'Rascunho para verificar as métricas.', p_hash: 'e'.repeat(64), p_tags: [],
+      p_source_revision_id: null, p_expected_head_id: null,
+    });
+    if (revision.error) throw revision.error;
+    const article = await owner.from('article_revisions').select('article_id').eq('id', revision.data).single();
     if (article.error) throw article.error;
+    const articleId = article.data.article_id;
     try {
-      const revision = await admin.from('article_revisions').insert({
-        id: revisionId, article_id: articleId, locale: 'pt', title: 'Métricas de teste', slug: `metrics-${articleId}`,
-        body: 'Rascunho para verificar as métricas.', hash: 'e'.repeat(64),
-      });
-      if (revision.error) throw revision.error;
-      const job = await admin.from('jobs').insert({
-        owner_id: owner.user_id, revision_id: revisionId, kind: 'review', review_generation: 1, status: 'failed', error_code: errorCode,
-      });
+      const job = await owner.rpc('enqueue_job', { p_kind: 'review', p_revision_id: revision.data });
       if (job.error) throw job.error;
+      const claim = await admin.rpc('claim_job');
+      if (claim.error) throw claim.error;
+      if (claim.data?.id !== job.data.id) throw new Error('The local worker did not claim the metrics fixture job');
+      const finished = await admin.rpc('finish_job_step', {
+        p_job_id: claim.data.id, p_lease_token: claim.data.lease_token, p_status: 'failed',
+        p_checkpoint: {}, p_error_code: errorCode,
+      });
+      if (finished.error) throw finished.error;
 
       await page.reload();
       const table = activity.getByRole('table');

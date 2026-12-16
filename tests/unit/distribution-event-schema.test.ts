@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import published from '../../automation/n8n/fixtures/article-published.json';
-import updated from '../../automation/n8n/fixtures/article-updated.json';
+import published from '../fixtures/publication/article-published.json';
+import updated from '../fixtures/publication/article-updated.json';
 import { parsePublicationEvent } from '@/features/distribution/event-schema';
 
 describe('publication event v1', () => {

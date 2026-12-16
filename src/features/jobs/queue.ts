@@ -4,13 +4,14 @@ import type { Owner } from '@/features/auth/owner';
 import type { Finding } from '@/features/ai/contracts';
 import { createClient } from '@/lib/supabase/server';
 import { createAdminClient } from '@/lib/supabase/admin';
-import type { ArticleJobKind, Job, JobKind, LeasedJob } from './types';
+import type { ArticleJobKind, ArticleLeasedJob, ContentLeasedJob, Job, JobKind, LeasedJob } from './types';
 
 type JobRow = {
   id: string;
   owner_id: string;
   revision_id: string | null;
   content_request_id?: string | null;
+  publication_event_id?: string | null;
   kind: JobKind;
   status: Job['status'];
   payload: Job['payload'];
@@ -33,6 +34,11 @@ export function mapJob(row: JobRow): Job {
     return { ...fields, kind: row.kind, revisionId: null, contentRequestId: row.content_request_id };
   }
   if (!row.revision_id || row.content_request_id) throw new Error('INVALID_JOB_SUBJECT');
+  if (row.kind === 'distribution_preview') {
+    if (!row.publication_event_id) throw new Error('INVALID_JOB_SUBJECT');
+    return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null, publicationEventId: row.publication_event_id };
+  }
+  if (row.publication_event_id) throw new Error('INVALID_JOB_SUBJECT');
   return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null };
 }
 
@@ -66,12 +72,12 @@ export async function latestJob(owner: Owner, kind: ArticleJobKind, revisionId: 
   return data ? mapJob(data) : null;
 }
 
-export async function claimJob(): Promise<LeasedJob | null> {
+export async function claimJob(): Promise<ArticleLeasedJob | ContentLeasedJob | null> {
   const { data, error } = await createAdminClient().rpc('claim_job');
   if (error) throw new Error(error.message);
   if (!data) return null;
   const job = mapJob(data);
-  if (job.status !== 'running' || !job.leaseToken) throw new Error('INVALID_LEASE');
+  if (job.status !== 'running' || !job.leaseToken || job.kind === 'distribution_preview') throw new Error('INVALID_LEASE');
   return { ...job, status: 'running', leaseToken: job.leaseToken };
 }
 

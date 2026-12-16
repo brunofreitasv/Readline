@@ -99,7 +99,7 @@ candidate results and remaining release gates.
 | `node tests/security/headers.mjs` | Production nonce policy, header and cache-control assertions, RSC responses, published routes, and exports. Not browser enforcement. |
 | `node tests/security/headers.mjs --https-site --local-tls` | HTTPS configured while Next listens on loopback HTTP; OpenSSL creates a temporary certificate for a separately checked TLS response. Checks HSTS, anti-framing headers and Secure cookie flags on synthetic refresh. |
 | `READLINE_SECURITY_TEST=1 npm run test:e2e` | Chromium against the isolated production fixture: actual policy enforcement, theme, hydration/navigation, cookie visibility and logout. No Google or real Supabase. |
-| `READLINE_SECURITY_TEST=1 READLINE_EDITORIAL_ARTICLE=1 npm run test:e2e -- editorial-studio.spec.ts` | Hydrated article review and publication, safe retry, public update and old route retirement on a production bundle and actual migrated PGlite RPCs. Review evidence and delivery outcomes are synthetic; no provider or n8n calls. |
+| `READLINE_SECURITY_TEST=1 READLINE_EDITORIAL_ARTICLE=1 npm run test:e2e -- editorial-studio.spec.ts` | Hydrated article review and publication, public update and old route retirement on a production bundle and actual migrated PGlite RPCs. Review evidence is synthetic; no provider calls. |
 | `node tests/security/single-language-browser.mjs` | Real Chromium + compiled Next.js; save/reload of Settings/CV against actual migrated SQL behind synthetic Auth/HTTP, redirects and desktop/mobile. Set `READLINE_SCREENSHOT_DIR` to retain screenshots. |
 | `npm run test:integration` / `CI=1 npm run test:e2e` | Use the [disposable-stack setup](#integration-tests-with-local-supabase) for real local Supabase integration and separate browser workflow coverage. `--list` only discovers tests. |
 
@@ -126,7 +126,7 @@ For visual review, sign in as the owner and inspect Login, Articles, Article edi
 2. Sign in as the owner, save an original draft with a unique slug, and confirm private text is absent from public article routes, archive, RSS and sitemap. A signed-in non-owner cannot access the Studio.
 3. Without a worker or Gemini, save and publish one PT original and one EN original. Confirm the archive lists each once with its native URL, no translations or translation jobs are offered, and draft edits stay private. Existing AI review findings still need acknowledgement.
 4. An existing historical translated edition keeps its exact live URL, label and privacy boundary; do not list it as an original or generate another. Verify the ambiguity audit and publication conflict guard for conflicting legacy pairs. Retire stale translation leases and retain uncertain usage.
-5. Review one original with Gemini but no Tavily: editorial findings can appear, but factual search should show unavailable. In a mock-provider environment, enable Tavily and verify literal excerpts and an insufficient/contradicted case. Preview and apply selected edits, then publish the exact new revision. Check that legacy social/export endpoints have no handler. With isolated n8n in dry-run, verify first/update previews, reject a stale hash, approve only the exact update, and confirm no X call. “Accepted” in Readline means the inbox stored the event.
+5. Review one original with Gemini but no Tavily: editorial findings can appear, but factual search should show unavailable. In a mock-provider environment, enable Tavily and verify literal excerpts and an insufficient/contradicted case. Preview and apply selected edits, then publish the exact new revision. Check that legacy social/export endpoints have no handler. With an isolated mock provider, verify first-publication copy, reject a stale update hash, approve only the exact current preview and confirm local or Preview mode cannot send live.
 6. Withdraw a published article and confirm its URLs disappear from public views, RSS and sitemap. Previous archived snapshots stay private and readable to the owner.
 7. In Settings, no PT/EN picker: edit one value, save, refresh, visit the public page and verify exact saved text. Test independent sections, stale writes, and retained buffers after tab switching. In CV, verify one editor, draft-versus-release separation, canonical public page and old URL redirect. Neither editor displays legacy translation JSON or historical snapshots; private records remain preserved in the database.
 8. Run the disposable restore drill. PGlite tests guard, cleanup and roles; additionally use native PostgreSQL and the Supabase CLI to rehearse pending migrations in a disposable database. Real OAuth/PostgREST and native backup/restore remain separate release checks.
@@ -140,22 +140,14 @@ curl --fail-with-body -sS -X POST http://localhost:3000/api/internal/worker \
   -H "Authorization: Bearer ${WORKER_SECRET}"
 ```
 
-In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Each authenticated POST can take one eligible review step and one due outbox attempt independently. `processed: true` means the worker picked up work, not that the job succeeded. A review can take multiple POSTs; check the job's status in the studio. Do not call the worker during integration tests.
+In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Worker responses report work processed, not a successful review or a sent social post. Review and distribution can take multiple ticks; check the exact job or destination status in Studio. Do not call the worker during integration tests.
 
-## Interactive local n8n rehearsal
+## Test Buffer drafts locally
 
-Use [the automated Docker Desktop development profile](../../automation/n8n/local/README.md) to exercise publication from the real local Studio and view mock distribution previews. It requires a provisioned local Supabase owner; it never calls the real Gemini or X services.
+Automated tests use mock providers. The following is a separate, operator-run draft check that creates real drafts in your **test** Buffer account. Do not run it with a production database, a production key or your production channels.
 
-## Run the n8n rehearsal
-
-Use the [native local runtime instructions](../../automation/n8n/README.md#local-verification).
-The rehearsal uses pinned n8n 2.50.11 and native PostgreSQL, a separate Readline
-DB migrated through 0028, actual owner and outbox RPCs, and the actual
-`deliverPublicationEvent` sender. The mock status endpoint queries the real
-SQL function for those event IDs. Verify the lost-ACK replay, durable previews,
-withdrawal and exact approval in dry-run. A separate loopback connector test
-simulates successful and ambiguous destination calls. No live account or
-credentials are needed. This does not cover PostgREST. Add `READLINE_N8N_BROWSER=1` to the same
-runtime command to join the hydrated Chromium publication case and n8n
-through the real sender and the browser’s disposable SQL outbox. The browser
-starts from seeded review findings, not direct Gemini/Tavily worker output.
+1. Start the normal [local Supabase and Next.js setup](deployment.md#1-run-locally) with a disposable local database and Studio owner. Use migrations through 0029. No separate database, proxy, public domain or distribution daemon is needed; Local drafts accept an HTTP loopback site URL. Buffer may not fetch that link for its preview; use the canonical HTTPS origin in production. Do not use a copy with production drafts or provider configuration.
+2. In server-side `.env.local`, set the existing Supabase administrative, Gemini, AI budget/rates and worker variables. For Buffer, add only your local test `BUFFER_API_KEY`; leave the non-secret live flag false or unset. Restart Next.js. For the workflow with no external calls, leave the real key unset and use the mocked tests instead.
+3. In **Configurações → Distribuição**, check the connection, select only dedicated test channels, and enable distribution. Publish one new synthetic article and [POST to the worker](#run-the-worker-locally) until the preview and delivery state settle. Inspect the exact copy and verify it appears as a **draft** in Buffer, with no scheduled or sent item.
+4. Publish an update. Confirm the new destination preview first waits for approval in Readline. Approve the exact current preview once and run the worker again. Check that the second draft is tied to the update, and that an old or superseded approval cannot create a draft. A disabled integration or a newly selected channel must not backfill anything.
+5. Disable distribution and clean up the test drafts in Buffer manually. Revoking the test key or disabling the integration does not delete remote drafts. Use mock providers for timeout, lost receipt, disconnect and other failure cases; do not try to provoke them on a production account.

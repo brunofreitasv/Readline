@@ -15,8 +15,7 @@ export async function POST(request: Request) {
   if (!secret || !timingSafeEqual(digest(supplied), digest(`Bearer ${secret}`))) {
     return Response.json({ error: 'UNAUTHORIZED' }, { status: 401 });
   }
-  // Give each queue its own work slot and isolate failures. A slow or failing
-  // webhook cannot consume the review slot (or vice versa).
+  // Keep the review slot independent of Buffer preview, dispatch and health.
   const [jobs, outbox] = await Promise.allSettled([runNext(), runPublicationOutbox()]);
   if (jobs.status === 'rejected' || outbox.status === 'rejected') {
     return Response.json({ error: 'WORKER_FAILED' }, { status: 500 });

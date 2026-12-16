@@ -5,6 +5,9 @@ import { SettingsSectionForm } from '@/features/settings/section-form';
 import SettingsPage from '@/app/studio/settings/page';
 import { SettingsViews } from '@/features/settings/settings-views';
 import { settingsSaveSchema, type SettingsDraft } from '@/features/settings/draft-schema';
+vi.mock('@/features/distribution/actions', () => ({}));
+vi.mock('@/features/distribution/repository', () => ({ getBufferSettings: async () => null }));
+vi.mock('@/features/distribution/config', () => ({ readBufferConfig: () => null }));
 vi.mock('@/features/settings/draft-actions', () => ({ saveSettingsSection: vi.fn() }));
 const mocks = vi.hoisted(() => ({ getSettingsDraft: vi.fn(), getSettingsRecovery: vi.fn() }));
 vi.mock('@/features/auth/owner', () => ({ requireOwner: async () => ({ id: 'owner' }) }));
@@ -22,6 +25,7 @@ describe('settings editor presentation', () => {
       profile: createElement('p', null, 'Profile buffer'),
       identity: createElement('p', null, 'Identity buffer'),
       usage: createElement('p', null, 'AI usage'),
+      distribution: createElement('p', null, 'Delivery settings'),
     }));
     expect(html).toMatch(/role="tabpanel"[^>]*>\s*<p>Profile buffer/);
     expect(html).toMatch(/role="tabpanel"[^>]*hidden=""[^>]*>\s*<p>Identity buffer/);
@@ -58,6 +62,8 @@ describe('settings editor presentation', () => {
     const html = renderToStaticMarkup(await SettingsPage());
     expect(html).toContain('Novo perfil');
     expect(html).toContain('Current slogan');
+    expect(html.match(/>Distribuição<\/button>/g)).toHaveLength(1);
+    expect(html).toContain('Chave não configurada');
     expect(html).not.toMatch(/Histórico somente para consulta|Registro legado|Textos publicados antes da versão única|Old public/);
     expect(mocks.getSettingsRecovery).not.toHaveBeenCalled();
   });

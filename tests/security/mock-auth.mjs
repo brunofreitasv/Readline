@@ -77,7 +77,10 @@ async function readBody(request) {
   return JSON.parse(body || '{}');
 }
 
-export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, otherId = otherUuid, editorial = false } = {}) {
+export async function startMockAuth({
+  port = mockPort, ownerId = ownerUuid, otherId = otherUuid, editorial = false,
+  articleFixture = process.env.READLINE_EDITORIAL_ARTICLE === '1',
+} = {}) {
   if (ownerId === otherId) throw new Error('Fixture identities must be distinct.');
   const users = Object.fromEntries([['owner', ownerId], ['other', otherId]].map(([role, id]) => [role, {
     id, aud: 'authenticated', role: 'authenticated', email: role + '@example.test',
@@ -92,7 +95,6 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
   let publicProfile = null;
   let publicResume = null;
   let alternateEdition = null;
-  const articleFixture = process.env.READLINE_EDITORIAL_ARTICLE === '1';
   let reviewDetailsFault = null;
   const editorialDb = editorial || articleFixture ? await startEditorialDb(ownerId, otherId, articleFixture ? draft : null) : null;
 
@@ -205,16 +207,6 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
         reviewDetailsFault = mode;
         return json(response, 200, { mode });
       }
-      if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_outbox'
-        && process.env.READLINE_FIXTURE_OUTBOX_TOKEN && token === process.env.READLINE_FIXTURE_OUTBOX_TOKEN) {
-        const { operation, args } = await readBody(request);
-        return json(response, 200, { value: await editorialDb.outbox(operation, args) });
-      }
-      if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_delivery') {
-        const { outcome } = await readBody(request);
-        if (!['accepted', 'INVALID_PUBLICATION_EVENT'].includes(outcome)) return json(response, 400, { message: 'Invalid fixture outcome.' });
-        return json(response, 200, { eventId: await editorialDb.finishDelivery(outcome) });
-      }
       if (articleFixture && method === 'GET' && path === '/rest/v1/review_findings'
         && url.searchParams.get('select')?.includes('editorialCategory:')) {
         if (reviewDetailsFault === 'error') return json(response, 500, { message: 'Synthetic review detail error.' });
@@ -223,11 +215,11 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|unpublish_article|owner_publication_outbox_status|retry_publication_event|save_article_revision_v2)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|unpublish_article|owner_article_distribution|save_article_revision_v2)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb, role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {
-            record(method === 'POST' ? 'write' : 'read');
+            record(method === 'POST' && !path.endsWith('/owner_article_distribution') ? 'write' : 'read');
             return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
           }
         } catch (error) {

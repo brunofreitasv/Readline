@@ -1,9 +1,0 @@
-const i = $input.first();
-const b = i.json.body;
-const keys = ['eventId','channel','previewHash'];
-const uuid = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$/i;
-const ok = /^application\/json(?:\s*;.*)?$/i.test(i.json.headers['content-type'] ?? '') &&
-  b && typeof b === 'object' && !Array.isArray(b) && Object.keys(b).length === keys.length &&
-  keys.every(k => Object.hasOwn(b,k)) && typeof b.eventId === 'string' && uuid.test(b.eventId) &&
-  b.channel === 'x' && typeof b.previewHash === 'string' && /^[0-9a-f]{64}$/.test(b.previewHash);
-return [{json:ok ? {code:200,...b} : {code:400}}];

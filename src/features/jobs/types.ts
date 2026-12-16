@@ -1,5 +1,5 @@
 export type ArticleJobKind = 'review' | 'translation' | 'adaptation_linkedin' | 'adaptation_substack' | 'linkedin_publish';
-export type JobKind = ArticleJobKind | 'content_translation';
+export type JobKind = ArticleJobKind | 'content_translation' | 'distribution_preview';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
 
 export const jobStatusLabels = {
@@ -26,8 +26,12 @@ type JobFields = {
 
 export type ArticleJob = JobFields & { kind: ArticleJobKind; revisionId: string; contentRequestId?: null };
 export type ContentJob = JobFields & { kind: 'content_translation'; revisionId: null; contentRequestId: string };
-export type Job = ArticleJob | ContentJob;
+export type DistributionPreviewJob = JobFields & {
+  kind: 'distribution_preview'; revisionId: string; publicationEventId: string; contentRequestId?: null;
+};
+export type Job = ArticleJob | ContentJob | DistributionPreviewJob;
 type Lease = { status: 'running'; leaseToken: string };
 export type ArticleLeasedJob = ArticleJob & Lease;
 export type ContentLeasedJob = ContentJob & Lease;
-export type LeasedJob = ArticleLeasedJob | ContentLeasedJob;
+export type DistributionPreviewLeasedJob = DistributionPreviewJob & Lease;
+export type LeasedJob = ArticleLeasedJob | ContentLeasedJob | DistributionPreviewLeasedJob;

@@ -1,6 +1,6 @@
 # Setup and deployment
 
-Readline runs on Next.js and Vercel. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; add Gemini, Tavily and n8n only for optional review, factual checking and distribution.
+Readline runs on Next.js and Vercel. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; add Gemini, Tavily and Buffer only for optional review, factual checking and distribution.
 
 ## 1. Run locally
 
@@ -29,10 +29,10 @@ To recreate **only a disposable local database** and reapply migrations, run `su
 | `TAVILY_API_KEY` | Optional. A [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) and a configured search price enable source-backed factual checking. Without them, Gemini editorial review can still run; the factual phase reports search unavailable. |
 | `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Integers in millionths of a US dollar (US$0.01 = `10000`). The monthly budget must be greater than zero. For Gemini review configure the budget and both token rates. Configure the search rate to enable Tavily, using the actual price per request. Enter zero for a unit price only if that usage is covered. The app estimates costs; this is not a provider billing limit. |
 | `WORKER_SECRET` | Private random secret of at least 32 characters. In a hosted environment, put the same value in Supabase Vault. Use a different secret per environment. |
-| `N8N_WEBHOOK_URL`, `N8N_WEBHOOK_SECRET` | Optional. Use the exact HTTPS production ingress webhook URL (no credentials, query, fragment, or redirect) and its Header Auth bearer. Missing/invalid config leaves events pending without consuming attempts. |
-| `PUBLICATION_STATUS_SECRET` | Required for n8n delivery, independent of ingress and worker secrets. n8n uses this bearer to check whether the event still matches the current public article. See [integration details](integrations.md). |
+| `BUFFER_API_KEY` | Optional server-only Buffer API key. For production, set it only in Vercel's server environment. For local draft testing, use a separate test key in `.env.local`. Do not store it in Supabase Vault. |
+| `BUFFER_LIVE_ENABLED` | Non-secret switch, off by default. Live delivery requires the literal `true`, trusted `VERCEL_ENV=production`, and owner activation for selected channels. Do not set `VERCEL_ENV` manually to bypass draft mode. |
 
-Generate a separate value for each bearer and environment. The n8n ingress and status values must each use 32–512 visible ASCII bytes; do not reuse either as the worker secret. For example:
+Generate a different worker secret per environment. For example:
 
 ```sh
 node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
@@ -62,7 +62,7 @@ There are **two different callbacks**. Google redirects to **Supabase**; Supabas
 ## 4. Deploy on Vercel
 
 1. Create separate Supabase projects for **staging** and **production**. Apply the migrations in `supabase/migrations/` before using each project. Confirm the linked project reference before pushing. For an existing Readline
-   database, first [reconcile the ledger and rehearse the upgrade](#7-upgrade-from-schema-0025).
+   database, first [reconcile the ledger and rehearse the upgrade](#7-upgrade-to-buffer).
    Execute the final push only in the approved environment and rollout window:
    ```sh
    supabase login
@@ -87,13 +87,13 @@ changes, verify the exact chain and browser behavior before updating the CSP.
 
 ## 5. Optional: set up the hosted worker
 
-Skip this section if you do not use optional AI review or n8n event delivery. Settings and résumé never enqueue jobs. Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
+Skip this section if you do not use optional AI review or Buffer distribution. Settings and résumé never enqueue jobs. Supabase calls the worker over HTTP; Vercel Cron is not needed. In the [Vault](https://supabase.com/docs/guides/database/vault) for the **same** Supabase instance, create:
 
 - `blog_worker_url`: the exact HTTPS URL, for example `https://<domain>/api/internal/worker`, without a trailing slash or query string.
 - `blog_worker_secret`: the same value as `WORKER_SECRET` in the Vercel deployment.
-- `blog_worker_outbox_enabled`: optional non-secret switch stored with the Cron configuration in Vault. Set it to the literal `true` only after the Readline n8n delivery configuration and receiver have been verified. Leaving it absent or setting it to `false` prevents pending outbox work alone from waking the endpoint; review work remains eligible and unconfigured delivery consumes no attempts.
+- `blog_worker_buffer_enabled`: optional non-secret switch. Set it to literal `true` to wake the worker for due Buffer work, after verifying the key and draft-mode connection. Leave it absent or off when Buffer is not in use. It is not a live-send switch; review can wake the worker independently.
 
-Run [`scripts/configure-worker.sql`](../../scripts/configure-worker.sql) in the SQL Editor. It enables the required extensions and schedules `blog-ia-worker` once per minute. It calls the app for due outbox work when explicitly enabled, or for eligible review work. A worker tick can process one step from each queue independently; an active review lease does not block distribution. Verify the schedule in [Supabase Cron](https://supabase.com/docs/guides/cron) and make sure **Supabase can reach the route**. Vercel Deployment Protection can block the POST even with the correct Bearer secret. Do not disable protection on a Preview deployment that contains private data; use a suitable test environment instead.
+Run [`scripts/configure-worker.sql`](../../scripts/configure-worker.sql) in the SQL Editor. It enables required extensions and schedules `blog-ia-worker` once per minute. The schedule checks the database for due work; it does not call Buffer every minute while idle. Post status and connection health use separate polling cadences. Verify the schedule in [Supabase Cron](https://supabase.com/docs/guides/cron) and make sure **Supabase can reach the route**. Vercel Deployment Protection can block the POST even with the correct Bearer secret. Do not disable protection on a Preview deployment that contains private data; use a suitable test environment instead.
 
 The function declares `maxDuration = 60`. Check the [Vercel function limits](https://vercel.com/docs/functions/limitations) for your plan. If jobs stay queued, verify the domain and Supabase project, make sure the environment and Vault secrets match, check Cron and function logs, and confirm that the Supabase project is active. To run the worker locally without Cron, see [Run the worker locally](testing.md#run-the-worker-locally).
 
@@ -110,11 +110,11 @@ confirm only `/pt/resume` is listed in the sitemap. After withdrawal, the
 canonical page no longer exposes the released text. A signed-in non-owner
 cannot open the editor or access private history.
 
-## 7. Upgrade from schema 0025
+## 7. Upgrade to Buffer
 
-1. Verify the project reference, schema and migration ledger before an approved apply. The baseline for this release is **0001–0025 already applied**; the dry run must list exactly `0026_editorial_review`, `0027_publication_outbox`, and `0028_retire_builtin_distribution`. Stop for a different baseline or mismatched schema and reconcile it explicitly. Do not replay applied migrations, strip transaction boundaries, or mark SQL applied based on a filename or partial schema match. After an interrupted push, inspect both the schema and ledger before retrying.
-2. Rehearse on a disposable staging copy using an encrypted full recovery backup. Record public URLs, publication hashes, pending jobs, spend reservations and old delivery receipts. Compare the restored state before relying on it. An [editorial content archive](restore.md) is not enough for rollback. Keep real destinations disabled and production secrets out of staging.
-3. Quiesce **before** applying SQL: pause Studio writes, disable `blog-ia-worker` and any other scheduler/manual worker invocation, block access to old worker/LinkedIn routes (including old deployment URLs), and wait for in-flight requests to drain. Check unresolved LinkedIn outcomes independently; an already-dispatched request cannot be recalled. Turn off n8n processing/approval/send triggers until the environment is reconciled. Do not reset queue state or assume ambiguous sends failed.
-4. Apply only the three missing migrations, deploy the matching app and remove old deployment access before reopening Studio writes or dispatch. 0028 closes the old send/export/adaptation paths and retires queued work without deleting receipt history or treating uncertain sends or spend as refunded. Remove unused LinkedIn configuration from the new deployment; removing the application flow does not revoke provider-side authorization. Publishing, Settings and CV do not need AI or n8n.
-5. Smoke-test the public archive, native article URLs and historical editions, owner/non-owner separation, exact revision publication and disabled legacy endpoints. Check old receipt/uncertainty preservation and that no historical release was enqueued. Then configure [n8n in dry-run](integrations.md), bind the three distinct secrets, reinstall the updated Cron schedule, and validate one new original and one update on disposable content. **Do not enable live X or attach an X account.** The initial release is not approval to publish to a social account.
-6. For a failed rollout pause writes and all dispatch again. Prefer a reviewed forward fix. For recovery, restore the verified pre-upgrade DB and matching app separately, reconcile writes/spend/receipts made during the window, and keep legacy send and X dispatch disabled until reconciled. Do not put old worker/app code against the new DB or reverse the migration destructively. Switching to a content-only restore is not a queue rollback.
+1. Verify the linked project, actual schema and applied migration ledger. From **0028**, the dry run must list only `0029_buffer_distribution`. From **0025**, expect `0026_editorial_review`, `0027_publication_outbox`, `0028_retire_builtin_distribution`, and `0029_buffer_distribution` in order. For any other baseline or mismatch, reconcile it explicitly before applying. Never rewrite or reapply historical migrations or strip their transactions. After an interrupted apply, inspect both schema and ledger before retrying.
+2. Rehearse the upgrade and rollback on disposable staging using an encrypted, verified full backup. Record public URLs and publication hashes, event UUIDs and version watermarks, unresolved leases/sends, usage reservations and receipts. An [editorial content archive](restore.md) is not a full rollback. Keep real destinations disabled and production secrets out of staging.
+3. At the authorized cutover, quiesce writes and dispatch: pause Studio publication writes, unschedule `blog-ia-worker`, stop manual calls and disable old n8n intake, approval, send triggers, and containers. Block old worker and connector endpoints, including prior deployment URLs. Drain in-flight requests and reconcile unresolved legacy outcomes independently. Stop legacy containers without deleting volumes (do not use `down -v`); keep their databases and receipts secured for recovery.
+4. Apply only the verified pending migrations and deploy their matching app together. Migration 0029 fences all old events as legacy without changing their identities, version watermarks, receipts or spend. No old event becomes a Buffer send. Verify removed endpoints/RPCs cannot send and the old deployment is inaccessible before reopening writes. On the authorized deployment, remove `N8N_WEBHOOK_URL`, `N8N_WEBHOOK_SECRET` and `PUBLICATION_STATUS_SECRET` from Vercel and the old `blog_worker_outbox_enabled` switch from Vault. Retire old credentials in their issuing services and revoke/disconnect the legacy social OAuth grants manually when no longer required. Removing env vars or application code does not revoke OAuth. Do not print old or new secret values during verification.
+5. Smoke-test disabled distribution, the public archive and historical URLs, owner isolation, exact revision publication, restored receipt history and no historical replay. Reinstall the worker schedule. Verify [Buffer in draft mode](testing.md#test-buffer-drafts-locally) on disposable content before any separately authorized production activation. Publishing, Settings and CV do not depend on Buffer. A release or a previous draft approval is not authorization for live posting.
+6. If rollout fails, pause writes and dispatch again. Prefer a reviewed forward fix. For recovery, use the verified full backup and matching app in isolation; reconcile writes, spend, versions, and external receipts since the cutoff. Do not run legacy workers against the upgraded DB, reset a send latch or re-enable any connector until reconciliation is complete.

@@ -55,35 +55,6 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
-      async outbox(operation, arguments_) {
-        const calls = {
-          claim: 'select public.claim_publication_event() as value',
-          prepare: 'select public.prepare_publication_event($1,$2,$3) as value',
-          finish: 'select public.finish_publication_event($1,$2,$3) as value',
-          current: 'select public.publication_event_is_current($1) as value',
-        };
-        if (!Object.hasOwn(calls, operation)) throw Error('Unknown fixture outbox operation');
-        return db.transaction(async tx => {
-          await tx.exec('set local role service_role');
-          return (await tx.query(calls[operation], arguments_)).rows[0].value;
-        });
-      },
-      async finishDelivery(outcome) {
-        return db.transaction(async (tx) => {
-          await tx.exec('set local role service_role');
-          const claim = (await tx.query('select public.claim_publication_event() as value')).rows[0].value;
-          if (!claim) throw Error('No eligible fixture publication');
-          const { event: { eventId }, leaseToken, slug } = claim;
-          const canonical = 'https://example.test/pt/artigos/' + slug;
-          const prepared = (await tx.query('select public.prepare_publication_event($1,$2,$3) as value',
-            [eventId, leaseToken, canonical])).rows[0].value;
-          if (!prepared) throw Error('Could not prepare fixture publication');
-          const finished = (await tx.query('select public.finish_publication_event($1,$2,$3) as value',
-            [eventId, leaseToken, outcome])).rows[0].value;
-          if (!finished) throw Error('Could not finish fixture publication');
-          return eventId;
-        });
-      },
       async query(role, sql, params = []) {
         if (!['owner', 'other', 'anonymous'].includes(role)) throw new Error('Invalid editorial fixture role');
         return db.transaction(async (tx) => {
@@ -158,8 +129,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     approve_and_publish_review_v3: ['select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as value',
       ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
-    owner_publication_outbox_status: ['select public.owner_publication_outbox_status($1) as value',['article_id']],
-    retry_publication_event: ['select public.retry_publication_event($1) as value',['event_id']],
+    owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
     save_article_revision_v2: ['select public.save_article_revision_v2($1,$2,$3,$4,$5,$6,$7,$8,$9) as value',
       ['article_id','locale','title','slug','body','tags','hash','source_revision_id','expected_head_id']],
   };

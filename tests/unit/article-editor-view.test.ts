@@ -8,6 +8,7 @@ import type { Revision } from '@/features/articles/types';
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
 vi.mock('@/features/articles/actions', () => ({}));
 vi.mock('@/features/ai/review-actions', () => ({}));
+vi.mock('@/features/distribution/actions', () => ({}));
 vi.mock('@/features/publishing/actions', () => ({}));
 
 const callbacks = { onPublicationChange: () => {}, onFindingsChange: async () => {} };

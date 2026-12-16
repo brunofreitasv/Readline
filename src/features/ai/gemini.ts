@@ -1,12 +1,53 @@
-import { GoogleGenAI } from '@google/genai';
+import { ApiError, GoogleGenAI, type GenerateContentResponseUsageMetadata } from '@google/genai';
 import { z } from 'zod';
 import type { Revision } from '@/features/articles/types';
 import { REVIEW_LIMITS, type Evidence, type Finding, type FactualClaim, type ReviewStepResult, type Usage } from './contracts';
 
 import { assessFactualClaim, parseEditorialSuggestions, parseFactualClaims, PUBLIC_RESEARCH_TOPICS } from './review';
 
-export class ReviewOutputError extends Error {
-  constructor(readonly usage: Usage) { super('AI_REVIEW_OUTPUT_INVALID'); }
+export class GeminiOutputError extends Error {
+  constructor(readonly usage: Usage, message: string) { super(message); }
+}
+
+export class ReviewOutputError extends GeminiOutputError {
+  constructor(usage: Usage) { super(usage, 'AI_REVIEW_OUTPUT_INVALID'); }
+}
+
+// Request-level authentication/permission refusals (not a safety-blocked
+// generation or a transport failure): https://aistudio.google.com/docs/api-errors
+export function geminiAccessRejected(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 401 || error.status === 403);
+}
+
+function isTokenCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function previewOutputTokens(counts: GenerateContentResponseUsageMetadata, hasText: boolean): number {
+  const { promptTokenCount: prompt, candidatesTokenCount: candidates, thoughtsTokenCount: thoughts,
+    toolUsePromptTokenCount: tool, totalTokenCount: total } = counts;
+  if (!isTokenCount(prompt) || prompt === 0) throw new Error('AI_USAGE_MISSING');
+  if ([candidates, thoughts, tool, total].some(count => count !== undefined && !isTokenCount(count))
+    || (tool !== undefined && tool !== 0) || (hasText && candidates === 0)) {
+    throw new Error('AI_USAGE_INVALID');
+  }
+  // This is a single call with no tools. The documented total is the sum of
+  // prompt, candidate and thinking tokens when tool inputs are absent.
+  // A candidate count of zero is only credible for empty output.
+  if (total !== undefined) {
+    const output = total - prompt;
+    const known = (candidates ?? 0) + (thoughts ?? 0);
+    if (!isTokenCount(output) || !isTokenCount(known) || output < known
+      || (candidates !== undefined && thoughts !== undefined && output !== known)
+      || (hasText && candidates === undefined && output <= (thoughts ?? 0))) {
+      throw new Error('AI_USAGE_INVALID');
+    }
+    return output;
+  }
+  if (candidates === undefined) throw new Error('AI_USAGE_MISSING');
+  const output = candidates + (thoughts ?? 0);
+  if (!isTokenCount(output)) throw new Error('AI_USAGE_INVALID');
+  return output;
 }
 
 const editorialInstruction = `Revise somente o texto editorial (clareza, estrutura, gramática, repetição e argumento) no idioma original.
@@ -68,24 +109,39 @@ export class GeminiProvider {
     this.client = new GoogleGenAI({ apiKey });
   }
 
-  private async reviewJson<T>(input: unknown, instruction: string, parse: (json: unknown) => T, signal: AbortSignal) {
+  private async generateJson<T>(input: unknown, instruction: string, parse: (json: unknown) => T,
+    signal: AbortSignal, options: { schema?: object; outputTokens: number; preview?: boolean }) {
     const response = await this.client.models.generateContent({
       model: this.model, contents: JSON.stringify(input),
-      config: { abortSignal: signal, maxOutputTokens: REVIEW_LIMITS.outputTokens,
-        systemInstruction: instruction, responseMimeType: 'application/json' },
+      config: { abortSignal: signal, maxOutputTokens: options.outputTokens,
+        systemInstruction: instruction, responseMimeType: 'application/json', responseJsonSchema: options.schema },
     });
     const counts = response.usageMetadata;
     if (!counts) throw new Error('AI_USAGE_MISSING');
+    const text = response.text ?? '';
     const usage: Usage = { model: response.modelVersion ?? this.model, searchRequests: 0,
       inputTokens: counts.promptTokenCount ?? 0,
-      outputTokens: (counts.candidatesTokenCount ?? 0) + (counts.thoughtsTokenCount ?? 0),
+      outputTokens: options.preview ? previewOutputTokens(counts, text.length > 0)
+        : (counts.candidatesTokenCount ?? 0) + (counts.thoughtsTokenCount ?? 0),
     };
+    if (![usage.inputTokens, usage.outputTokens].every(n => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error('AI_USAGE_INVALID');
+    }
     try {
-      return { findings: parse(JSON.parse(response.text ?? '')), usage };
+      return { output: parse(JSON.parse(text)), usage };
     } catch {
       // The provider returned known usage even if the output is unusable.
-      throw new ReviewOutputError(usage);
+      throw options.preview ? new GeminiOutputError(usage, 'INVALID_PREVIEW') : new ReviewOutputError(usage);
     }
+  }
+
+  private async reviewJson<T>(input: unknown, instruction: string, parse: (json: unknown) => T, signal: AbortSignal) {
+    const result = await this.generateJson(input, instruction, parse, signal, { outputTokens: REVIEW_LIMITS.outputTokens });
+    return { findings: result.output, usage: result.usage };
+  }
+
+  async generateSocialCopy<T>(input: unknown, instruction: string, schema: object, parse: (json: unknown) => T, signal: AbortSignal) {
+    return this.generateJson(input, instruction, parse, signal, { schema, outputTokens: REVIEW_LIMITS.outputTokens, preview: true });
   }
 
   async extractEditorial(revision: Revision, signal: AbortSignal): Promise<ReviewStepResult> {

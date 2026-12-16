@@ -28,42 +28,54 @@ untrusted files.
   archive preserves its existing canonical payload and untouched sections
   verbatim. No release is republished or reset.
 
-The archive excludes Auth/owners/sessions, credentials, Vault, all jobs,
-usage reservations, article review findings, historical social delivery records,
-the Readline publication outbox, and all n8n state. It is not a replay source.
-The importer requires an empty publication outbox when the target schema has
-one, uses data-only writes, and checks that no publication event was created.
-Restoring a public snapshot does not republish it or enqueue anything. A
-later intentional publication update is a new action, not a replay. Never
-requeue retired translation or channel jobs.
+The archive excludes Auth/owners/sessions, credentials, Vault, jobs and usage
+accounting, article review findings, historical social receipts, the immutable
+publication outbox, Buffer settings/channels/destination records, and any
+retired connector database. Private editorial content is included as listed
+above; private distribution payload and provider credentials are not. The
+database never holds the Buffer API key.
+
+The importer accepts only data for the editorial tables and refuses a target
+with existing outbox or Buffer state. It verifies that the restored content
+did not create events, jobs, or distribution configuration or receipts.
+Restoring a public snapshot does not republish it. A later intentional update
+is a new action, not a replay. Never reseed historical events, queue retired
+work, or use this archive to recover a publication version watermark.
 
 ## Full disaster recovery
 
-Pause Studio publication writes and both sides of distribution: stop Cron and
-manual worker calls, n8n intake/processor/approvals, and any live connector.
-Drain in-flight work and record the cutoff. Take coordinated encrypted backups
-of the full Readline database (including Auth, Vault, queue, review/spend and
-publication outbox identity, envelopes and versions), n8n inbox/destinations
-(including watermarks, approval latches, attempts and receipts), and the n8n
-application database, credentials and encryption key. Back up secrets
-securely/separately. Keep matching app and workflow versions and a recovery
-manifest. A consistent cutoff across databases matters more than dump order.
+Before restoring or re-enabling anything, pause publication writes, disable
+distribution and stop Cron, manual worker calls and any legacy connector.
+Drain in-flight requests where possible and record a cutoff; a request already
+armed could still have created an external item. Take an encrypted full database
+backup covering Auth, Vault, jobs, review/spend, the immutable publication
+outbox UUIDs/version watermarks and both old and new distribution receipts,
+approvals and arm state. Retain secured legacy connector backups/volumes if
+needed for historical reconciliation; leave those services off. Store server
+keys separately from the backup and keep the matching app version and a
+recovery manifest.
 
-Restore and validate all three stores together in a private environment. Keep
-dispatch and approvals off while comparing each article’s current publication
-and outbox UUID/version with inbox watermarks/receipts and the remote record.
-Reconcile uncertain deliveries/sends and monthly provider usage; never reset a
-destination send latch or blindly replay an event. Verify origin/credentials
-and explicitly reopen dry-run dispatch first. Do not infer authorization for
-live X from a restored credential or a previously dry-run approval.
+Restore the full database and matching app in private isolation with no
+scheduler or active connector. Compare the restored data to the last known
+cutoff: current public snapshot, latest event version per article, account and
+channel identities, outstanding previews/approvals, armed or uncertain sends,
+provider post IDs and known receipts. Reconcile against the matching external
+Buffer items and any legacy receipts before reconnecting or enabling delivery;
+include external posts created after the backup. A stale backup can omit the
+very evidence that a send happened. Never reset one-time authorization,
+convert unknown into failed, or replay missing intents to make records match.
+Keep dispatch off until you can rule out replay. Reconcile provider spend as
+well. Test the matching connection in draft mode first; production live
+authority must be explicit and cannot come from restored configuration or a
+previous draft.
 
-If only editorial content was recovered, keep the old inbox isolated. Restored
-article UUIDs can match retained inbox watermarks even though the event UUIDs
-and version counters were not restored. Do not point the recovered app at the
-old inbox or try to reseed historical events. Reconcile versions, approvals
-and receipts with an operator-approved plan before pairing those stores, or
-start a separately isolated dry-run rehearsal. Neither archive nor restore
-establishes whether an external send happened.
+If only editorial content was recovered, keep it isolated from retained
+distribution state. The article UUIDs can match old receipts, but the archive
+does not have the event UUIDs, versions, approvals, or send outcomes needed to
+recover that history. Use a separately isolated draft rehearsal or restore the
+full backup and reconcile it. Do not manually pair an editorial-only restore
+with an old external queue, recreate historical events, or assume that an
+empty local queue means nothing was sent.
 
 ## Run a disposable restore drill
 
@@ -86,14 +98,14 @@ establishes whether an external send happened.
    `./scripts/restore.ps1 -Archive editorial.dump -OwnerId <archive-owner-uuid> -ConfirmDisposableTarget`.
    This allows only an exact, duplicate-free set of data-only archive entries.
    Restore is transactional, requires the owner UUID and empty editorial/queue
-   state (including the outbox when present), and replaces only the unmodified résumé seed row. Migrations remain
+   state (including outbox and Buffer tables when present), and replaces only the unmodified résumé seed row. Migrations remain
    responsible for ACLs/RLS; the restore does not import or disable them.
 4. Compare public URLs, frozen hashes/timestamps, withdraw state, article
    directions and existing pair reviews, generated editions and exact displaced
    copies, the legacy paired or canonical résumé release, both settings sections
    and their source markers, and historic request results. Verify anonymous
    visitors and signed-in non-owners cannot see private copies, withdrawn rows
-   or drafts, and that both the job queue and the outbox (when present) are empty.
+   or drafts, and that the job queue, outbox and Buffer settings/channels/destinations (when present) are empty.
 
 For a legacy six-table archive, restore it onto a disposable instance at the
 **archive's original schema version**, then apply the newer migrations in

@@ -10,4 +10,6 @@ test-results/
 .env*
 !.env.example
 supabase/.temp/
+
+# Keep legacy local n8n credentials and state untracked after retirement.
 automation/n8n/local/.local-dev/

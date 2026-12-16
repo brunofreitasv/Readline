@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { isSameOriginRequest } from '@/lib/security/same-origin';
 import { requireOwner } from '@/features/auth/owner';
-import { approveAndPublish, getPublicationPreview, PublicationError, readPublicationDelivery, retryPublicationDelivery, unpublish, type PublicationReviewToken } from '@/features/publishing/service';
+import { approveAndPublish, getPublicationPreview, PublicationError, unpublish, type PublicationReviewToken } from '@/features/publishing/service';
 import type { Locale } from '@/features/articles/types';
 
 async function assertSameOrigin() {
@@ -52,26 +52,5 @@ export async function unpublishAction(input: { articleId: string; locale: Locale
     return { ok: true as const };
   } catch (error) {
     return { ok: false as const, code: error instanceof PublicationError ? error.code : 'PUBLICATION_FAILED' };
-  }
-}
-
-export async function publicationOutboxStatusAction(articleId: string) {
-  try {
-    await assertSameOrigin();
-    const owner = await requireOwner();
-    return { ok: true as const, delivery: await readPublicationDelivery(owner, articleId) };
-  } catch (error) {
-    return { ok: false as const, code: error instanceof PublicationError ? error.code : 'UNAUTHORIZED' };
-  }
-}
-
-export async function retryPublicationOutboxAction(eventId: string) {
-  try {
-    await assertSameOrigin();
-    const owner = await requireOwner();
-    await retryPublicationDelivery(owner, eventId);
-    return { ok: true as const };
-  } catch (error) {
-    return { ok: false as const, code: error instanceof PublicationError ? error.code : 'UNAUTHORIZED' };
   }
 }
