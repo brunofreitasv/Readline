@@ -2,6 +2,10 @@
 
 The committed workflows target **n8n 2.50.11**, import without Git sync, and are **inactive and dry-run by default**. Readline publishes independently; a webhook acknowledgement means only that n8n stored the immutable article event. No draft or account credentials cross the article webhook. X receives only the final post text when explicitly enabled, not the article Markdown. No image is downloaded or uploaded; null or valid optional same-origin image metadata uses the text/link-preview path.
 
+## Local interactive testing
+
+For Windows/Docker Desktop, use the [automated local rehearsal](local/README.md): isolated database, local HTTPS, generated credentials, imported workflows and simulated Gemini with no real social send. Do not follow the production HTTPS deployment steps below for a local-only test.
+
 ## Set up an isolated instance
 
 1. Configure the reverse proxy to accept HTTPS, bound bodies to 1 MiB, avoid logging bearer headers and bodies, and limit editor/API access to operators. Expose only the intended production webhooks, with the approval path additionally behind the operator network where practical. Use a stable `WEBHOOK_URL` and a distinct operator URL. n8n listens on localhost in the sample; the inbox DB is not published. Generate separate values for each secret before starting Compose. The two named volumes persist the independent n8n application and inbox stores.

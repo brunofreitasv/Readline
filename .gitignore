@@ -10,3 +10,4 @@ test-results/
 .env*
 !.env.example
 supabase/.temp/
+automation/n8n/local/.local-dev/

@@ -15,7 +15,14 @@
     "test:integration": "vitest run tests/integration --no-file-parallelism",
     "test:e2e": "playwright test",
     "start": "next start",
-    "test:sql": "node tests/sql/workflow.mjs"
+    "test:sql": "node tests/sql/workflow.mjs",
+    "local:n8n:setup": "node automation/n8n/local/dev.mjs setup",
+    "local:n8n:dev": "node automation/n8n/local/dev.mjs dev",
+    "local:n8n:worker": "node automation/n8n/local/dev.mjs worker",
+    "local:n8n:previews": "node automation/n8n/local/dev.mjs previews",
+    "local:n8n:approve": "node automation/n8n/local/dev.mjs approve",
+    "local:n8n:stop": "node automation/n8n/local/dev.mjs stop",
+    "test:n8n:local": "node --test automation/n8n/local/*.test.mjs"
   },
   "dependencies": {
     "@google/genai": "3.6.1",

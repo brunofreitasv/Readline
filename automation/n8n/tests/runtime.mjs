@@ -127,10 +127,20 @@ async function post(path,body,token){
   const raw=await r.text();try{return [r.status,JSON.parse(raw)];}catch{return [r.status,raw];}
 }
 const ingest=(body,token=bearer.ingest)=>post('readline-publication-v1',body,token);
+const ack=e=>[202,{accepted:true,eventId:e.eventId}];
 const approve=(body,token=bearer.approval)=>post('readline-approve-x-v1',body,token);
 const tick=()=>post('fixture-process',{},'Bearer fixture-process');
 const prepApproval=(e,hash)=>({eventId:e.eventId,channel:'x',previewHash:hash});
 
+function addFixtureClock(w) {
+  w.nodes.push({name:'Fixture external clock',id:'00000000-0000-4000-8000-012345678919',
+    webhookId:'fixture-process',type:'n8n-nodes-base.webhook',typeVersion:2.3,position:[0,500],
+    parameters:{httpMethod:'POST',path:'fixture-process',authentication:'headerAuth',responseMode:'onReceived',options:{}},
+    credentials:{httpHeaderAuth:{id:'RdlTestClock0001',name:'Fixture clock'}}});
+  w.connections['Fixture external clock']={main:[[{node:'Site config',type:'main',index:0}]]};
+  const timer=w.nodes.find(n=>n.name==='Scheduled processor');
+  timer.parameters.rule.interval=[{field:'cronExpression',expression:'0 0 1 1 *'}];
+}
 async function fixtures(live) {
   const dir=join(cwd,live?'workflows-live':'workflows-dry');
   await mkdir(dir);
@@ -142,13 +152,7 @@ async function fixtures(live) {
     if(live) cfg.parameters.jsCode=cfg.parameters.jsCode.replace('"liveX":false','"liveX":true');
     if(filename==='preview-distribute'){
       // Only the test copy adds a manually controlled clock trigger to the production graph.
-      w.nodes.push({name:'Fixture external clock',id:'00000000-0000-4000-8000-012345678919',
-        webhookId:'fixture-process',type:'n8n-nodes-base.webhook',typeVersion:2.3,position:[0,500],
-        parameters:{httpMethod:'POST',path:'fixture-process',authentication:'headerAuth',responseMode:'onReceived',options:{}},
-        credentials:{httpHeaderAuth:{id:'RdlTestClock0001',name:'Fixture clock'}}});
-      w.connections['Fixture external clock']={main:[[{node:'Site config',type:'main',index:0}]]};
-      const timer=w.nodes.find(n=>n.name==='Scheduled processor');
-      timer.parameters.rule.interval=[{field:'cronExpression',expression:'0 0 1 1 *'}];
+      addFixtureClock(w);
       // Enable the connector in both fixture phases: dry-run must stay safe
       // even with a configured and enabled node.
       w.nodes.find(n=>n.name==='Create X post').disabled=false;
@@ -197,6 +201,61 @@ try {
   await sql.query(await file('sql/grant-runtime.sql'));
   const sc=connect(dbRole);await sc.connect();
   await assert.rejects(sc.query('SELECT * FROM readline_distribution.inbox'),{code:'42501'});await sc.end();
+  if (process.env.READLINE_N8N_LOCAL_PROFILE === '1') {
+    // Native rehearsal of the generated local profile: only replace its fixed
+    // proxy transport with loopback and add a deterministic test clock.
+    const {createLocalArtifacts} = await import('../local/artifacts.mjs');
+    const {createMock} = await import('../local/mock-gemini.mjs');
+    const mockGeminiKey = 'fixture-local-mock-gemini-key-123456789';
+    const model = createMock(mockGeminiKey);
+    servers.push(model);
+    model.listen(0, dbHost); await once(model, 'listening');
+    const dir = join(cwd, 'workflows-local');
+    await mkdir(dir);
+    const source = await Promise.all(['ingest-article','approve-redistribution','preview-distribute'].map(async name => ({
+      filename: name+'.json', workflow:JSON.parse(await file('workflows/'+name+'.json')),
+    })));
+    const generated = createLocalArtifacts({
+      ingressSecret:bearer.ingest.slice(7),statusSecret:bearer.status.slice(7), approvalSecret:bearer.approval.slice(7),
+      inboxRuntimePassword:'fixture-native-postgres-trust-only',mockGeminiKey,
+    }, source);
+    const postgres = generated.credentials.find(c => c.type === 'postgres');
+    Object.assign(postgres.data, {host:dbHost,port:dbPort,database:'postgres',password:''});
+    generated.credentials.push({id:'RdlTestClock0001',name:'Fixture clock',type:'httpHeaderAuth',
+      data:{name:'Authorization',value:'Bearer fixture-process'}});
+    const credsPath = join(cwd,'credentials.json');
+    await writeFile(credsPath,JSON.stringify(generated.credentials),{mode:0o600});
+    run(cli,['import:credentials','--input='+credsPath]);
+    for (const {filename,workflow} of generated.workflows) {
+      const node = workflow.nodes.find(n=>n.name==='Site config');
+      node.parameters.jsCode = node.parameters.jsCode.replace('https://proxy:3444/gemini','http://'+dbHost+':'+port(model)+'/gemini')
+        .replace('https://proxy:3444',mockBase);
+      if (workflow.id==='RdlDistPreview01') addFixtureClock(workflow);
+      await writeFile(join(dir,filename),JSON.stringify(workflow));
+    }
+    await startN8n(dir);
+    const local = event => ({...event,canonicalUrl:event.canonicalUrl.replace('https://public.example','https://localhost:3443')});
+    const original=local(first), revised=local(update);
+    const state=async (e,expected)=>eventually(async()=>{
+      const {rows:[r]}=await sql.query('SELECT * FROM readline_distribution.x_destination WHERE event_id=$1',[e.eventId]);
+      return r?.state===expected ? r : null;
+    },e.eventId+' '+expected);
+    assert.deepEqual(await ingest(original),ack(original));
+    await tick(); const preview=await state(original,'dry_run');
+    assert.match(preview.preview.text,/^Prévia simulada [0-9a-f]{8}/);
+    assert(preview.preview.text.endsWith(original.canonicalUrl));
+    assert.equal(preview.send_attempts,0);
+    assert.deepEqual(await ingest(revised),ack(revised));
+    await tick(); const changed=await state(revised,'awaiting_approval');
+    assert.match(changed.preview.text,/^Prévia simulada [0-9a-f]{8}/);
+    assert.notEqual(preview.preview.text,changed.preview.text);
+    assert.equal((await approve(prepApproval(revised,preview.preview_hash)))[0],409);
+    assert.equal((await approve(prepApproval(revised,changed.preview_hash)))[0],200);
+    assert.equal((await state(revised,'dry_run')).send_attempts,0);
+    assert.equal(sent.length,0);
+    assert.ifError(providerError);
+    info('PASS generated local profile: native n8n + actual mock Gemini, distinct original/update previews, exact approval and zero X attempts.');
+  } else {
   const header=(id,name,headerName,value)=>({id,name,type:'httpHeaderAuth',data:{name:headerName,value}});
   const cred=[
     header('RdlDistEventAuth','Readline publication ingress bearer','Authorization',bearer.ingest),
@@ -214,7 +273,6 @@ try {
   info(run(cli,['import:credentials','--input='+credsPath]).trim().split('\n').at(-1));
   const row=async e=>(await sql.query('SELECT * FROM readline_distribution.x_destination WHERE event_id=$1',[e.eventId])).rows[0];
   const state=(e,s)=>eventually(async()=>{const r=await row(e);return r?.state===s?r:null;},e.eventId+' '+s);
-  const ack=e=>[202,{accepted:true,eventId:e.eventId}];
 
   // RED when executed on the baseline: the CLI cannot find the versioned workflow files.
   await startN8n(await fixtures(false));
@@ -497,6 +555,7 @@ try {
   assert.ifError(providerError);
   await sql.end(); sql=null;
   info('PASS live mock: current initial sent, update required exact approval, duplicate concurrent approvals/claims sent once, 500 and actual transport timeout uncertain, withdrawal stopped send, three invalid model calls exhaust generation; four status outages spend none and recover with one model call/preview and no send.');
+  }
 }catch(error){
   console.error(error);console.error(log.slice(-100).join(''));
   if(sql) console.error(await sql.query('SELECT event_id,state,result,generation_attempts,send_attempts FROM readline_distribution.x_destination').then(r=>r.rows).catch(()=>[]));

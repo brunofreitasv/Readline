@@ -142,6 +142,10 @@ curl --fail-with-body -sS -X POST http://localhost:3000/api/internal/worker \
 
 In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Each authenticated POST can take one eligible review step and one due outbox attempt independently. `processed: true` means the worker picked up work, not that the job succeeded. A review can take multiple POSTs; check the job's status in the studio. Do not call the worker during integration tests.
 
+## Interactive local n8n rehearsal
+
+Use [the automated Docker Desktop development profile](../../automation/n8n/local/README.md) to exercise publication from the real local Studio and view mock distribution previews. It requires a provisioned local Supabase owner; it never calls the real Gemini or X services.
+
 ## Run the n8n rehearsal
 
 Use the [native local runtime instructions](../../automation/n8n/README.md#local-verification).

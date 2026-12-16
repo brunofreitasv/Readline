@@ -2,7 +2,7 @@ import type { CookieOptions } from '@supabase/ssr';
 
 type AuthCookieOptions = Pick<CookieOptions, 'httpOnly' | 'secure' | 'sameSite' | 'path'>;
 
-export function authCookieOptions(siteUrl: string): AuthCookieOptions {
+export function validatedAuthOrigin(siteUrl: string): URL {
   let origin: URL;
   try {
     origin = new URL(siteUrl);
@@ -16,5 +16,10 @@ export function authCookieOptions(siteUrl: string): AuthCookieOptions {
     throw new Error('SITE_URL must be an HTTPS origin (HTTP is allowed only for loopback)');
   }
 
+  return origin;
+}
+
+export function authCookieOptions(siteUrl: string): AuthCookieOptions {
+  const origin = validatedAuthOrigin(siteUrl);
   return { httpOnly: true, secure: origin.protocol === 'https:', sameSite: 'lax', path: '/' };
 }

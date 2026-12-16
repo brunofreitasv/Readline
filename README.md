@@ -32,6 +32,8 @@ cp .env.example .env.local
 
 In PowerShell, use `Copy-Item .env.example .env.local` to copy the environment file. Follow the [local setup guide](docs/operations/deployment.md#1-run-locally) to start Supabase, apply migrations, and configure keys. Run `npm run dev`, then open the [homepage](http://localhost:3000/pt). Legacy English section URLs redirect to the same site; English originals retain their own article URLs. Set up Google sign-in and provision the owner account to access `/studio`.
 
+For an interactive local n8n dry-run without a public domain or API keys, see [local n8n rehearsal](automation/n8n/local/README.md).
+
 ## Documentation
 
 - [Setup and deployment](docs/operations/deployment.md) covers OAuth, migrations, Vercel, and the worker.
