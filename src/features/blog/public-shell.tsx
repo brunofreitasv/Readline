@@ -15,7 +15,7 @@ export async function PublicShell({ children, section, article }: {
     <BlogHeader section={section} article={article} siteTitle={profile.site_title} />
     <main id="portfolio-content" tabIndex={-1}>{children}</main>
     <footer className="portfolio-footer">
-      <p>Publicação independente sobre software, inteligência e engenharia.</p>
+      <p>Escrito por {profile.profile_canonical?.title || profile.site_title}.</p>
       <nav aria-label="Rodapé">
         <a href={publicSectionPath('resume')} aria-current={section === 'resume' ? 'page' : undefined}>Currículo</a>
         <a href={publicFeedPath} aria-label="Feed RSS">RSS</a>
