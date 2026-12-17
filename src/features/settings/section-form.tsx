@@ -33,6 +33,10 @@ function SharedFields({ value, onChange }: { value: SettingsShared; onChange: (i
     <label className="studio-field">Nome na aba do navegador
       <input className="studio-control" value={value.browser_title} maxLength={64}
         onChange={(event) => onChange({ ...value, browser_title: event.target.value })} required /></label>
+    <label className="studio-field">Texto do rodapé
+      <input className="studio-control" value={value.footer_text} maxLength={160}
+        onChange={(event) => onChange({ ...value, footer_text: event.target.value })} />
+      <span className="studio-meta">Deixe em branco para mostrar apenas os links.</span></label>
   </> : <>
     <label className="studio-field">Perfil do GitHub
       <input className="studio-control" inputMode="url" value={value.github_url} maxLength={200}

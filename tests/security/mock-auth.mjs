@@ -229,7 +229,7 @@ export async function startMockAuth({
       const realEditorialEndpoint = editorialDb && (
         (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release'].includes(path)) ||
         (method === 'POST' && ['/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
-          '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/change_resume_v4'].includes(path))
+          '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/read_settings_section_v5', '/rest/v1/rpc/save_settings_section_v5', '/rest/v1/rpc/change_resume_v4'].includes(path))
       );
       if (realEditorialEndpoint) {
         try {
@@ -277,14 +277,14 @@ export async function startMockAuth({
         return json(response, 200, { content: resumeLocale, legacyDrafts: null,
           revision: 0, release: null, sourceLocale: 'en', history: [] });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_settings_section_v4') {
+      if (method === 'POST' && role === 'owner' && ['/rest/v1/rpc/read_settings_section_v4','/rest/v1/rpc/read_settings_section_v5'].includes(path)) {
         const args = await readBody(request);
         if (['profile', 'identity'].includes(args.p_section)) {
           const profile = args.p_section === 'profile';
           record('read');
           return json(response, 200, { section: args.p_section, revision: 0, sourceLocale: 'pt', isPublished: false,
             content: profile ? { title: 'Caderno técnico', bio: '' } : { slogan: 'Engenharia na fronteira.' },
-            shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline' },
+            shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline', ...(path.endsWith('_v5') ? { footer_text: 'Escrito por readline.' } : {}) },
           });
         }
       }

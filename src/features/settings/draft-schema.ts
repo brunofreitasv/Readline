@@ -8,7 +8,7 @@ export type SettingsSection = z.infer<typeof sectionSchema>;
 const profileLocal = z.strictObject({ title: z.string(), bio: z.string() });
 const identityLocal = z.strictObject({ slogan: z.string() });
 const profileShared = z.strictObject({ github_url: z.string(), linkedin_url: z.string() });
-const identityShared = z.strictObject({ site_title: z.string(), browser_title: z.string() });
+const identityShared = z.strictObject({ site_title: z.string(), browser_title: z.string(), footer_text: z.string() });
 export const profileLocalInput = z.strictObject({
   title: z.string().trim().min(1).max(100),
   bio: z.string().trim().max(3000),
@@ -20,6 +20,7 @@ export const profileSharedInput = z.strictObject({
 });
 export const identitySharedInput = z.strictObject({
   site_title: siteIdentityInput.shape.site_title, browser_title: siteIdentityInput.shape.browser_title,
+  footer_text: z.string().trim().max(160).refine(value => !/[\r\n]/.test(value), 'Não use quebras de linha.'),
 });
 
 const common = {

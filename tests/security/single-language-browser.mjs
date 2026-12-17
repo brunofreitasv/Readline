@@ -75,6 +75,9 @@ await runWithFixtureApp(async (app) => {
 
     await identityTab.click();
     const slogan = 'Um único slogan publicado.';
+    const footer = identity.getByRole('textbox', { name: /Texto do rodapé/ });
+    const footerText = 'Rodapé personalizado.';
+    await footer.fill(footerText);
     await identity.getByRole('textbox', { name: 'Slogan' }).fill(slogan);
     await identity.getByRole('button', { name: 'Salvar e publicar' }).click();
     await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
@@ -83,6 +86,14 @@ await runWithFixtureApp(async (app) => {
     await expect(visitor.getByRole('heading', { level: 1 })).toHaveText(slogan);
     await visitor.reload();
     await expect(visitor.getByRole('heading', { level: 1 })).toHaveText(slogan);
+    await expect(visitor.getByText(footerText, { exact: true })).toBeVisible();
+    await footer.fill('');
+    await identity.getByRole('button', { name: 'Salvar e publicar' }).click();
+    await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
+    await visitor.reload();
+    await expect(visitor.getByText(footerText, { exact: true })).toHaveCount(0);
+    await expect(visitor.locator('footer p')).toHaveCount(0);
+    await expect(visitor.getByRole('navigation', { name: 'Rodapé' }).getByText('Currículo')).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Ativar tema escuro' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-editorial-theme', 'dark');
@@ -142,7 +153,8 @@ await runWithFixtureApp(async (app) => {
 
     assert.deepEqual(errors, [], 'no runtime hydration or CSP errors');
     const writes = app.fixture.events().filter(e => e.operation === 'write');
-    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v4')).length >= 2);
+    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v4')).length >= 1);
+    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v5')).length >= 2);
     assert.ok(writes.filter(e => e.path.endsWith('change_resume_v4')).length >= 3);
     console.log('PASS: hydrated Chromium, real migrated Settings/CV RPC saves, hard reload, visible public result, private draft/published separation, unified navigation, article editor, desktop/mobile, light/dark');
   } finally {

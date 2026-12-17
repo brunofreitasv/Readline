@@ -11,14 +11,14 @@ function parseSection<S extends SettingsSection>(section: S, data: unknown): Set
 
 export async function getSettingsDraft<S extends SettingsSection>(section: S): Promise<SettingsDraft<S>> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('read_settings_section_v4', { p_section: section });
+  const { data, error } = await supabase.rpc(section === 'identity' ? 'read_settings_section_v5' : 'read_settings_section_v4', { p_section: section });
   if (error) throw new Error(error.message);
   return parseSection(section, data);
 }
 
 export async function publishSettingsSection(command: SettingsSave): Promise<SettingsDraft> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('save_settings_section_v4', {
+  const { data, error } = await supabase.rpc(command.section === 'identity' ? 'save_settings_section_v5' : 'save_settings_section_v4', {
     p_section: command.section, p_expected_revision: command.revision,
     p_content: command.content, p_shared: command.shared,
   });

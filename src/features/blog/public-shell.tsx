@@ -10,12 +10,13 @@ export async function PublicShell({ children, section, article }: {
   children: ReactNode; section: PublicSection; article?: boolean;
 }) {
   const profile = await getPublicSiteProfile();
+  const footerText = profile.footer_text ?? `Escrito por ${profile.profile_canonical?.title || profile.site_title}.`;
   return <div className="portfolio" lang="pt-BR">
     <a href="#portfolio-content" className="portfolio-skip">Ir para o conteúdo</a>
     <BlogHeader section={section} article={article} siteTitle={profile.site_title} />
     <main id="portfolio-content" tabIndex={-1}>{children}</main>
     <footer className="portfolio-footer">
-      <p>Escrito por {profile.profile_canonical?.title || profile.site_title}.</p>
+      {footerText && <p>{footerText}</p>}
       <nav aria-label="Rodapé">
         <a href={publicSectionPath('resume')} aria-current={section === 'resume' ? 'page' : undefined}>Currículo</a>
         <a href={publicFeedPath} aria-label="Feed RSS">RSS</a>

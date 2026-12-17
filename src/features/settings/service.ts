@@ -8,7 +8,7 @@ export const defaultProfile = {
 };
 
 export const defaultPublicSiteProfile = {
-  ...defaultProfile, ...defaultSiteIdentity,
+  ...defaultProfile, ...defaultSiteIdentity, footer_text: null as string | null,
   profile_source_locale: null as 'pt' | 'en' | null,
   profile_canonical: null as { title: string; bio: string } | null,
   identity_source_locale: null as 'pt' | 'en' | null,
@@ -17,7 +17,7 @@ export const defaultPublicSiteProfile = {
 
 export async function getSiteProfile() {
   const client = await createClient();
-  const { data, error } = await client.from('site_settings').select('title_pt,title_en,bio_pt,bio_en,github_url,linkedin_url,site_title,browser_title,slogan_pt,slogan_en,profile_source_locale,profile_canonical,identity_source_locale,identity_canonical').maybeSingle();
+  const { data, error } = await client.from('site_settings').select('title_pt,title_en,bio_pt,bio_en,github_url,linkedin_url,site_title,browser_title,slogan_pt,slogan_en,profile_source_locale,profile_canonical,identity_source_locale,identity_canonical,footer_text').maybeSingle();
   if (error) throw new Error('PROFILE_READ_FAILED');
   return { ...defaultPublicSiteProfile, ...data } as typeof defaultPublicSiteProfile;
 }
