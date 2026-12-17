@@ -53,7 +53,7 @@ test('cannot approve a preview whose full review is missing or failed; retries r
       await page.goto('/studio/articles/' + articleId);
       await expect(page.getByText('Não foi possível sincronizar a revisão e a publicação.')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
-      await expect(page.getByRole('group', { name: 'Reconheça os apontamentos desta revisão antes de publicar' })).toHaveCount(0);
+      await expect(page.getByRole('group', { name: 'Reconheça os apontamentos antes de publicar' })).toHaveCount(0);
       await setFault(null);
       await page.getByRole('button', { name: 'Atualizar revisão e prévia' }).click();
       await expect(page.getByText(/Trecho retornado pelo Tavily/)).toBeVisible();
@@ -102,6 +102,10 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   const second = await context.newPage();
   await second.goto('/studio/articles/' + articleId);
   const publish = page.getByRole('button', { name: 'Publicar', exact: true });
+  const inheritedWarning = page.getByRole('checkbox', { name: /Apontamento factual anterior: A informação/ });
+  await expect(inheritedWarning).toBeVisible();
+  await expect(publish).toBeDisabled();
+  await inheritedWarning.check();
   await expect(publish).toBeEnabled();
   await second.getByRole('button', { name: 'Solicitar revisão' }).click();
   await expect(second.getByText('Aguarde ou cancele a revisão para poder publicar.')).toBeVisible();
@@ -110,6 +114,8 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(second.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
   await publish.click();
   await expect(page.getByText(/A revisão mudou. Confira/)).toBeVisible();
+  await expect(publish).toBeDisabled();
+  await inheritedWarning.check();
   await expect(publish).toBeEnabled();
   await publish.click();
   await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();

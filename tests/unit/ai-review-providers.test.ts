@@ -42,3 +42,22 @@ it('fails closed before network for a private query and bounds returned sources 
   expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({ max_results: 8, include_raw_content: false });
   expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: 'error' });
 });
+
+it('routes an approved URL only through Tavily and accepts its exact result', async () => {
+  const url = 'https://git-scm.com/book/en/v2/Getting-Started-A-Short-History-of-Git';
+  const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ results: [
+    { url: 'https://elsewhere.example.org/doc', title: 'Wrong host', content: 'Wrong' },
+    { url: url + '?different=1', title: 'Wrong result', content: 'Wrong' },
+    { url, title: 'Exact source', content: 'Git was created in 2005.' },
+  ] })));
+  vi.stubGlobal('fetch', fetch);
+  const signal = new AbortController().signal;
+  const hint = { id:'author_source_1', query:url, domain:'git-scm.com', exactUrl:url };
+  await expect(searchCommunity(url, 'test', signal, {...hint, domain:'elsewhere.example.org'})).rejects.toThrow('UNSAFE_SEARCH_QUERY');
+  expect(fetch).not.toHaveBeenCalled();
+  const sources = await searchCommunity(url, 'test', signal, hint);
+  expect(sources.map(item => item.url)).toEqual([url]);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toBe('https://api.tavily.com/search');
+  expect(JSON.parse(fetch.mock.calls[0][1].body)).toMatchObject({query:url,include_domains:['git-scm.com']});
+});

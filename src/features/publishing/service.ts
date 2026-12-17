@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { isPriorWarning, type PriorFinding } from '@/features/ai/review-continuity';
 import type { Locale, Revision } from '@/features/articles/types';
 import { latestJob } from '@/features/jobs/queue';
 import { jobStatusLabels, type JobStatus } from '@/features/jobs/types';
@@ -14,7 +15,7 @@ export type PublicationReviewToken = { id: string; status: JobStatus } | null;
 export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 'title' | 'slug' | 'body' | 'tags' | 'hash' | 'sourceRevisionId'> & {
   review: PublicationReviewToken;
   lifecycleToken: string;
-  findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null }>;
+  findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null; sourceRevisionId?: string; contextChanged?: boolean }>;
   publishedRevisionId: string | null;
   publishedSlug: string | null;
   wasPublished: boolean;
@@ -54,6 +55,10 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     if (error) raise(error);
     findings = (data ?? []) as PublicationPreview['findings'];
   }
+  const { data: inherited, error: inheritedError } = await supabase.rpc('owner_review_continuity', { p_revision_id: revision.id });
+  if (inheritedError || !Array.isArray(inherited)) raise(inheritedError ?? { message: 'PUBLICATION_FAILED' });
+  findings.push(...(inherited as PriorFinding[]).filter(isPriorWarning).map(({ id, quote, phase, sourceRevisionId, contextChanged }) =>
+    ({ id, quote, phase, sourceRevisionId, contextChanged })));
   const { data: lifecycle, error: lifecycleError } = await supabase.rpc('owner_publication_lifecycle', { p_article_id: revision.article_id });
   if (lifecycleError) raise(lifecycleError);
   if (typeof lifecycle?.lifecycleToken !== 'string' || !SHA256.test(lifecycle.lifecycleToken)

@@ -30,8 +30,8 @@ it('keeps a live historical translation in the withdrawal state, never as the ed
     };
     return query;
   });
-  fixture.rpc.mockResolvedValue({ data: { lifecycleToken: 'a'.repeat(64), publishedRevisionId: null, publishedSlug: null,
-    wasPublished: true, hasHistoricalPublication: true, publicationSourceConflict: true }, error: null });
+  fixture.rpc.mockImplementation(async (name: string) => name === 'owner_review_continuity' ? {data: [], error: null} : ({ data: { lifecycleToken: 'a'.repeat(64), publishedRevisionId: null, publishedSlug: null,
+    wasPublished: true, hasHistoricalPublication: true, publicationSourceConflict: true }, error: null }));
   const preview = await getPublicationPreview({ id: 'owner' }, 'draft');
   expect(preview).toMatchObject({ id: 'draft', locale: 'en', body: 'Private draft',
     review: { id: 'latest', status: 'cancelled' }, wasPublished: true, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, hasHistoricalPublication: true, publicationSourceConflict: true });

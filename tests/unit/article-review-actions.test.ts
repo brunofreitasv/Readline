@@ -1,5 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest';
-import { applyReviewSuggestionsAction, loadReviewAction } from '@/features/ai/review-actions';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { applyReviewSuggestionsAction, loadReviewAction, requestReviewAction } from '@/features/ai/review-actions';
 
 const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(), from: vi.fn(), rpc: vi.fn(),
@@ -14,6 +14,7 @@ vi.mock('@/features/articles/repository', () => ({
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: mocks.from, rpc: mocks.rpc, auth: { getUser: async () => ({ data: { user: owner } }) } }) }));
 
 const owner = { id: 'owner' };
+afterEach(() => vi.unstubAllEnvs());
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -78,7 +79,27 @@ it('loads the exact current review independently of a capped history', async () 
     };
     return query;
   });
+  mocks.rpc.mockResolvedValue({ data: [], error: null });
   const result = await loadReviewAction(revisionId);
   expect(result.findings).toHaveLength(81);
   expect(result.findings.filter(finding => finding.jobId === jobId)).toEqual([latest]);
+});
+
+it('does not silently attach to a concurrent review with different factual options', async () => {
+  const revisionId = '5364423b-068e-4caf-9109-73ec33aec1bf';
+  for (const [key,value] of Object.entries({
+    GEMINI_API_KEY:'dummy',GEMINI_MODEL:'gemini-3-flash',AI_MONTHLY_BUDGET_MICROUSD:'10000',
+    AI_INPUT_MICROUSD_PER_MILLION:'1',AI_OUTPUT_MICROUSD_PER_MILLION:'1',AI_SEARCH_MICROUSD_PER_REQUEST:'1',TAVILY_API_KEY:'dummy',
+  })) vi.stubEnv(key,value);
+  mocks.rpc.mockResolvedValue({ data: { id:'review', revision_id:revisionId, kind:'review', payload:{} }, error:null });
+  expect(await requestReviewAction(revisionId,{sources:'Git public history',recheck:false})).toEqual({ok:false,code:'REVIEW_ACTIVE'});
+  expect(mocks.rpc).toHaveBeenCalledWith('enqueue_job',{p_kind:'review',p_revision_id:revisionId,
+    p_payload:{reviewOptions:{sources:['Git public history'],recheck:false}}});
+  const options = {sources:'https://private.local/path',recheck:false};
+  mocks.rpc.mockClear();
+  expect(await requestReviewAction(revisionId,options)).toEqual({ok:false,code:'INVALID_REVIEW_OPTIONS'});
+  expect(mocks.rpc).not.toHaveBeenCalled();
+  vi.stubEnv('TAVILY_API_KEY','');
+  expect(await requestReviewAction(revisionId,{sources:'Git public history',recheck:true})).toEqual({ok:false,code:'REVIEW_SEARCH_DISABLED'});
+  expect(mocks.rpc).not.toHaveBeenCalled();
 });

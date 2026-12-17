@@ -23,3 +23,11 @@ test('matching no-review reads are valid, but a failed read cannot count as no r
   expect(coherentReviewSnapshot(null, none)).toBe(false);
   expect(coherentReviewSnapshot({ job: null, findings: [] }, null)).toBe(false);
 });
+
+test('requires identical inherited acknowledgments even before a fresh job', () => {
+  const inherited = { id: 'inherited', quote: 'Historical fact.', phase: 'factual' as const, sourceRevisionId: 'previous', contextChanged: true };
+  const detail = { job: null, findings: [], continuity: [{ ...inherited, outcome: 'challenged' as const }] };
+  expect(coherentReviewSnapshot(detail, { review: null, findings: [inherited] })).toBe(true);
+  expect(coherentReviewSnapshot(detail, { review: null, findings: [] })).toBe(false);
+  expect(coherentReviewSnapshot(detail, { review: null, findings: [{...inherited,contextChanged:false}] })).toBe(false);
+});

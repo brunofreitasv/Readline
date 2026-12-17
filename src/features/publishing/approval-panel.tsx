@@ -80,7 +80,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
       {changing && factualStatus !== 'completed' && <p className="studio-meta">A checagem factual desta revisão não foi concluída. Você pode publicar mesmo assim.</p>}
       {changing && preview.findings.length > 0 && (
         <fieldset className="studio-checklist" disabled={operation !== null || reviewActive || publishDisabled}>
-          <legend>Reconheça os apontamentos desta revisão antes de publicar</legend>
+          <legend>Reconheça os apontamentos antes de publicar</legend>
           {preview.findings.map((finding) => <label key={finding.id} className="studio-check">
             <input type="checkbox" checked={acknowledged.includes(finding.id)} onChange={(event) => {
               const checked = event.target.checked;
@@ -89,7 +89,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
                 return { token, ids: checked ? [...ids, finding.id] : ids.filter(id => id !== finding.id) };
               });
             }} />
-            <span>{finding.phase === 'editorial' ? 'Sugestão editorial' : finding.phase === 'factual' ? 'Apontamento factual' : 'Apontamento'}: {finding.quote}</span>
+            <span>{finding.sourceRevisionId ? 'Apontamento factual anterior' : finding.phase === 'editorial' ? 'Sugestão editorial' : finding.phase === 'factual' ? 'Apontamento factual' : 'Apontamento'}: {finding.quote}{finding.contextChanged && ' (o contexto mudou)'}</span>
           </label>)}
         </fieldset>
       )}

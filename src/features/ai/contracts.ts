@@ -30,7 +30,7 @@ export type EditorialCategory = typeof EDITORIAL_CATEGORIES[number];
 export type FactualOutcome = 'supported' | 'challenged' | 'mixed' | 'insufficient';
 export type ReviewV2Finding = Finding & (
   | { phase: 'editorial'; editorialCategory: EditorialCategory; outcome: 'suggestion'; suggestion: string }
-  | { phase: 'factual'; editorialCategory: null; outcome: FactualOutcome; suggestion: null }
+  | { phase: 'factual'; editorialCategory: null; outcome: FactualOutcome; suggestion: string | null; searchHint?: string }
 );
 export type FactualClaim = Extract<ReviewV2Finding, { phase: 'factual' }>;
 export type ReviewPhaseStatus = 'disabled' | 'unavailable' | 'not_started' | 'pending' | 'completed' | 'failed' | 'cancelled';

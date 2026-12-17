@@ -7,6 +7,8 @@ import { cancelJob, enqueue, latestJob } from '@/features/jobs/queue';
 import { createClient } from '@/lib/supabase/server';
 import { readAiConfig, readReviewSearchKey } from './budget';
 import { REVIEW_LIMITS, type EditorialCategory, type FactualOutcome, type Finding } from './contracts';
+import { reviewOptions } from './review-source-hints';
+import type { PriorFinding } from './review-continuity';
 import { applyEditorialEdits, reviewPhaseStatuses } from './review';
 
 export type ReviewFinding = Finding & {
@@ -31,27 +33,41 @@ export async function loadReviewAction(revisionId: string) {
   if (job) history.or(`job_id.is.null,job_id.neq.${job.id}`);
   // A long review history may hit the API's row cap. Fetch the current,
   // bounded job separately so older runs cannot hide its findings.
-  const [current, previous] = await Promise.all([
+  const [current, previous, continuity] = await Promise.all([
     job ? selectFindings().eq('job_id', job.id).order('created_at').order('id') : { data: [], error: null },
     history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
+    client.rpc('owner_review_continuity', { p_revision_id: revisionId }),
   ]);
-  if (current.error || previous.error) throw new Error('REVIEW_READ_FAILED');
+  if (current.error || previous.error || continuity.error || !Array.isArray(continuity.data)) throw new Error('REVIEW_READ_FAILED');
   const calls = Array.isArray(job?.checkpoint.calls) ? job.checkpoint.calls : [];
   const config = readAiConfig();
   const enabled = config !== null;
   return {
     enabled,
+    searchEnabled: Boolean(readReviewSearchKey(config)),
+    continuity: continuity.data as PriorFinding[],
     ...reviewPhaseStatuses(job, enabled, Boolean(readReviewSearchKey(config))),
     job: job && { id: job.id, status: job.status, errorCode: job.errorCode, steps: calls.length },
     findings: [...(current.data ?? []), ...(previous.data ?? [])] as ReviewFinding[],
   };
 }
 
-export async function requestReviewAction(revisionId: string) {
+export async function requestReviewAction(revisionId: string, input?: unknown) {
   const owner = await requireOwner();
-  if (!readAiConfig()) return { ok: false as const, code: 'AI_DISABLED' };
+  const config = readAiConfig();
+  if (!config) return { ok: false as const, code: 'AI_DISABLED' };
+  let options;
+  try { options = reviewOptions(input); }
+  catch { return { ok: false as const, code: 'INVALID_REVIEW_OPTIONS' }; }
+  if ((options.sources.length || options.recheck) && !readReviewSearchKey(config)) {
+    return { ok: false as const, code: 'REVIEW_SEARCH_DISABLED' };
+  }
   try {
-    await enqueue(owner, 'review', revisionId);
+    const job = await enqueue(owner, 'review', revisionId, (options.sources.length || options.recheck) ? { reviewOptions: options } : {});
+    // The queue deduplicates per revision. Never present another tab's
+    // already-running job as having accepted these settings.
+    const queued = reviewOptions(job.payload?.reviewOptions);
+    if (JSON.stringify(queued) !== JSON.stringify(options)) return { ok: false as const, code: 'REVIEW_ACTIVE' };
     return { ok: true as const };
   } catch (error) {
     return { ok: false as const, code: error instanceof Error && error.message === 'STALE' ? 'STALE' : 'QUEUE_FAILED' };

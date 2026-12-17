@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ResearchHint } from './review-source-hints';
 import type { Locale } from '@/features/articles/types';
 import { EDITORIAL_CATEGORIES, REVIEW_LIMITS, type Evidence, type FactualClaim, type Finding,
   type ReviewPhaseStatus, type ReviewV2Finding, type Usage } from './contracts';
@@ -81,6 +82,7 @@ export const PUBLIC_RESEARCH_TOPICS = {
   model_context_protocol: 'site:modelcontextprotocol.io specification MCP tool annotations transport authorization',
   playwright_auto_waiting: 'site:playwright.dev Playwright actionability auto waiting test isolation',
   openid_pkce: 'OpenID Connect authorization code PKCE RFC 7636 official specification',
+  git_history: 'site:git-scm.com book a short history of Git creation first release 2005',
   git_worktree: 'site:git-scm.com git worktree lock prune official documentation',
 } as const;
 const allowedQueries: ReadonlySet<string> = new Set(Object.values(PUBLIC_RESEARCH_TOPICS));
@@ -110,18 +112,20 @@ function insufficientExplanation(locale: Locale, hasQuery: boolean) {
     : 'No relevant, approved public query is available for this claim.';
 }
 
-export function parseFactualClaims(body: string, input: unknown, locale: Locale = 'en'): FactualClaim[] {
+export function parseFactualClaims(body: string, input: unknown, locale: Locale = 'en', hints: readonly ResearchHint[] = []): FactualClaim[] {
   return validSpans(body, claimEntries.parse(input).filter(item => !item.category || item.category === 'fact'))
     .map(({ quote, searchTopic }) => {
       const searchQuery = searchTopic && Object.hasOwn(PUBLIC_RESEARCH_TOPICS, searchTopic)
         ? PUBLIC_RESEARCH_TOPICS[searchTopic as keyof typeof PUBLIC_RESEARCH_TOPICS] : undefined;
+      const searchHint = hints.find(hint => hint.id === searchTopic)?.id;
       return { id: crypto.randomUUID(), quote, phase: 'factual', category: 'fact', status: 'inconclusive',
-        editorialCategory: null, outcome: 'insufficient', suggestion: null, evidence: [], searchQuery,
-        explanation: insufficientExplanation(locale, Boolean(searchQuery)) };
+        editorialCategory: null, outcome: 'insufficient', suggestion: null, evidence: [], searchQuery, ...(searchHint ? { searchHint } : {}),
+        explanation: insufficientExplanation(locale, Boolean(searchQuery || searchHint)) };
     });
 }
 
 const factualAssessment = z.object({
+  correction: z.unknown().optional(),
   explanation: z.string().min(1).max(3000),
   references: z.array(z.discriminatedUnion('relation', [
     z.object({ id: z.string().min(1).max(32), relation: z.enum(['supports','challenges','qualifies']),
@@ -129,12 +133,29 @@ const factualAssessment = z.object({
     z.object({ id: z.string().min(1).max(32), relation: z.literal('irrelevant'), excerpt: z.null() }),
   ])).max(8),
 });
+const correctionSchema = z.object({
+  text: z.string().trim().min(1).max(800),
+  supportIds: z.array(z.string().min(1).max(32)).min(1).max(8),
+});
+const numbersIn = (text: string): string[] => text.match(/[+−-]?\p{N}+(?:[.,]\p{N}+)*[%‰]?/gu) ?? [];
+
+function hasCitedNumbers(quote: string, correction: string, evidence: Evidence[], supportIds: string[]): boolean {
+  const seen = new Set(numbersIn(quote));
+  for (const source of evidence) {
+    if (source.supportId && supportIds.includes(source.supportId)) {
+      for (const number of numbersIn(source.excerpt ?? '')) seen.add(number);
+    }
+  }
+  // This check covers literal new numbers, not semantic entailment.
+  return numbersIn(correction).every(number => seen.has(number));
+}
+
 const hasMaterialText = (excerpt: string): boolean => (excerpt.match(/[\p{L}\p{N}]/gu)?.length ?? 0) >= 10;
 
 export function assessFactualClaim(claim: FactualClaim, input: unknown, sources: Evidence[], locale: Locale = 'en'): FactualClaim {
   const answer = factualAssessment.parse(input);
   const insufficient: FactualClaim = { ...claim, status: 'inconclusive', outcome: 'insufficient', suggestion: null,
-    evidence: [], explanation: insufficientExplanation(locale, Boolean(claim.searchQuery)) };
+    evidence: [], explanation: insufficientExplanation(locale, Boolean(claim.searchQuery || claim.searchHint)) };
   if (!sources.length || answer.references.length !== sources.length) return insufficient;
   const seen = new Set<string>();
   const evidence: Evidence[] = [];
@@ -151,7 +172,15 @@ export function assessFactualClaim(claim: FactualClaim, input: unknown, sources:
   const challenges = evidence.some(item => item.relation === 'challenges');
   const qualified = evidence.some(item => item.relation === 'qualifies');
   const outcome = qualified || (supports && challenges) ? 'mixed' : supports ? 'supported' : 'challenged';
-  return { ...claim, outcome, evidence, explanation: answer.explanation,
+  const correction = correctionSchema.safeParse(answer.correction);
+  const suggestion = (outcome === 'challenged' || outcome === 'mixed') && correction.success
+    && correction.data.text !== claim.quote && /^[^\u0000-\u001f\u007f]+$/u.test(correction.data.text)
+    && new Set(correction.data.supportIds).size === correction.data.supportIds.length
+    && correction.data.supportIds.every(id => evidence.some(item => item.supportId === id))
+    && correction.data.supportIds.some(id => evidence.some(item => item.supportId === id && item.relation !== 'supports'))
+    && hasCitedNumbers(claim.quote, correction.data.text, evidence, correction.data.supportIds)
+    ? correction.data.text : null;
+  return { ...claim, outcome, evidence, suggestion, explanation: answer.explanation,
     status: outcome === 'supported' ? 'supported' : outcome === 'challenged' ? 'contradicted' : 'inconclusive' };
 }
 

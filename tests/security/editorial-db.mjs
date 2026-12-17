@@ -128,6 +128,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     cancel_job: ['select public.cancel_job($1) as value',['job_id']],
     apply_editorial_suggestions: ['select public.apply_editorial_suggestions($1,$2,$3,$4,$5) as value',
       ['revision_id','expected_hash','finding_ids','new_body','new_hash']],
+    owner_review_continuity: ['select public.owner_review_continuity($1) as value',['revision_id']],
     owner_publication_lifecycle: ['select public.owner_publication_lifecycle($1) as value',['article_id']],
     approve_and_publish_review_v3: ['select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as value',
       ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token']],

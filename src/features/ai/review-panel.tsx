@@ -47,6 +47,8 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDiff, setShowDiff] = useState(false);
+  const [sourceHints, setSourceHints] = useState('');
+  const [recheck, setRecheck] = useState(false);
   const request = useRef(0);
   const previousKey = useRef<string | null>(null);
   const activeJobId = state?.active ? state.job?.id : null;
@@ -84,6 +86,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const current = state?.findings.filter(({ jobId }) => jobId === state.job?.id) ?? [];
   const editorial = current.filter(({ phase }) => phase === 'editorial');
   const factual = current.filter(({ phase }) => phase === 'factual');
+  const prior = state?.continuity ?? [];
   const legacy = current.filter(({ phase }) => phase === null);
   const historical = state?.findings.filter((finding) => finding.jobId !== state.job?.id) ?? [];
   const edits = editorial.filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
@@ -103,12 +106,31 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       setMessage(code === 'REVISION_RELOAD_FAILED' ? 'A revisão pode ter sido salva. Atualize a página para conferir.'
+        : code === 'INVALID_REVIEW_OPTIONS' ? 'Informe até três fontes, uma por linha: termo público ou link HTTPS sem parâmetros.'
+        : code === 'REVIEW_SEARCH_DISABLED' ? 'A busca de fontes não está configurada.'
+        : code === 'REVIEW_ACTIVE' ? 'Já existe uma revisão em andamento com outras opções. Aguarde ou cancele antes de tentar novamente.'
         : code === 'STALE' || code === 'INVALID_SELECTION' ? 'O rascunho ou a revisão mudou. Confira a revisão atual antes de tentar novamente. Seu texto não foi substituído.'
         : 'Não foi possível concluir a ação.');
       await refresh();
     } finally {
       setBusy(false);
     }
+  }
+
+  async function copyCorrection(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage('Sugestão copiada. O rascunho não foi alterado.');
+    } catch { setMessage('Não foi possível copiar. Você pode selecionar o texto manualmente.'); }
+  }
+
+  function correction(finding: Finding) {
+    const text = finding.suggestion;
+    if (!text || !finding.evidence.length || (finding.outcome !== 'challenged' && finding.outcome !== 'mixed')) return null;
+    return <div className="studio-inset">
+      <p>Sugestão de correção para revisar:</p><blockquote>{text}</blockquote>
+      <button type="button" className="studio-button" onClick={() => void copyCorrection(text)}>Copiar sugestão</button>
+    </div>;
   }
 
   async function apply() {
@@ -129,13 +151,28 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     <section className="studio-panel" aria-labelledby="review-heading">
       <h2 id="review-heading">Revisar artigo</h2>
       <p className="studio-meta">Opcional. A revisão se refere ao rascunho salvo e não altera o texto automaticamente.</p>
+      {state?.searchEnabled && <details className="studio-inset">
+        <summary>Opções de checagem factual</summary>
+        <p className="studio-meta">Até três fontes opcionais, uma por linha: termo de pesquisa público ou link HTTPS sem parâmetros. Esses dados podem ser enviados ao Gemini e ao Tavily. Não inclua informações privadas.</p>
+        <label>Fontes para a próxima checagem
+          <textarea value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
+            disabled={busy || active || editorBusy || refreshing} />
+        </label>
+        <label className="studio-check">
+          <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
+            disabled={busy || active || editorBusy || refreshing} />
+          <span>Rechecar também fatos já avaliados</span>
+        </label>
+      </details>}
       <div className="studio-actions">
         <button className="studio-button" type="button" disabled={busy || editorBusy || active || refreshing || !state?.enabled}
           onClick={() => void perform(async () => {
-            const result = await requestReviewAction(revision.id);
+            const result = await requestReviewAction(revision.id, { sources: sourceHints, recheck });
             if (!result.ok) throw new Error(result.code);
             setSelected(new Set());
             setShowDiff(false);
+            setSourceHints('');
+            setRecheck(false);
           })}>Solicitar revisão</button>
         {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
           onClick={() => void perform(() => cancelReviewAction(activeJobId))}>Cancelar revisão</button>}
@@ -184,14 +221,25 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         <h3>Checagem factual</h3>
         <p className="studio-meta" role="status">{!state ? 'Estado da checagem não disponível'
           : state.factualStatus !== 'completed' ? phaseLabels[state.factualStatus]
-          : !factual.length ? 'Checagem concluída · Nenhuma afirmação verificável identificada'
+          : !factual.length && !prior.length ? 'Checagem concluída · Nenhuma afirmação verificável identificada'
           : 'Checagem concluída · Não equivale à verificação integral do artigo'}</p>
         {factual.length > 0 && <ol className="studio-findings">{factual.map(finding => <li key={finding.id}>
           <p>{finding.outcome ? outcomes[finding.outcome] : 'Resultado inconclusivo'}</p>
           <blockquote>{finding.quote}</blockquote>
           <p>{finding.explanation}</p>
           <EvidenceList finding={finding} />
+          {correction(finding)}
         </li>)}</ol>}
+        {prior.length > 0 && <details className="studio-inset" open={prior.some(f => f.outcome !== 'supported') || undefined}>
+          <summary>Resultados de checagens anteriores ({prior.length})</summary>
+          <p className="studio-meta">Não foram verificados novamente nesta revisão. Se o contexto mudou, releia antes de publicar.</p>
+          <ol className="studio-findings">{prior.map(finding => <li key={finding.id}>
+            <p>{outcomes[finding.outcome]}{finding.contextChanged && ' · Contexto alterado'}</p>
+            <blockquote>{finding.quote}</blockquote><p>{finding.explanation}</p>
+            <EvidenceList finding={finding} />
+            {!finding.contextChanged && correction(finding)}
+          </li>)}</ol>
+        </details>}
       </div>
       {legacy.length > 0 && <div className="studio-stack studio-panel-divider">
         <h3>Apontamentos desta revisão (formato antigo)</h3>

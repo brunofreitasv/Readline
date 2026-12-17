@@ -151,3 +151,21 @@ Automated tests use mock providers. The following is a separate, operator-run dr
 3. In **Configurações → Distribuição**, check the connection, select only dedicated test channels, and enable distribution. Publish one new synthetic article and [POST to the worker](#run-the-worker-locally) until the preview and delivery state settle. Inspect the exact copy and verify it appears as a **draft** in Buffer, with no scheduled or sent item.
 4. Publish an update. Confirm the new destination preview first waits for approval in Readline. Approve the exact current preview once and run the worker again. Check that the second draft is tied to the update, and that an old or superseded approval cannot create a draft. A disabled integration or a newly selected channel must not backfill anything.
 5. Disable distribution and clean up the test drafts in Buffer manually. Revoking the test key or disabling the integration does not delete remote drafts. Use mock providers for timeout, lost receipt, disconnect and other failure cases; do not try to provoke them on a production account.
+
+### Verify continuity in editorial review
+
+Against a disposable local stack with migrations 0031–0032, save a scratch
+draft with a checkable false claim. Run a review with test provider credentials
+or use the deterministic SQL/unit fixtures. Keep the false sentence while
+editing unrelated text and saving a new revision. Check the prior finding is
+still visible and that publication requires acknowledgment; change its
+heading or repeat the sentence and check the prior finding is marked as
+having changed context. Remove the claim to clear that carryover.
+
+Open **Opções de checagem factual** to add up to three explicitly public
+search phrases or plain HTTPS URLs, or to recheck previously evaluated facts.
+URL hints use the exact search result, never a direct fetch from that site.
+A correction is copy-only. New numeric tokens must appear in its cited
+excerpts, but the author still needs to verify the wording and meaning.
+If testing publication, use a disposable local database and leave
+distribution disabled. Do not use production articles or credentials.

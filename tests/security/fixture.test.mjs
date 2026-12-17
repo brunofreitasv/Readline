@@ -81,6 +81,8 @@ test('editorial fixture publishes without Buffer and reads distribution only as 
   const saved = await fixture.request('/rest/v1/article_revisions?id=eq.' + revision, { session: owner });
   const [{ article_id: articleId }] = await saved.json();
   const lifecycle = await value('owner_publication_lifecycle', { p_article_id: articleId });
+  assert.deepEqual(await value('owner_review_continuity',{p_revision_id:revision}),[]);
+  assert.equal((await rpc('owner_review_continuity',{p_revision_id:revision},fixture.issueSession('other'))).status,403);
   await value('approve_and_publish_review_v3', {
     p_revision_id: revision, p_expected_hash: hash, p_acknowledged_finding_ids: [],
     p_expected_review_job_id: null, p_expected_review_status: null, p_expected_lifecycle_token: lifecycle.lifecycleToken,

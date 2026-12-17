@@ -215,11 +215,11 @@ export async function startMockAuth({
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|unpublish_article|owner_article_distribution|save_article_revision_v2)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|unpublish_article|owner_article_distribution|save_article_revision_v2)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb, role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {
-            record(method === 'POST' && !path.endsWith('/owner_article_distribution') ? 'write' : 'read');
+            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|review_continuity)$/.test(path) ? 'write' : 'read');
             return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
           }
         } catch (error) {

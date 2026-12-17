@@ -4,6 +4,7 @@ import { actualUsage, estimateUsage, readAiConfig, readReviewSearchKey, reserveU
 import { GeminiProvider, ReviewOutputError } from '@/features/ai/gemini';
 import { searchCommunity } from '@/features/ai/search';
 import { REVIEW_LIMITS, type ReviewStepResult, type Usage } from '@/features/ai/contracts';
+import { researchHints, reviewOptions } from '@/features/ai/review-source-hints';
 import { isPublicResearchQuery, type ReviewCheckpointV2 } from '@/features/ai/review';
 import { mapRevision } from '@/features/articles/repository';
 import type { Revision } from '@/features/articles/types';
@@ -47,20 +48,37 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   });
 
   if (!config) return fail('AI_DISABLED');
+  let options;
+  try { options = reviewOptions(job.payload?.reviewOptions); }
+  catch { return fail('INVALID_REVIEW_OPTIONS'); }
+  if ((options.sources.length || options.recheck) && !searchKey) return fail('REVIEW_SEARCH_DISABLED');
+  const hints = researchHints(options);
   if (!searchKey && phase !== 'editorial') return completeWithoutSearch();
   const revision = await getJobRevision(job);
   if (revision.body.length > REVIEW_LIMITS.characters) return fail('INPUT_TOO_LARGE');
   const claim = phase === 'assessment' ? checkpoint.claims[checkpoint.cursor] : undefined;
   if (phase === 'done' || (phase === 'assessment' && !claim)) return fail('INVALID_REVIEW_CHECKPOINT');
 
-  const query = claim?.searchQuery;
-  const willSearch = Boolean(query && isPublicResearchQuery(query));
+  const reusable = new Set<string>();
+  if (phase === 'claims') {
+    const { data, error } = await createAdminClient().rpc('review_prior_claims', { p_job_id: job.id, p_lease_token: job.leaseToken });
+    if (error?.message === 'STALE_REVISION') return fail('STALE_REVISION');
+    if (error || !Array.isArray(data)) throw new Error(error?.message ?? 'CONTINUITY_READ_FAILED');
+    for (const entry of options.recheck || hints.length ? [] : data) {
+      if (entry && typeof entry.quote === 'string') reusable.add(entry.quote);
+    }
+  }
+
+  const hint = hints.find(option => option.id === claim?.searchHint);
+  const query = hint?.query ?? claim?.searchQuery;
+  const willSearch = Boolean(hint || (query && isPublicResearchQuery(query)));
   let result: ReviewStepResult | null = null;
   if (claim && !willSearch) {
     // A claim with no approved public query is reportable, but not verified.
     result = { findings: [claim], usage: { model: config.model, inputTokens: 0, outputTokens: 0, searchRequests: 0 } };
   } else {
-    const input = claim ? { claim: claim.quote } : { title: revision.title, language: revision.locale, body: revision.body };
+    const input = claim ? { claim: claim.quote } : { title: revision.title, language: revision.locale, body: revision.body,
+      ...(phase === 'claims' && hints.length ? { authorSources: hints } : {}) };
     const estimated = estimateUsage(config, JSON.stringify(input) + (willSearch ? ' '.repeat(80_000) : ''), willSearch);
     let reservation: string;
     try {
@@ -73,9 +91,9 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     try {
       const provider = new GeminiProvider(config.apiKey, config.model);
       if (phase === 'editorial') result = await provider.extractEditorial(revision, AbortSignal.timeout(30_000));
-      else if (phase === 'claims') result = await provider.extractFactualClaims(revision, AbortSignal.timeout(30_000));
+      else if (phase === 'claims') result = await provider.extractFactualClaims(revision, AbortSignal.timeout(30_000), hints);
       else if (claim && query && searchKey) {
-        const sources = await searchCommunity(query, searchKey, AbortSignal.timeout(10_000));
+        const sources = await searchCommunity(query, searchKey, AbortSignal.timeout(10_000), hint);
         searchRequests = 1;
         result = sources.length
           ? await provider.assessFact(revision, claim, sources, AbortSignal.timeout(30_000))
@@ -102,7 +120,7 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     checkpoint.factualStatus = searchKey ? 'pending' : 'unavailable';
     checkpoint.nextPhase = searchKey ? 'claims' : 'done';
   } else if (phase === 'claims') {
-    checkpoint.claims = result.findings.filter(finding => finding.phase === 'factual');
+    checkpoint.claims = result.findings.filter(finding => finding.phase === 'factual').filter(finding => !reusable.has(finding.quote));
     checkpoint.cursor = 0;
     checkpoint.nextPhase = checkpoint.claims.length ? 'assessment' : 'done';
     checkpoint.factualStatus = checkpoint.claims.length ? 'pending' : 'completed';
@@ -129,7 +147,7 @@ export async function runNext(): Promise<{ processed: boolean }> {
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (message !== 'STALE_LEASE') {
-      const code = ['BUDGET_EXCEEDED', 'NOT_FOUND'].includes(message) ? message : 'WORKER_STEP_FAILED';
+      const code = ['BUDGET_EXCEEDED', 'NOT_FOUND', 'STALE_REVISION'].includes(message) ? message : 'WORKER_STEP_FAILED';
       try {
         await finishJobStep(job, { status: 'failed', errorCode: code });
       } catch (finishError) {
