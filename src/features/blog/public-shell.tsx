@@ -19,7 +19,9 @@ export async function PublicShell({ children, section, article }: {
       {footerText && <p>{footerText}</p>}
       <nav aria-label="Rodapé">
         <a href={publicSectionPath('resume')} aria-current={section === 'resume' ? 'page' : undefined}>Currículo</a>
-        <a href={publicFeedPath} aria-label="Feed RSS">RSS</a>
+        <a href={publicFeedPath} target="_blank" rel="noopener noreferrer" aria-label="Feed RSS" title="Abre em uma nova aba">
+          RSS <span aria-hidden="true">↗</span>
+        </a>
       </nav>
     </footer>
   </div>;
@@ -33,7 +35,9 @@ export function SocialLinks({ profile, includeRss = false }: { profile: Profile;
   ].filter(([, url]) => url);
   if (!links.length) return null;
   return <nav className="portfolio-social" aria-label="Redes e feed">
-    {links.map(([label, href]) => <a key={label} href={href}>{label} <span aria-hidden="true">↗</span></a>)}
+    {links.map(([label, href]) => <a key={label} href={href} target="_blank" rel="noopener noreferrer" title="Abre em uma nova aba">
+      {label} <span aria-hidden="true">↗</span>
+    </a>)}
   </nav>;
 }
 

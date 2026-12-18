@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { PublicShell } from '@/features/blog/public-shell';
+import { PublicShell, SocialLinks } from '@/features/blog/public-shell';
+import { getPublicSiteProfile } from '@/features/settings/service';
 import { getPublicResumeRelease } from '@/features/resume/service';
 
 vi.mock('next/link', () => ({
@@ -38,4 +39,32 @@ describe('résumé footer document navigation', () => {
     expect(resumeLink).not.toContain('data-client-navigation');
     expect(getPublicResumeRelease).not.toHaveBeenCalled();
   });
+});
+
+it('opens social profiles and both RSS links separately, but keeps the CV in the current tab', async () => {
+  const profile = {
+    ...await getPublicSiteProfile(),
+    github_url: 'https://github.com/example',
+    linkedin_url: 'https://www.linkedin.com/in/example/',
+  };
+  const html = renderToStaticMarkup(await PublicShell({
+    section: 'home', children: SocialLinks({ profile, includeRss: true }),
+  }));
+  const anchorTags = html.match(/<a\b[^>]*>/g) ?? [];
+
+  for (const [href, count] of [
+    ['https://github.com/example', 1],
+    ['https://www.linkedin.com/in/example/', 1],
+    ['/pt/rss.xml', 2],
+  ] as const) {
+    const links = anchorTags.filter(tag => tag.includes(`href="${href}"`));
+    expect(links).toHaveLength(count);
+    for (const link of links) {
+      expect(link).toContain('target="_blank"');
+      expect(link).toMatch(/rel="[^"]*\bnoopener\b/);
+    }
+  }
+  const cv = anchorTags.find(tag => tag.includes('href="/pt/resume"'));
+  expect(cv).toBeDefined();
+  expect(cv).not.toContain('target=');
 });
