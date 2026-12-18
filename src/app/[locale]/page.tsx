@@ -55,7 +55,7 @@ export default async function Home({ params, searchParams }: PublicSectionProps)
 
   return <PublicShell section="home" locale={uiLocale}>
     <section className="portfolio-hero">
-      <p className="portfolio-label">{labels.eyebrow}</p>
+      {profile.theme_line && <p className="portfolio-label" lang={languageTag(slogan.locale)}>{profile.theme_line}</p>}
       <h1 lang={languageTag(slogan.locale)}>{slogan.slogan}</h1>
       <p className="portfolio-hero-description">{labels.description}</p>
       <SocialLinks profile={profile} includeRss locale={uiLocale} />

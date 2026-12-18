@@ -10,7 +10,6 @@ const pt = {
   socials: 'Redes e feed',
   byline: (name: string) => `Escrito por ${name}.`,
   home: {
-    eyebrow: 'Engenharia de software / Inteligência artificial',
     description: 'Como os sistemas inteligentes estão mudando a maneira de criar software.',
     featured: 'Ensaio em destaque', read: 'Ler ensaio', duration: 'min de leitura',
     latest: 'Publicações recentes', all: 'Todos os artigos',
@@ -53,7 +52,6 @@ const en: typeof pt = {
   socials: 'Social links and feed',
   byline: (name) => `Written by ${name}.`,
   home: {
-    eyebrow: 'Software engineering / Artificial intelligence',
     description: 'How intelligent systems are changing the way we build software.',
     featured: 'Featured essay', read: 'Read essay', duration: 'min read',
     latest: 'Recent posts', all: 'All articles',

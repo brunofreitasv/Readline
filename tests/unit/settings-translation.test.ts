@@ -12,11 +12,11 @@ describe('settings authoring', () => {
     for (const slogan of ['', 'one\ntwo', 'a'.repeat(161)]) expect(identityLocalInput.safeParse({ slogan }).success).toBe(false);
   });
   it('accepts only section-specific shared data and keeps the browser label separate', () => {
-    expect(identitySharedInput.parse({ site_title: ' Readline. ', browser_title: ' Notes. ', footer_text: '  Escrito por Bruno.  ' }))
-      .toEqual({ site_title: 'Readline', browser_title: 'Notes.', footer_text: 'Escrito por Bruno.' });
-    expect(identitySharedInput.safeParse({ site_title: 'a'.repeat(65), browser_title: 'b', footer_text: '' }).success).toBe(false);
-    expect(identitySharedInput.parse({ site_title: 'A', browser_title: 'B', footer_text: ' ' }).footer_text).toBe('');
-    for (const footer_text of ['a'.repeat(161), 'line\nbreak']) expect(identitySharedInput.safeParse({ site_title: 'A', browser_title: 'B', footer_text }).success).toBe(false);
+    expect(identitySharedInput.parse({ site_title: ' Readline. ', browser_title: ' Notes. ', footer_text: '  Escrito por Bruno.  ', theme_line: '  IA  ' }))
+      .toEqual({ site_title: 'Readline', browser_title: 'Notes.', footer_text: 'Escrito por Bruno.', theme_line: 'IA' });
+    expect(identitySharedInput.safeParse({ site_title: 'a'.repeat(65), browser_title: 'b', footer_text: '', theme_line: '' }).success).toBe(false);
+    expect(identitySharedInput.parse({ site_title: 'A', browser_title: 'B', footer_text: ' ', theme_line: '' }).footer_text).toBe('');
+    for (const footer_text of ['a'.repeat(161), 'line\nbreak']) expect(identitySharedInput.safeParse({ site_title: 'A', browser_title: 'B', footer_text, theme_line: '' }).success).toBe(false);
     const links = { github_url: 'https://github.com/fixture', linkedin_url: 'https://www.linkedin.com/in/fixture/' };
     expect(profileSharedInput.parse(links)).toEqual(links);
     expect(profileSharedInput.safeParse({ ...links, bio: 'Not a link' }).success).toBe(false);

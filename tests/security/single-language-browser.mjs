@@ -156,7 +156,7 @@ await runWithFixtureApp(async (app) => {
     assert.deepEqual(errors, [], 'no runtime hydration or CSP errors');
     const writes = app.fixture.events().filter(e => e.operation === 'write');
     assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v4')).length >= 1);
-    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v5')).length >= 2);
+    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v6')).length >= 2);
     assert.ok(writes.filter(e => e.path.endsWith('change_resume_v4')).length >= 3);
     console.log('PASS: hydrated Chromium, real migrated Settings/CV RPC saves, hard reload, visible public result, private draft/published separation, unified navigation, article editor, desktop/mobile, light/dark');
   } finally {

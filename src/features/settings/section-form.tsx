@@ -27,7 +27,7 @@ function ContentFields({ locale, value, onChange }: {
   </>;
 }
 
-function SharedFields({ value, onChange }: { value: SettingsShared; onChange: (input: SettingsShared) => void }) {
+function SharedFields({ locale, value, onChange }: { locale: Locale; value: SettingsShared; onChange: (input: SettingsShared) => void }) {
   const copy = settingsCopy[useInterfaceLocale()];
   return <div className="studio-form-columns">{'site_title' in value ? <>
     <label className="studio-field">{copy.siteTitle}
@@ -36,6 +36,10 @@ function SharedFields({ value, onChange }: { value: SettingsShared; onChange: (i
     <label className="studio-field">{copy.browserTitle}
       <input className="studio-control" value={value.browser_title} maxLength={64}
         onChange={(event) => onChange({ ...value, browser_title: event.target.value })} required /></label>
+    <label className="studio-field">{copy.themeLine}
+      <input className="studio-control" lang={lang[locale]} value={value.theme_line} maxLength={160}
+        onChange={(event) => onChange({ ...value, theme_line: event.target.value })} />
+      <span className="studio-meta">{copy.themeLineHint}</span></label>
     <label className="studio-field">{copy.footer}
       <input className="studio-control" value={value.footer_text} maxLength={160}
         onChange={(event) => onChange({ ...value, footer_text: event.target.value })} />
@@ -92,7 +96,7 @@ export function SettingsSectionForm({ initial }: { initial: SettingsDraft }) {
       </fieldset>
       <fieldset className="studio-edit-group studio-edit-section" disabled={pending}>
         <legend>{state.section === 'profile' ? copy.links : copy.siteData}</legend>
-        <SharedFields value={shared} onChange={setShared} />
+        <SharedFields locale={state.sourceLocale} value={shared} onChange={setShared} />
       </fieldset>
       <div className="studio-edit-actions">
         {message ? <p role={message.error ? 'alert' : 'status'}>{message.text}</p> :
