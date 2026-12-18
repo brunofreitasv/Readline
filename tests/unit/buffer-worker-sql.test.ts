@@ -39,8 +39,10 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
   vi.stubEnv('AI_MONTHLY_BUDGET_MICROUSD', '1000000');
   vi.stubEnv('AI_INPUT_MICROUSD_PER_MILLION', '1000000');
   vi.stubEnv('AI_OUTPUT_MICROUSD_PER_MILLION', '1000000');
-  vi.stubEnv('VERCEL_ENV', 'development');
-  vi.stubEnv('BUFFER_LIVE_ENABLED', 'true'); // Even then, development is draft-only.
+  vi.stubEnv('APP_ENV', 'development');
+  vi.stubEnv('NODE_ENV', 'development');
+  vi.stubEnv('BUFFER_LIVE_ENABLED', 'true');
+  vi.stubEnv('BUFFER_ALLOW_LOCAL_LIVE', undefined); // No local live opt-in.
   vi.stubEnv('WORKER_SECRET', 'fixture-worker-key');
   const info = vi.spyOn(console, 'info').mockImplementation(() => {});
   const network = vi.fn(() => { throw new Error('Unexpected network: this test is fully local'); });

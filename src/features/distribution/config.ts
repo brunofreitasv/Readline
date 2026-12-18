@@ -8,6 +8,9 @@ export function readBufferConfig(
   const apiKey = env.BUFFER_API_KEY?.trim();
   if (!apiKey) return null;
 
-  const live = env.VERCEL_ENV === 'production' && env.BUFFER_LIVE_ENABLED === 'true';
+  const production = env.APP_ENV === 'production' && env.NODE_ENV === 'production';
+  const localOptIn = env.APP_ENV === 'development' && env.NODE_ENV === 'development'
+    && env.BUFFER_ALLOW_LOCAL_LIVE === 'true';
+  const live = env.BUFFER_LIVE_ENABLED === 'true' && (production || localOptIn);
   return { apiKey, mode: live ? 'live' : 'draft' };
 }

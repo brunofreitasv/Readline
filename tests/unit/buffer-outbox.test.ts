@@ -15,7 +15,8 @@ describe('distribution worker ticks', () => {
     vi.resetAllMocks();
     vi.stubEnv('BUFFER_API_KEY', 'fixture-key-not-used');
     vi.stubEnv('BUFFER_LIVE_ENABLED', 'true');
-    vi.stubEnv('VERCEL_ENV', 'preview');
+    vi.stubEnv('APP_ENV', 'preview');
+    vi.stubEnv('BUFFER_ALLOW_LOCAL_LIVE', undefined);
     fakes.due.mockResolvedValue(true);
     fakes.recover.mockResolvedValue(0);
     fakes.preview.mockResolvedValue({ processed: false });
@@ -46,12 +47,16 @@ describe('distribution worker ticks', () => {
   });
 
   it.each([
-    { env: 'production', enabled: 'true', mode: 'live' },
-    { env: 'production', enabled: 'false', mode: 'draft' },
-    { env: 'preview', enabled: 'true', mode: 'draft' },
-    { env: undefined, enabled: 'true', mode: 'draft' },
-  ])('bounds work per tick in $env/$enabled using $mode only', async ({ env, enabled, mode }) => {
-    vi.stubEnv('VERCEL_ENV', env);
+    { env: 'production', runtime: 'production', enabled: 'true', local: undefined, mode: 'live' },
+    { env: 'production', runtime: 'production', enabled: 'false', local: undefined, mode: 'draft' },
+    { env: 'development', runtime: 'development', enabled: 'true', local: undefined, mode: 'draft' },
+    { env: 'development', runtime: 'development', enabled: 'true', local: 'true', mode: 'live' },
+    { env: 'preview', runtime: 'production', enabled: 'true', local: 'true', mode: 'draft' },
+    { env: undefined, runtime: 'production', enabled: 'true', local: undefined, mode: 'draft' },
+  ])('bounds work per tick in $env/$enabled using $mode only', async ({ env, runtime, enabled, local, mode }) => {
+    vi.stubEnv('APP_ENV', env);
+    vi.stubEnv('NODE_ENV', runtime);
+    vi.stubEnv('BUFFER_ALLOW_LOCAL_LIVE', local);
     vi.stubEnv('BUFFER_LIVE_ENABLED', enabled);
     fakes.reconcile.mockResolvedValueOnce(true);
     expect(await runPublicationOutbox()).toEqual({ processed: true });

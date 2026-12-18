@@ -27,11 +27,17 @@ describe('Buffer config', () => {
   it.each([
     [{}, 'draft'],
     [{ NODE_ENV: 'production', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
-    [{ VERCEL_ENV: 'development', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
-    [{ VERCEL_ENV: 'preview', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
-    [{ VERCEL_ENV: 'production', BUFFER_LIVE_ENABLED: 'TRUE' }, 'draft'],
-    [{ VERCEL_ENV: 'production', BUFFER_LIVE_ENABLED: 'true' }, 'live'],
-  ])('uses draft except when Vercel production explicitly enables live (%j)', (env, mode) => {
+    [{ VERCEL_ENV: 'production', NODE_ENV: 'production', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
+    [{ APP_ENV: 'prodution', NODE_ENV: 'production', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
+    [{ APP_ENV: 'preview', NODE_ENV: 'development', BUFFER_LIVE_ENABLED: 'true', BUFFER_ALLOW_LOCAL_LIVE: 'true' }, 'draft'],
+    [{ APP_ENV: 'production', NODE_ENV: 'production', BUFFER_LIVE_ENABLED: 'TRUE' }, 'draft'],
+    [{ APP_ENV: 'production', NODE_ENV: 'production', BUFFER_LIVE_ENABLED: 'true' }, 'live'],
+    [{ APP_ENV: 'production', NODE_ENV: 'development', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
+    [{ APP_ENV: 'development', NODE_ENV: 'development', BUFFER_LIVE_ENABLED: 'true' }, 'draft'],
+    [{ APP_ENV: 'development', NODE_ENV: 'development', BUFFER_ALLOW_LOCAL_LIVE: 'true' }, 'draft'],
+    [{ APP_ENV: 'development', NODE_ENV: 'production', BUFFER_LIVE_ENABLED: 'true', BUFFER_ALLOW_LOCAL_LIVE: 'true' }, 'draft'],
+    [{ APP_ENV: 'development', NODE_ENV: 'development', BUFFER_LIVE_ENABLED: 'true', BUFFER_ALLOW_LOCAL_LIVE: 'true' }, 'live'],
+  ])('selects the expected delivery mode for %j', (env, mode) => {
     expect(readBufferConfig({ BUFFER_API_KEY: key, ...env })).toEqual({ apiKey: key, mode });
   });
 });

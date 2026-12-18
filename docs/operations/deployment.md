@@ -1,6 +1,6 @@
 # Setup and deployment
 
-Readline runs on Next.js and Vercel. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; add Gemini, Tavily and Buffer only for optional review, factual checking and distribution.
+Readline runs on Next.js. This guide uses Vercel for hosted examples; Buffer delivery does not require it. Supabase provides the database, authentication, and job queue. Start with the blog and the studio; add Gemini, Tavily and Buffer only for optional review, factual checking and distribution.
 
 ## 1. Run locally
 
@@ -29,8 +29,10 @@ To recreate **only a disposable local database** and reapply migrations, run `su
 | `TAVILY_API_KEY` | Optional. A [Tavily key](https://docs.tavily.com/documentation/api-reference/endpoint/search) and a configured search price enable source-backed factual checking. Without them, Gemini editorial review can still run; the factual phase reports search unavailable. |
 | `AI_MONTHLY_BUDGET_MICROUSD`, `AI_INPUT_MICROUSD_PER_MILLION`, `AI_OUTPUT_MICROUSD_PER_MILLION`, `AI_SEARCH_MICROUSD_PER_REQUEST` | Integers in millionths of a US dollar (US$0.01 = `10000`). The monthly budget must be greater than zero. For Gemini review configure the budget and both token rates. Configure the search rate to enable Tavily, using the actual price per request. Enter zero for a unit price only if that usage is covered. The app estimates costs; this is not a provider billing limit. |
 | `WORKER_SECRET` | Private random secret of at least 32 characters. In a hosted environment, put the same value in Supabase Vault. Use a different secret per environment. |
-| `BUFFER_API_KEY` | Optional server-only Buffer API key. For production, set it only in Vercel's server environment. For local draft testing, use a separate test key in `.env.local`. Do not store it in Supabase Vault. |
-| `BUFFER_LIVE_ENABLED` | Non-secret switch, off by default. Live delivery requires the literal `true`, trusted `VERCEL_ENV=production`, and owner activation for selected channels. Do not set `VERCEL_ENV` manually to bypass draft mode. |
+| `APP_ENV` | Set `development` locally, `preview` in preview deployments and `production` only in the production deployment. Unset or unrecognized values cannot send live. Set this explicitly when upgrading: `VERCEL_ENV` no longer enables live delivery. |
+| `BUFFER_API_KEY` | Optional server-only Buffer API key. For production, set it only in the hosted server environment (Vercel Production if hosted there). For local testing, use a separate test key in `.env.local`. Do not store it in Supabase Vault. |
+| `BUFFER_LIVE_ENABLED` | Non-secret switch, off by default. Live delivery requires literal `true`, an eligible environment and owner activation for selected channels. Production requires `APP_ENV=production` in a Next.js production runtime; preview is draft-only. |
+| `BUFFER_ALLOW_LOCAL_LIVE` | Extra opt-in for `APP_ENV=development` with `npm run dev` and `BUFFER_LIVE_ENABLED=true`. Use only with an isolated test database, key and channel. Leave unset or false elsewhere. |
 
 Generate a different worker secret per environment. For example:
 

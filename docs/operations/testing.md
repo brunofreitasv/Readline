@@ -152,6 +152,21 @@ Automated tests use mock providers. The following is a separate, operator-run dr
 4. Publish an update. Confirm the new destination preview first waits for approval in Readline. Approve the exact current preview once and run the worker again. Check that the second draft is tied to the update, and that an old or superseded approval cannot create a draft. A disabled integration or a newly selected channel must not backfill anything.
 5. Disable distribution and clean up the test drafts in Buffer manually. Revoking the test key or disabling the integration does not delete remote drafts. Use mock providers for timeout, lost receipt, disconnect and other failure cases; do not try to provoke them on a production account.
 
+### Opt in to real delivery from local development
+
+This sends to the test social channel through the real Buffer account. Use an isolated test database, a test Buffer key and a dedicated test channel. Keep secrets server-side and use a reachable canonical origin for the article link, or the social post will contain a loopback URL other readers cannot open.
+
+In `.env.local`, alongside the normal local setup, set:
+
+```dotenv
+APP_ENV=development
+BUFFER_LIVE_ENABLED=true
+BUFFER_ALLOW_LOCAL_LIVE=true
+```
+
+Restart with `npm run dev`. From Studio, select only your test channel and save the distribution settings in live mode. Publish a new synthetic article or version, approve the exact new preview if it is an update, and [run the worker](#run-the-worker-locally). Existing drafts are not promoted. Check Buffer: live mode **adds to its queue**; it does not send immediately. Only the receipt marked sent confirms publication. After testing, disable distribution or restore draft mode (turn off the switches, restart, and save the settings). Already queued posts must be canceled in Buffer if you do not want them to go out.
+
+
 ### Verify continuity in editorial review
 
 Against a disposable local stack with migrations 0031–0032, save a scratch
