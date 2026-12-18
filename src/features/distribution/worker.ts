@@ -3,7 +3,8 @@ import 'server-only';
 import { createDiagnosticIds, type DiagnosticEvent } from '@/features/observability/events';
 import { reportDiagnostic, withDiagnosticReports } from '@/features/observability/report';
 import { BufferError, type BufferChannel, type BufferClient, type BufferPostReceipt } from './buffer-client';
-import type { BufferConfig } from './config';
+import { bufferPublicationUrlPolicy, type BufferConfig } from './config';
+import { previewMatchesPublicationOrigin } from './event-schema';
 import { lostBufferBinding, lostBufferBindingFromError, mapBufferChannelHealth, mapBufferProviderHealth } from './health';
 import type { BufferDestinationLease, BufferDestinationOutcome, BufferDestinationReceipt, BufferHealthObservation } from './repository';
 
@@ -110,11 +111,13 @@ async function dispatchBufferDestination(
 
   const armStart = performance.now();
   const localBlock = claimed.mode !== config.mode ? 'STALE_INTENT' : !claimed.previewHash || !claimed.previewText
-    ? 'PREVIEW_CHANGED' : claimed.requiresApproval && !claimed.approvedAt ? 'APPROVAL_REQUIRED' : null;
-  if (claimed.mode !== config.mode || !claimed.previewHash || !claimed.previewText
-    || (claimed.requiresApproval && !claimed.approvedAt)) {
+    ? 'PREVIEW_CHANGED' : claimed.requiresApproval && !claimed.approvedAt ? 'APPROVAL_REQUIRED'
+    : config.mode === 'live'
+      && !previewMatchesPublicationOrigin(claimed.previewText, process.env.SITE_URL, bufferPublicationUrlPolicy('live'))
+      ? 'STALE_INTENT' : null;
+  if (localBlock) {
     await gateway.deferBufferDestination(claimed, 'PROVIDER_BLOCKED', 3_600);
-    reportDistribution(claimed, 'distribution.pre_arm', 'blocked', localBlock ?? 'PROVIDER_BLOCKED', armStart);
+    reportDistribution(claimed, 'distribution.pre_arm', 'blocked', localBlock, armStart);
     return true;
   }
 

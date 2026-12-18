@@ -199,6 +199,35 @@ it.each(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000'])
   },
 );
 
+it.each(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000'])(
+  'generates live test copy from %s only with local live enabled', async site => {
+    vi.stubEnv('SITE_URL', site);
+    vi.stubEnv('APP_ENV', 'development');
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('BUFFER_LIVE_ENABLED', 'true');
+    vi.stubEnv('BUFFER_ALLOW_LOCAL_LIVE', 'true');
+    fake.rpc.mockResolvedValueOnce({ data: { ...claimed, channels: [{ ...x, mode: 'live' }] }, error: null });
+    fake.generate.mockResolvedValueOnce({ text: JSON.stringify(goodCopy.filter(copy => copy.channelId === 'x')), usageMetadata });
+    await runNextDistributionPreview('live');
+    expect(fake.generate).toHaveBeenCalledOnce();
+    expect(finish().p_copies[0].text).toBe('X hook\n\nX summary\n\n' + site + '/pt/artigos/publico');
+  },
+);
+
+it.each(['http://blog.example.org', 'http://192.168.0.20:3000', 'http://test.localhost:3000', 'http://127.0.0.2:3000'])(
+  'never extends the local live HTTP exception to %s', async site => {
+    vi.stubEnv('SITE_URL', site);
+    vi.stubEnv('APP_ENV', 'development');
+    vi.stubEnv('NODE_ENV', 'development');
+    vi.stubEnv('BUFFER_LIVE_ENABLED', 'true');
+    vi.stubEnv('BUFFER_ALLOW_LOCAL_LIVE', 'true');
+    fake.rpc.mockResolvedValueOnce({ data: { ...claimed, channels: [{ ...x, mode: 'live' }] }, error: null });
+    await runNextDistributionPreview('live');
+    expect(rpcCalls()).not.toContain('reserve_ai_usage');
+    expect(fake.generate).not.toHaveBeenCalled();
+  },
+);
+
 it.each(['http://localhost:3000', 'https://localhost:444', 'https://127.0.0.2', 'http://blog.example.org'])(
   'never generates live copy for a loopback or HTTP origin %s', async site => {
     vi.stubEnv('SITE_URL', site);

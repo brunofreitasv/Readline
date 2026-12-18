@@ -154,7 +154,7 @@ Automated tests use mock providers. The following is a separate, operator-run dr
 
 ### Opt in to real delivery from local development
 
-This sends to the test social channel through the real Buffer account. Use an isolated test database, a test Buffer key and a dedicated test channel. Keep secrets server-side and use a reachable canonical origin for the article link, or the social post will contain a loopback URL other readers cannot open.
+This sends to the test social channel through the real Buffer account. Use an isolated test database, a test Buffer key and a dedicated test channel. Keep secrets server-side. No public domain or tunnel is required: the local live opt-in accepts HTTP on `localhost`, `127.0.0.1`, or `[::1]`. The test post will contain a loopback link other readers cannot open. Hosted live sends still require a public HTTPS origin.
 
 In `.env.local`, alongside the normal local setup, set:
 
@@ -164,7 +164,7 @@ BUFFER_LIVE_ENABLED=true
 BUFFER_ALLOW_LOCAL_LIVE=true
 ```
 
-Restart with `npm run dev`. From Studio, select only your test channel and save the distribution settings in live mode. Publish a new synthetic article or version, approve the exact new preview if it is an update, and [run the worker](#run-the-worker-locally). Existing drafts are not promoted. Check Buffer: live mode **adds to its queue**; it does not send immediately. Only the receipt marked sent confirms publication. After testing, disable distribution or restore draft mode (turn off the switches, restart, and save the settings). Already queued posts must be canceled in Buffer if you do not want them to go out.
+Restart with `npm run dev`. From Studio, select only your test channel and save the distribution settings in live mode. Publish a new synthetic article or version, approve the exact new preview if it is an update, and [run the worker](#run-the-worker-locally). Existing drafts are not promoted. If a live preview for the current publication already failed before sending, use **Tentar gerar prévia novamente** rather than publishing another version. Check Buffer: live mode **adds to its queue**; it does not send immediately. Only the receipt marked sent confirms publication. After testing, disable distribution or restore draft mode (turn off the switches, restart, and save the settings). Already queued posts must be canceled in Buffer if you do not want them to go out.
 
 
 ### Verify continuity in editorial review

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BufferError, type BufferAccount, type BufferPostReceipt } from '@/features/distribution/buffer-client';
 import type { BufferConfig } from '@/features/distribution/config';
 import { dispatchNextBufferDestination, reconcileNextBufferPost, refreshBufferHealth,
@@ -55,6 +55,38 @@ function setup() {
   const run = (config = draft) => dispatchNextBufferDestination(config, gateway, client, () => now);
   return { gateway, client, run };
 }
+
+beforeEach(() => {
+  vi.stubEnv('SITE_URL', 'https://blog.example');
+});
+afterEach(() => vi.unstubAllEnvs());
+
+it.each([
+  { environment: 'production', runtime: 'production', local: 'false', site: 'http://localhost:3000', sends: false },
+  { environment: 'development', runtime: 'development', local: 'false', site: 'http://localhost:3000', sends: false },
+  { environment: 'development', runtime: 'development', local: 'true', site: 'http://localhost:3001', sends: false },
+  { environment: 'development', runtime: 'development', local: 'true', site: 'http://localhost:3000', sends: true },
+])('fences a queued localhost preview in $environment (opt-in $local, site $site)', async ({ environment, runtime, local, site, sends }) => {
+  vi.stubEnv('APP_ENV', environment);
+  vi.stubEnv('NODE_ENV', runtime);
+  vi.stubEnv('BUFFER_LIVE_ENABLED', 'true');
+  vi.stubEnv('BUFFER_ALLOW_LOCAL_LIVE', local);
+  vi.stubEnv('SITE_URL', site);
+  const { gateway, client, run } = setup();
+  const previewText = 'Hook\n\nSummary\n\nhttp://localhost:3000/pt/artigos/verificacao';
+  const claimed = { ...destination, mode: 'live' as const, previewText };
+  gateway.claimBufferDestination.mockResolvedValueOnce(claimed);
+  gateway.armBufferDestination.mockResolvedValueOnce({ ...arm, mode: 'live', previewText });
+  client.createPost.mockResolvedValueOnce({ ...receipt, status: 'scheduled', text: previewText });
+  expect(await run(live)).toBe(true);
+  if (sends) {
+    expect(client.createPost).toHaveBeenCalledExactlyOnceWith({ channelId: claimed.channelId, mode: 'live', text: previewText });
+  } else {
+    expect(client.discover).not.toHaveBeenCalled();
+    expect(gateway.armBufferDestination).not.toHaveBeenCalled();
+    expect(client.createPost).not.toHaveBeenCalled();
+  }
+});
 
 describe('Buffer one-time dispatch', () => {
   it('uses the exact atomically armed copy and persists actual draft status', async () => {

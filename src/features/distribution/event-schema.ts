@@ -6,7 +6,7 @@ const publicArticlePaths = {
 } as const;
 const publicAssetPath = /^\/(?:[a-z\d_-][a-z\d._-]*\/)*[a-z\d_-][a-z\d._-]*\.(?:avif|gif|jpe?g|png|webp)$/i;
 
-type PublicationUrlPolicy = 'https' | 'draft' | 'live';
+export type PublicationUrlPolicy = 'https' | 'draft' | 'live' | 'local-live';
 
 function parsePublicUrl(value: string, policy: PublicationUrlPolicy): URL | undefined {
   try {
@@ -17,8 +17,10 @@ function parsePublicUrl(value: string, policy: PublicationUrlPolicy): URL | unde
     const exactLocal = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
     const loopback = exactLocal || host === 'localhost' || host.endsWith('.localhost')
       || /^127\./.test(host) || /^\[::ffff:7f[\da-f]{2}:/.test(host);
-    const permitted = url.protocol === 'https:' ? policy !== 'live' || !loopback
-      : policy === 'draft' && url.protocol === 'http:' && exactLocal;
+    const permitsLocal = policy === 'draft' || policy === 'local-live';
+    const permitted = url.protocol === 'https:'
+      ? policy === 'https' || policy === 'draft' || !loopback || (permitsLocal && exactLocal)
+      : permitsLocal && url.protocol === 'http:' && exactLocal;
     if (permitted && value === url.origin + url.pathname) return url;
   } catch {
     return undefined;
@@ -64,15 +66,35 @@ const publicationEventSchema = z.strictObject({
 
 export type PublicationEvent = z.infer<typeof publicationEventSchema>;
 
+function parseCanonicalArticleUrl(value: string, policy: PublicationUrlPolicy): URL | undefined {
+  const canonical = parsePublicUrl(value, policy);
+  if (!canonical || !publicArticlePaths[eventLocale(canonical.pathname)].test(canonical.pathname)
+    || canonical.pathname.split('/').at(-1)!.length > 200) return undefined;
+  return canonical;
+}
+
+function eventLocale(path: string): 'pt' | 'en' {
+  return path.startsWith('/en/') ? 'en' : 'pt';
+}
+
+/** Recheck the final line before dispatching an already-approved live preview. */
+export function previewMatchesPublicationOrigin(text: string, siteOrigin: string | undefined, policy: PublicationUrlPolicy): boolean {
+  if (!siteOrigin || !text.includes('\n')) return false;
+  try {
+    return parseCanonicalArticleUrl(text.slice(text.lastIndexOf('\n') + 1), policy)?.origin === parseExpectedOrigin(siteOrigin, policy);
+  } catch {
+    return false;
+  }
+}
+
 // Pass the configured origin at trust boundaries. Without one, this checks only
 // the shape of the URL and that an optional image shares its origin.
 export function parsePublicationEvent(input: unknown, expectedSiteOrigin?: string, policy: PublicationUrlPolicy = 'https'): PublicationEvent {
   const event = publicationEventSchema.parse(input);
   const expectedOrigin = expectedSiteOrigin !== undefined ? parseExpectedOrigin(expectedSiteOrigin, policy) : undefined;
-  const canonical = parsePublicUrl(event.canonicalUrl, policy);
+  const canonical = parseCanonicalArticleUrl(event.canonicalUrl, policy);
   if (!canonical || (expectedOrigin !== undefined && canonical.origin !== expectedOrigin)
-    || !publicArticlePaths[event.locale].test(canonical.pathname)
-    || canonical.pathname.split('/').at(-1)!.length > 200) {
+    || eventLocale(canonical.pathname) !== event.locale) {
     throw new Error('INVALID_PUBLICATION_CANONICAL_URL');
   }
   if (event.imageUrl !== null) {

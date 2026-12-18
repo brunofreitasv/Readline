@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage, type AiConfig } from '@/features/ai/budget';
 import type { Usage } from '@/features/ai/contracts';
 import { geminiAccessRejected, GeminiOutputError, GeminiProvider } from '@/features/ai/gemini';
+import { bufferPublicationUrlPolicy } from './config';
 import { parsePublicationEvent, publicationCanonicalUrl, type PublicationEvent } from './event-schema';
 import { bufferPreviewIsCurrent, claimBufferPreview, finishBufferPreview,
   type ClaimedBufferPreview, type PreviewErrorCode } from './repository';
@@ -134,8 +135,9 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
 
   let event: PublicationEvent;
   try {
-    const canonicalUrl = publicationCanonicalUrl(siteOrigin, claim.event.locale, claim.slug, mode);
-    event = parsePublicationEvent({ ...claim.event, canonicalUrl }, siteOrigin, mode);
+    const urlPolicy = bufferPublicationUrlPolicy(mode);
+    const canonicalUrl = publicationCanonicalUrl(siteOrigin, claim.event.locale, claim.slug, urlPolicy);
+    event = parsePublicationEvent({ ...claim.event, canonicalUrl }, siteOrigin, urlPolicy);
     if (event.eventId !== job.publicationEventId || event.revisionId !== job.revisionId) throw new Error('INVALID_EVENT');
   } catch {
     await fail('PREVIEW_FAILED');
