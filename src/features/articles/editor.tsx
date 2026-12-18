@@ -186,7 +186,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }, [openReview, head]);
   useEffect(() => {
     titleRef.current?.focus({ preventScroll: true });
-    titleRef.current?.scrollIntoView({ block: 'start' });
   }, [step]);
 
   useEffect(() => {
@@ -256,11 +255,20 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const stepLabels: Record<EditorStep, string> = { write: labels.stepWrite, review: labels.stepReview, publish: labels.stepPublish };
   const nextStep: Record<EditorStep, EditorStep> = { write: 'review', review: 'publish', publish: 'write' };
   const nextAction: Record<EditorStep, string> = { write: labels.continueReview, review: labels.continuePublish, publish: labels.backToWriting };
+  const originalVersions = [...new Map([...(head ? [head] : []), ...history]
+    .filter((revision) => revision.locale === draft.locale && revision.sourceRevisionId === null)
+    .map((revision) => [revision.id, revision])).values()]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const versionLabel = (id: string | null) => {
+    if (!id) return labels.noPublicVersion;
+    const index = originalVersions.findIndex((revision) => revision.id === id);
+    return index < 0 ? id.slice(0, 8) : labels.revisionNumber.replace('{number}', String(index + 1));
+  };
   return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
     <header className="studio-editor-header">
       <div><h1 ref={titleRef} tabIndex={-1}>{labels.heading}</h1>
-        <p>{labels.editingVersion}: <span lang={draft.locale}>{head?.title || draft.title || labels.untitled}</span> · {head?.id ?? '—'}</p>
-        <p>{labels.publicVersion}: {publishedVersion === undefined ? labels.loadingVersion : publishedVersion ?? labels.noPublicVersion}</p>
+        <p>{labels.editingVersion}: <span lang={draft.locale}>{draft.title || labels.untitled}</span> · {versionLabel(head?.id ?? null)}</p>
+        <p>{labels.publicVersion}: {publishedVersion === undefined ? labels.loadingVersion : versionLabel(publishedVersion)}</p>
         <p className="studio-save-status" role="status">{labels[status]}</p>
       </div>
       <button className="studio-button studio-button--primary" type="button" onClick={() => navigate(nextStep[step])}>{nextAction[step]}</button>

@@ -43,15 +43,26 @@ test('studio steps preserve the draft when browser history restores the prior st
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
-  await page.goto('/studio/articles/' + articleId + '?source=fixture');
+  await page.goto('/studio/articles/new?source=fixture');
   const body = page.getByRole('textbox', { name: 'Markdown', exact: true });
   const longDraft = 'Texto local longo ainda não salvo.\n\n'.repeat(80);
   await body.fill(longDraft);
-  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await body.evaluate((element: HTMLTextAreaElement) => {
+    element.focus();
+    element.setSelectionRange(12, 36);
+    element.scrollIntoView({ block: 'center' });
+  });
+  const writeScroll = await page.evaluate(() => window.scrollY);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).dispatchEvent('click');
   await expect(page).toHaveURL(/step=review/);
   await page.goBack();
+  await expect(page).toHaveURL(/source=fixture$/);
   await expect(page.getByRole('link', { name: 'Escrever', exact: true })).toHaveAttribute('aria-current', 'step');
   await expect(body).toHaveValue(longDraft);
+  await expect(page.locator('.studio-editor-header h1')).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(writeScroll);
+  await expect.poll(() => body.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd]))
+    .toEqual([12, 36]);
 });
 
 test('cannot approve a preview whose full review is missing or failed; retries restore exact findings', async ({ page, request }) => {
@@ -121,6 +132,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(page.locator('del')).toHaveText(['Primeira frase.', 'Segunda frase.']);
   await expect(page.locator('ins')).toHaveText('Primeira edição.');
   const apply = page.getByRole('button', { name: 'Aplicar e salvar nova revisão' });
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   const before = await editor.inputValue();
   await editor.fill('Texto local ainda não salvo');
   await expect(apply).toBeDisabled();
@@ -128,13 +140,15 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   // Restore the old content explicitly and reload before its autosave.
   await editor.fill(before);
   await page.reload();
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await page.getByRole('checkbox', { name: /Selecionar: Primeira frase/ }).check();
   await page.getByRole('checkbox', { name: /Selecionar: Segunda frase/ }).check();
   await page.getByRole('button', { name: 'Prévia das alterações (2)' }).click();
   await apply.click();
-  await expect(editor).toHaveValue('Primeira edição.  A informação não tem fonte suficiente.');
   await expect(page.getByText('Sugestões salvas em uma nova revisão')).toBeVisible();
   await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await expect(editor).toHaveValue('Primeira edição.  A informação não tem fonte suficiente.');
 
   // A second client changes the review token while the first has no review.
   const second = await context.newPage();

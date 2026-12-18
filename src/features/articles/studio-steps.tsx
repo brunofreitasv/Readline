@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 export type EditorStep = 'write' | 'review' | 'publish';
@@ -14,18 +14,37 @@ function readStep(): EditorStep {
 
 export function useStudioStep() {
   const [step, setStep] = useState<EditorStep>('write');
+  const stepRef = useRef<EditorStep>('write');
+  const scrollPositions = useRef<Record<EditorStep, number>>({ write: 0, review: 0, publish: 0 });
   useEffect(() => {
-    const sync = () => setStep(readStep());
+    const priorRestoration = window.history.scrollRestoration;
+    window.history.scrollRestoration = 'manual';
+    const sync = () => {
+      scrollPositions.current[stepRef.current] = window.scrollY;
+      const next = readStep();
+      stepRef.current = next;
+      setStep(next);
+    };
     sync();
     window.addEventListener('popstate', sync);
-    return () => window.removeEventListener('popstate', sync);
+    return () => {
+      window.removeEventListener('popstate', sync);
+      window.history.scrollRestoration = priorRestoration;
+    };
   }, []);
   function navigate(next: EditorStep) {
+    if (next === stepRef.current) return;
+    scrollPositions.current[stepRef.current] = window.scrollY;
     const url = new URL(window.location.href);
     url.searchParams.set('step', next);
     window.history.pushState(null, '', url);
+    stepRef.current = next;
     setStep(next);
   }
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => window.scrollTo({ top: scrollPositions.current[step], behavior: 'instant' }));
+    return () => window.cancelAnimationFrame(frame);
+  }, [step]);
   return { step, navigate };
 }
 
