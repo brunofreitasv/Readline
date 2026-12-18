@@ -3,6 +3,8 @@ import { requireOwner } from '@/features/auth/owner';
 import { getStudioMetrics } from '@/features/settings/metrics';
 import { getInterfaceLocale } from '@/features/interface-language/service';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
+import { operationalWindows, readOperationalMetrics } from '@/features/observability/studio-read';
+import { StudioOperationalMetrics } from '@/features/observability/operational-metrics';
 import './metrics.css';
 
 const english = {
@@ -22,6 +24,7 @@ const english = {
   "Métricas do estúdio": "Studio metrics",
   "Consumo de": "Usage for",
   "Consumo de IA": "AI usage",
+  "Não medido": "Not measured",
   "Apurado": "Settled",
   "Reservado": "Reserved",
   "Estimativa em aberto": "Outstanding estimate",
@@ -57,9 +60,11 @@ const statuses: Record<string, keyof typeof english> = {
   queued: 'Na fila', running: 'Em execução', succeeded: 'Concluída',
   failed: 'Falhou', cancelled: 'Cancelada', uncertain: 'Resultado incerto',
 };
-export default async function MetricsPage() {
+export default async function MetricsPage({ searchParams }: { searchParams?: Promise<{ window?: string | string[] }> } = {}) {
   await requireOwner();
-  const [metrics, locale] = await Promise.all([getStudioMetrics(), getInterfaceLocale()]);
+  const search = await searchParams;
+  const window = operationalWindows.find(candidate => candidate === search?.window) ?? '24h';
+  const [metrics, locale, operational] = await Promise.all([getStudioMetrics(), getInterfaceLocale(), readOperationalMetrics(window)]);
   const tag = interfaceLanguageTag(locale);
   const t = (text: keyof typeof english) => locale === 'en' ? english[text] : text;
   const currency = new Intl.NumberFormat(tag, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
@@ -76,17 +81,19 @@ export default async function MetricsPage() {
       <p className="studio-meta metrics-period">{t("Consumo de")} {month} · UTC</p>
     </div>
 
+    <StudioOperationalMetrics metrics={operational} locale={locale} window={window} />
+
     <section className="studio-panel" aria-labelledby="metrics-cost">
       <h2 id="metrics-cost">{t("Consumo de IA")}</h2>
       <dl className="metrics-grid">
-        <div><dt>{t("Apurado")}</dt><dd>{cost(metrics.costs.settled)}</dd></div>
-        <div><dt>{t("Reservado")}</dt><dd>{cost(metrics.costs.reserved)}</dd></div>
-        <div><dt>{t("Estimativa em aberto")}</dt><dd>{cost(metrics.costs.uncertain)}</dd></div>
+        <div><dt>{t("Apurado")}</dt><dd>{metrics.costs.settled || metrics.costs.meteredResponses ? cost(metrics.costs.settled) : t("Não medido")}</dd></div>
+        <div><dt>{t("Reservado")}</dt><dd>{metrics.costs.reserved ? cost(metrics.costs.reserved) : "—"}</dd></div>
+        <div><dt>{t("Estimativa em aberto")}</dt><dd>{metrics.costs.uncertain ? cost(metrics.costs.uncertain) : "—"}</dd></div>
       </dl>
       {limit > 0 && <div className="studio-inset metrics-budget">
         <label htmlFor="budget-progress">{t("Orçamento usado ou reservado")} · {percent}%</label>
         <progress id="budget-progress" max={limit} value={Math.min(total, limit)} />
-        <p className="studio-meta">{cost(total)} {t("de")} {cost(limit)}</p>
+        <p className="studio-meta">{total ? cost(total) : "—"} {t("de")} {cost(limit)}</p>
       </div>}
       <p className="metrics-muted">{t("Valores estimados em dólares a partir das tarifas do app. Confira a cobrança no provedor.")}</p>
       {metrics.costs.meteredResponses > 0 && <dl className="metrics-grid">
@@ -95,7 +102,7 @@ export default async function MetricsPage() {
         <div><dt>{t("Buscas registradas")}</dt><dd>{metrics.costs.searchRequests.toLocaleString(tag)}</dd></div>
       </dl>}
       {metrics.costByKind.length > 0 && <dl className="metrics-breakdown">
-        {metrics.costByKind.map(({ kind, microusd }) => <div key={kind}><dt>{Object.hasOwn(taskNames, kind) ? t(taskNames[kind]) : kind}</dt><dd>{cost(microusd)}</dd></div>)}
+        {metrics.costByKind.map(({ kind, microusd }) => <div key={kind}><dt>{Object.hasOwn(taskNames, kind) ? t(taskNames[kind]) : kind}</dt><dd>{microusd ? cost(microusd) : "—"}</dd></div>)}
       </dl>}
     </section>
 
@@ -127,7 +134,7 @@ export default async function MetricsPage() {
             <td><span className="metrics-status">{Object.hasOwn(statuses, entry.status) ? t(statuses[entry.status]) : entry.status}</span>
               {entry.errorCode && <small className="studio-meta">{entry.errorCode}</small>}</td>
             <td><time className="studio-meta" dateTime={entry.started}>{dateTime.format(new Date(entry.started))}</time></td>
-            <td className="metrics-value">{cost(entry.microusd)}</td>
+            <td className="metrics-value">{entry.microusd ? cost(entry.microusd) : "—"}</td>
           </tr>)}</tbody>
         </table>
       </div> : <p className="studio-feedback">{t("As tarefas aparecem aqui conforme você usa o estúdio.")}</p>}

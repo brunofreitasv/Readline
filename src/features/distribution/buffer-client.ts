@@ -29,7 +29,7 @@ export type BufferTransportErrorCode = 'invalid_key' | 'insufficient_scope' | 'r
 export type BufferVerifiedIdentity = { id: string; organizations: readonly { id: string }[] };
 
 export class BufferError extends Error {
-  constructor(readonly code: BufferTransportErrorCode, readonly verifiedIdentity?: BufferVerifiedIdentity) {
+  constructor(readonly code: BufferTransportErrorCode, readonly verifiedIdentity?: BufferVerifiedIdentity, readonly httpStatus?: number) {
     super(`Buffer request failed: ${code}`);
     this.name = 'BufferError';
   }
@@ -116,11 +116,11 @@ function parse<T>(schema: z.ZodType<T>, value: unknown, code: BufferTransportErr
 }
 
 function httpError(status: number, mutation: boolean): BufferError {
-  if (status === 401) return new BufferError('invalid_key');
-  if (status === 403) return new BufferError('insufficient_scope');
-  if (status === 429) return new BufferError('rate_limited');
-  if (mutation) return new BufferError('unknown_effect');
-  return new BufferError(status >= 500 ? 'unavailable' : 'invalid_response');
+  if (status === 401) return new BufferError('invalid_key', undefined, status);
+  if (status === 403) return new BufferError('insufficient_scope', undefined, status);
+  if (status === 429) return new BufferError('rate_limited', undefined, status);
+  if (mutation) return new BufferError('unknown_effect', undefined, status);
+  return new BufferError(status >= 500 ? 'unavailable' : 'invalid_response', undefined, status);
 }
 
 function safeLink(value: string | null): string | null {
@@ -283,7 +283,7 @@ export class BufferClient {
       this.#account = structuredClone(discovered);
       return discovered;
     } catch (error) {
-      throw new BufferError(error instanceof BufferError ? error.code : 'unavailable', identity);
+      throw new BufferError(error instanceof BufferError ? error.code : 'unavailable', identity, error instanceof BufferError ? error.httpStatus : undefined);
     }
   }
 

@@ -22,8 +22,8 @@ const connect = async (database) => {
 };
 
 const dir = new URL('../../supabase/migrations/', import.meta.url);
-const migrations = (await readdir(dir)).filter(n => n.endsWith('.sql')).sort();
-assert.deepEqual(migrations.map(n => n.slice(0, 4)), Array.from({ length: 29 }, (_, i) => String(i + 1).padStart(4, '0')));
+const migrations = (await readdir(dir)).filter(n => n.endsWith('.sql') && n.slice(0, 4) <= '0036').sort();
+assert.deepEqual(migrations.map(n => n.slice(0, 4)), Array.from({ length: 36 }, (_, i) => String(i + 1).padStart(4, '0')));
 const initialize = (db) => db.exec(`
   create schema auth;
   create function auth.uid() returns uuid language sql stable as $uid$
@@ -66,9 +66,9 @@ try {
   ]);
   await upgraded.query("update public.jobs set status='cancelled' where revision_id=$1 and kind='review'", [old.revisionId]);
   const n8n = await seedBufferUpgrade(upgraded, owner);
-  await apply(upgraded, 29, 29);
+  await apply(upgraded, 29, 36);
   await checkBufferDistribution(upgraded, { owner, other, legacy: n8n });
-  console.log('PASS native: seeded 0025 → 0028 → 0029 retains old provider and n8n history under Supabase-style roles and default grants');
+  console.log('PASS native: seeded 0025 → 0028 → 0036 retains old provider and n8n history under Supabase-style roles and default grants');
 } finally {
   await upgraded.close();
 }
@@ -76,7 +76,7 @@ try {
 const db = await connect(freshName);
 try {
   await initialize(db);
-  await apply(db, 1, 29);
+  await apply(db, 1, 36);
   await db.query('insert into public.owners(user_id) values ($1)', [owner]);
   const dbf = sqlBufferFixture(db, owner);
   const prepare = async (slug) => {
@@ -101,6 +101,8 @@ try {
   const observer = await connect(freshName);
   const af = sqlBufferFixture(a, owner);
   const bf = sqlBufferFixture(b, owner);
+  const armV2 = (fixture, d) => fixture.value('select public.arm_buffer_destination_v2($1,$2,$3,$4,$5,$6) as v',
+    [d.eventId,d.channelId,d.leaseToken,d.previewHash,d.generation,d.mode]);
   const waitOnLock = async (pending) => {
     let sawLock = false;
     for (let tries = 0; tries < 100; tries++) {
@@ -123,8 +125,9 @@ try {
     const concurrent = await prepare('arm-winner');
     await af.service();
     await a.exec('begin');
-    assert.equal((await af.arm(concurrent.d)).eventId, concurrent.d.eventId);
-    assert.equal(await waitOnLock(bf.arm(concurrent.d).then(result => ({ result }), error => ({ error }))), null);
+    assert.equal((await armV2(af,concurrent.d)).destination.eventId, concurrent.d.eventId);
+    assert.deepEqual(await waitOnLock(armV2(bf,concurrent.d).then(result => ({ result }), error => ({ error }))),
+      { allowed: false, code: 'LEASE_LOST' });
     const disabled = await prepare('disable-winner');
     await af.owner();
     await a.exec('begin');
@@ -143,7 +146,7 @@ try {
     assert.equal(await bf.arm(concurrent.d), null);
     await dbf.owner();
     assert.equal((await dbf.distribution(concurrent.article)).events[0].destinations[0].status, 'draft');
-    console.log('PASS native: fresh 0001–0029; concurrent arms exactly one winner; disable and withdrawal serialize before arm; late receipt persists');
+    console.log('PASS native: fresh 0001–0036; concurrent arms exactly one winner; disable and withdrawal serialize before arm; late receipt persists');
   } finally {
     await Promise.all([a.close(), b.close(), observer.close()]);
   }

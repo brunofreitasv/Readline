@@ -3,6 +3,8 @@ import { BufferError, type BufferAccount, type BufferPostReceipt } from '@/featu
 import type { BufferConfig } from '@/features/distribution/config';
 import { dispatchNextBufferDestination, reconcileNextBufferPost, refreshBufferHealth,
   type BufferWorkerClient, type BufferWorkerGateway } from '@/features/distribution/worker';
+const mockStorage = vi.hoisted(() => ({ rpc: vi.fn().mockImplementation(() => ({ abortSignal: async () => ({ data: true, error: null }) })) }));
+vi.mock('@/lib/supabase/admin', () => ({createAdminClient: () => ({rpc: mockStorage.rpc})}));
 
 const draft: BufferConfig = { apiKey: 'fixture', mode: 'draft' };
 const live: BufferConfig = { apiKey: 'fixture', mode: 'live' };
@@ -33,7 +35,11 @@ const account: BufferAccount = {
 function setup() {
   const gateway = {
     claimBufferDestination: vi.fn<BufferWorkerGateway['claimBufferDestination']>().mockResolvedValue(destination),
-    armBufferDestination: vi.fn<BufferWorkerGateway['armBufferDestination']>().mockResolvedValue(arm),
+    armBufferDestination: vi.fn<(claimed: typeof destination) => Promise<typeof destination | null>>().mockResolvedValue(arm),
+    armBufferDestinationV2: async (claimed: typeof destination) => {
+      const armed = await gateway.armBufferDestination(claimed);
+      return armed ? {allowed:true as const,destination:armed} : {allowed:false as const,code:'LEASE_LOST' as const};
+    },
     deferBufferDestination: vi.fn<BufferWorkerGateway['deferBufferDestination']>().mockResolvedValue(true),
     finishBufferDestination: vi.fn<BufferWorkerGateway['finishBufferDestination']>().mockResolvedValue(true),
     claimBufferReconciliation: vi.fn<BufferWorkerGateway['claimBufferReconciliation']>().mockResolvedValue(null),
@@ -285,4 +291,117 @@ describe('read-only Buffer status and health', () => {
     }));
     expect(client.createPost).not.toHaveBeenCalled();
   });
+});
+
+it('records a typed database refusal without attempting a Buffer mutation', async () => {
+  const { gateway, client } = setup();
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const typedGateway = { ...gateway, armBufferDestinationV2: vi.fn().mockResolvedValue({allowed: false, code: 'HEALTH_STALE'}) };
+    expect(await dispatchNextBufferDestination(draft, typedGateway, client, () => now)).toBe(true);
+    expect(client.createPost).not.toHaveBeenCalled();
+    expect(log.mock.calls.flat().join(' ')).toContain('HEALTH_STALE');
+  } finally { log.mockRestore(); }
+});
+
+it('reports a confirmed draft separately from a sent post', async () => {
+  const { run } = setup();
+  const log = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    await run();
+    expect(log.mock.calls.flat().join(' ')).toContain('BUFFER_DRAFT_ACCEPTED');
+    expect(log.mock.calls.flat().join(' ')).not.toContain('BUFFER_PUBLISHED');
+  } finally { log.mockRestore(); }
+});
+
+it('keeps the correlation ID on the durable pre-arm refusal even when telemetry fails', async () => {
+  const { gateway, client } = setup();
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const claimed = { ...destination, eventId: 'aa5fa918-bb82-43ed-ab12-65f65c4f4390',
+    destinationId: 'c10f49af-ff10-4b11-a97a-576ccc1ead0f' };
+  try {
+    gateway.claimBufferDestination.mockResolvedValueOnce(claimed);
+    const typed = { ...gateway, armBufferDestinationV2: vi.fn().mockResolvedValue({allowed:false, code:'HEALTH_STALE'}) };
+    mockStorage.rpc.mockImplementationOnce(() => ({ abortSignal: async () => { throw new Error('private telemetry failure'); } }));
+    expect(await dispatchNextBufferDestination(draft, typed, client, () => now)).toBe(true);
+    expect(client.createPost).not.toHaveBeenCalled();
+    const printed = warn.mock.calls.map(call => JSON.parse(String(call[0]))).find(record => record.code === 'HEALTH_STALE');
+    expect(printed).toBeDefined();
+    const recorded = mockStorage.rpc.mock.calls.find(call => call[1].p_event.code === 'HEALTH_STALE')?.[1].p_event;
+    expect(recorded?.diagnosticId).toBe(printed.diagnosticId);
+  } finally { warn.mockRestore(); }
+});
+
+it('dispatches a fresh v2 arm and keeps the receipt in draft', async () => {
+  const { gateway, client } = setup();
+  const typed = { ...gateway, armBufferDestinationV2: vi.fn().mockResolvedValue({ allowed: true, destination: arm }) };
+  expect(await dispatchNextBufferDestination(draft, typed, client, () => now)).toBe(true);
+  expect(client.createPost).toHaveBeenCalledExactlyOnceWith({ channelId: 'channel', text: arm.previewText, mode: 'draft' });
+  expect(gateway.finishBufferDestination).toHaveBeenCalledWith(arm, expect.objectContaining({ outcome: 'accepted', providerStatus: 'draft' }));
+});
+
+it('reports the exact health boundary if writing a provider observation fails', async () => {
+  const { gateway, client, run } = setup();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    gateway.storeBufferHealth.mockRejectedValueOnce(new Error('private health error'));
+    await expect(run()).rejects.toThrow('private health error');
+    expect(client.createPost).not.toHaveBeenCalled();
+    const text = log.mock.calls.flat().join(' ');
+    expect(text).toContain('distribution.health');
+    expect(text).toContain('BUFFER_WORKER_FAILED');
+    expect(text).not.toContain('private health error');
+  } finally { log.mockRestore(); }
+});
+
+it('never sends if v2 arms a different opaque destination', async () => {
+  const { gateway, client } = setup();
+  const claimed = { ...destination, destinationId: 'a40fe25d-5fa6-4ce6-88c6-2e5a02310a4e' };
+  gateway.claimBufferDestination.mockResolvedValueOnce(claimed);
+  const typed = { ...gateway, armBufferDestinationV2: vi.fn().mockResolvedValue({
+    allowed: true, destination: { ...arm, destinationId: 'd74eae65-55c8-4ed2-bf0d-cad2893e6afa' },
+  }) };
+  expect(await dispatchNextBufferDestination(draft, typed, client, () => now)).toBe(true);
+  expect(client.createPost).not.toHaveBeenCalled();
+});
+
+it.each(['dispatch', 'reconcile'] as const)('reports a terminal provider post failure on %s', async phase => {
+  const { gateway, client, run } = setup();
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    const failed = { ...receipt, status: 'error' as const };
+    if (phase === 'dispatch') {
+      gateway.claimBufferDestination.mockResolvedValueOnce({ ...destination, mode: 'live' });
+      gateway.armBufferDestination.mockResolvedValueOnce({ ...arm, mode: 'live' });
+      client.createPost.mockResolvedValueOnce(failed);
+      await run(live);
+    } else {
+      gateway.claimBufferReconciliation.mockResolvedValueOnce({ ...arm, providerPostId: 'post', providerStatus: 'scheduled', reconcileAttempts: 2 });
+      client.getPost.mockResolvedValueOnce(failed);
+      await reconcileNextBufferPost(live, gateway, client, () => now);
+    }
+    const records = error.mock.calls.map(args => JSON.parse(String(args[0])));
+    expect(records).toContainEqual(expect.objectContaining({ outcome: 'failed', code: 'PROVIDER_POST_ERROR',
+      stage: phase === 'dispatch' ? 'distribution.buffer' : 'distribution.reconcile' }));
+    expect(info.mock.calls.flat().join(' ')).not.toContain('BUFFER_ACCEPTED');
+    expect(info.mock.calls.flat().join(' ')).not.toContain('BUFFER_PUBLISHED');
+  } finally { info.mockRestore(); error.mockRestore(); }
+});
+
+it('reports a read retry only after the known post retry is persisted', async () => {
+  const { gateway, client } = setup();
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const claimed = { ...arm, providerPostId: 'post', providerStatus: 'scheduled' as const, reconcileAttempts: 4 };
+  try {
+    gateway.claimBufferReconciliation.mockResolvedValue(claimed);
+    client.getPost.mockRejectedValue(new BufferError('unavailable'));
+    gateway.reconcileBufferDestination.mockResolvedValueOnce(false);
+    await reconcileNextBufferPost(live, gateway, client, () => now);
+    expect(log.mock.calls.flat().join(' ')).not.toContain('BUFFER_POLL_RETRY');
+    await reconcileNextBufferPost(live, gateway, client, () => now);
+    expect(log.mock.calls.map(args => JSON.parse(String(args[0])))).toContainEqual(expect.objectContaining({
+      stage: 'distribution.reconcile', attempt:4, outcome:'retry', code:'BUFFER_POLL_RETRY',
+    }));
+  } finally { log.mockRestore(); }
 });

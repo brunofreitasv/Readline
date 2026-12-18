@@ -10,6 +10,8 @@ import { mapRevision } from '@/features/articles/repository';
 import type { Revision } from '@/features/articles/types';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { claimJob, finishJobStep } from './queue';
+import { reportDiagnostic, withDiagnosticReports } from '@/features/observability/report';
+import { createDiagnosticIds, type DiagnosticEvent } from '@/features/observability/events';
 import type { ArticleLeasedJob } from './types';
 
 export async function getJobRevision(job: ArticleLeasedJob): Promise<Revision> {
@@ -28,6 +30,19 @@ function isTransient(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network/i.test(error.message);
 }
 
+function reportReview(job: ArticleLeasedJob, stage: DiagnosticEvent['stage'], outcome: DiagnosticEvent['outcome'],
+  code: DiagnosticEvent['code'], start: number, httpStatus?: number): void {
+  try {
+    reportDiagnostic({ ...createDiagnosticIds(), workflow: 'review', stage, outcome, code,
+      jobId: job.id, revisionId: job.revisionId, attempt: job.attempts, durationMs: performance.now() - start, httpStatus });
+  } catch { /* Diagnostics must not change the job outcome. */ }
+}
+
+function statusOf(error: unknown): number | undefined {
+  const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
+  return typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
+}
+
 async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   // A pre-upgrade in-flight checkpoint restarts from its immutable source. Its
   // past reservations stay in the usage ledger; do not reinterpret old findings.
@@ -38,32 +53,67 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   const phase = checkpoint.nextPhase;
   const config = readAiConfig();
   const searchKey = readReviewSearchKey(config);
-  const completeWithoutSearch = async () => finishJobStep(job, { status: 'succeeded',
+  const retryReports: Array<(outcome: 'retry' | 'failed') => void> = [];
+  const boundary = async <T>(stage: DiagnosticEvent['stage'], op: () => Promise<T>, fallback: DiagnosticEvent['code']): Promise<T> => {
+    const start = performance.now();
+    try {
+      const result = await op();
+      reportReview(job, stage, 'ok', 'OK', start);
+      return result;
+    } catch (error) {
+      const status = statusOf(error);
+      const message = error instanceof Error ? error.message : '';
+      const code = message === 'STALE_LEASE' || message === 'NOT_FOUND' || message === 'STALE_REVISION' || message === 'BUDGET_EXCEEDED'
+        ? message : error instanceof ReviewOutputError ? 'AI_REVIEW_OUTPUT_INVALID' : status === 429 ? 'PROVIDER_RATE_LIMITED'
+        : error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name) ? 'PROVIDER_TIMEOUT'
+        : status === 401 || status === 403 ? 'PROVIDER_REJECTED' : fallback;
+      const retry = (stage === 'review.gemini' || stage === 'review.tavily') && isTransient(error) && job.attempts < 3;
+      if (retry) retryReports.push(outcome => reportReview(job, stage, outcome, code, start, status));
+      else reportReview(job, stage, message === 'STALE_LEASE' ? 'blocked' : 'failed', code, start, status);
+      throw error;
+    }
+  };
+  const finish = (result: Parameters<typeof finishJobStep>[1]) =>
+    boundary('review.persist', () => finishJobStep(job, result), 'WORKER_STEP_FAILED');
+  const reject = (code: DiagnosticEvent['code'] & string) => {
+    reportReview(job, 'review.validate', 'blocked', code, performance.now());
+    return fail(code);
+  };
+  const completeWithoutSearch = async () => finish( { status: 'succeeded',
     checkpoint: { ...checkpoint, nextPhase: 'done', factualStatus: 'unavailable', claims: [] } });
-  const fail = async (errorCode: string, retry = false) => finishJobStep(job, {
+  const fail = async (errorCode: string, retry = false) => finish({
     status: 'failed', errorCode, retry,
     checkpoint: !retry ? { ...checkpoint, nextPhase: 'done', claims: [],
       editorialStatus: phase === 'editorial' ? (errorCode === 'AI_DISABLED' ? 'disabled' : 'failed') : checkpoint.editorialStatus,
       factualStatus: errorCode === 'AI_DISABLED' ? 'disabled' : (searchKey ? 'failed' : 'unavailable') } : checkpoint,
   });
 
-  if (!config) return fail('AI_DISABLED');
+  if (!config) return reject('AI_DISABLED');
   let options;
   try { options = reviewOptions(job.payload?.reviewOptions); }
-  catch { return fail('INVALID_REVIEW_OPTIONS'); }
-  if ((options.sources.length || options.recheck) && !searchKey) return fail('REVIEW_SEARCH_DISABLED');
+  catch { return reject('INVALID_REVIEW_OPTIONS'); }
+  if ((options.sources.length || options.recheck) && !searchKey) return reject('REVIEW_SEARCH_DISABLED');
   const hints = researchHints(options);
   if (!searchKey && phase !== 'editorial') return completeWithoutSearch();
-  const revision = await getJobRevision(job);
-  if (revision.body.length > REVIEW_LIMITS.characters) return fail('INPUT_TOO_LARGE');
+  const revision = await boundary('review.load_revision', () => getJobRevision(job), 'REVISION_READ_FAILED');
+  if (revision.body.length > REVIEW_LIMITS.characters) return reject('INPUT_TOO_LARGE');
   const claim = phase === 'assessment' ? checkpoint.claims[checkpoint.cursor] : undefined;
-  if (phase === 'done' || (phase === 'assessment' && !claim)) return fail('INVALID_REVIEW_CHECKPOINT');
+  if (phase === 'done' || (phase === 'assessment' && !claim)) return reject('INVALID_REVIEW_CHECKPOINT');
 
   const reusable = new Set<string>();
   if (phase === 'claims') {
-    const { data, error } = await createAdminClient().rpc('review_prior_claims', { p_job_id: job.id, p_lease_token: job.leaseToken });
-    if (error?.message === 'STALE_REVISION') return fail('STALE_REVISION');
-    if (error || !Array.isArray(data)) throw new Error(error?.message ?? 'CONTINUITY_READ_FAILED');
+    let data;
+    try {
+      data = await boundary('review.prior_claims', async () => {
+        const { data, error } = await createAdminClient().rpc('review_prior_claims', { p_job_id: job.id, p_lease_token: job.leaseToken });
+        if (error?.message === 'STALE_REVISION') throw new Error('STALE_REVISION');
+        if (error || !Array.isArray(data)) throw new Error('CONTINUITY_READ_FAILED');
+        return data;
+      }, 'CONTINUITY_READ_FAILED');
+    } catch (error) {
+      if (error instanceof Error && error.message === 'STALE_REVISION') return fail('STALE_REVISION');
+      throw error;
+    }
     for (const entry of options.recheck || hints.length ? [] : data) {
       if (entry && typeof entry.quote === 'string') reusable.add(entry.quote);
     }
@@ -82,37 +132,47 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     const estimated = estimateUsage(config, JSON.stringify(input) + (willSearch ? ' '.repeat(80_000) : ''), willSearch);
     let reservation: string;
     try {
-      reservation = await reserveUsage(job.id, `${job.leaseToken}:review:${phase}`, estimated, config);
+      reservation = await boundary('review.reserve_budget', () => reserveUsage(job.id, `${job.leaseToken}:review:${phase}`, estimated, config), 'BUDGET_RESERVE_FAILED');
     } catch (error) {
       if (error instanceof Error && error.message === 'BUDGET_EXCEEDED') return fail('BUDGET_EXCEEDED');
       throw error;
     }
+    const settle = (...args: Parameters<typeof settleUsage>) => boundary('review.settle_budget', () => settleUsage(...args), 'BUDGET_SETTLE_FAILED');
     let searchRequests = 0;
     try {
       const provider = new GeminiProvider(config.apiKey, config.model);
-      if (phase === 'editorial') result = await provider.extractEditorial(revision, AbortSignal.timeout(30_000));
-      else if (phase === 'claims') result = await provider.extractFactualClaims(revision, AbortSignal.timeout(30_000), hints);
+      if (phase === 'editorial') result = await boundary('review.gemini', () => provider.extractEditorial(revision, AbortSignal.timeout(30_000)), 'PROVIDER_UNAVAILABLE');
+      else if (phase === 'claims') result = await boundary('review.gemini', () => provider.extractFactualClaims(revision, AbortSignal.timeout(30_000), hints), 'PROVIDER_UNAVAILABLE');
       else if (claim && query && searchKey) {
-        const sources = await searchCommunity(query, searchKey, AbortSignal.timeout(10_000), hint);
+        const sources = await boundary('review.tavily', () => searchCommunity(query, searchKey, AbortSignal.timeout(10_000), hint), 'SEARCH_FAILED');
         searchRequests = 1;
         result = sources.length
-          ? await provider.assessFact(revision, claim, sources, AbortSignal.timeout(30_000))
+          ? await boundary('review.gemini', () => provider.assessFact(revision, claim, sources, AbortSignal.timeout(30_000)), 'PROVIDER_UNAVAILABLE')
           : { findings: [claim], usage: { model: config.model, inputTokens: 0, outputTokens: 0, searchRequests: 0 } };
       }
       if (!result) throw new Error('INVALID_REVIEW_CHECKPOINT');
     } catch (error) {
       if (error instanceof ReviewOutputError) {
         const usage = { ...error.usage, searchRequests };
-        await settleUsage(reservation, actualUsage(config, usage), usage);
+        await settle(reservation, actualUsage(config, usage), usage);
         return fail('AI_REVIEW_OUTPUT_INVALID');
       }
       // Unknown provider outcomes still encumber the reserved estimate.
-      await settleUsage(reservation, null);
-      const transient = isTransient(error);
-      return fail(transient ? 'AI_TEMPORARY' : 'AI_REVIEW_FAILED', transient && job.attempts < 3);
+      // A transient provider error only becomes a retry once the queue
+      // acknowledges requeuing the still-owned lease.
+      try {
+        await settle(reservation, null);
+        const transient = isTransient(error);
+        await fail(transient ? 'AI_TEMPORARY' : 'AI_REVIEW_FAILED', transient && job.attempts < 3);
+      } catch (finishError) {
+        for (const report of retryReports) report('failed');
+        throw finishError;
+      }
+      for (const report of retryReports) report('retry');
+      return;
     }
     const usage: Usage = { ...result.usage, searchRequests };
-    await settleUsage(reservation, actualUsage(config, usage), usage);
+    await settle(reservation, actualUsage(config, usage), usage);
     checkpoint.calls = [...checkpoint.calls, { usage }];
   }
   if (phase === 'editorial') {
@@ -132,11 +192,15 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
       checkpoint.claims = [];
     }
   }
-  await finishJobStep(job, { status: checkpoint.nextPhase === 'done' ? 'succeeded' : 'queued', checkpoint,
+  await finish({ status: checkpoint.nextPhase === 'done' ? 'succeeded' : 'queued', checkpoint,
     findings: phase === 'claims' ? [] : result.findings });
 }
 
-export async function runNext(): Promise<{ processed: boolean }> {
+export function runNext(): Promise<{ processed: boolean }> {
+  return withDiagnosticReports(runNextJob);
+}
+
+async function runNextJob(): Promise<{ processed: boolean }> {
   const job = await claimJob();
   if (!job) return { processed: false };
   try {

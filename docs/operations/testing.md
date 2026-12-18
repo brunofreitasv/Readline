@@ -140,7 +140,7 @@ curl --fail-with-body -sS -X POST http://localhost:3000/api/internal/worker \
   -H "Authorization: Bearer ${WORKER_SECRET}"
 ```
 
-In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Worker responses report work processed, not a successful review or a sent social post. Review and distribution can take multiple ticks; check the exact job or destination status in Studio. Do not call the worker during integration tests.
+In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Worker responses report work processed, not a successful review or a sent social post. Review and distribution can take multiple ticks; check the exact job or destination status in Studio. Do not call the worker during integration tests. See [observability](observability.md) to correlate a Studio diagnostic with the server log.
 
 ## Test Buffer drafts locally
 

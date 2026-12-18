@@ -51,6 +51,19 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
         ($1,$2,'A informação não tem fonte suficiente.',null,'inconclusive','fact','factual',null,'insufficient','O trecho não cobre toda a afirmação.',$3)`,
         [job,article.id,JSON.stringify([{ title: 'Fonte sintética', url: 'https://example.test/source', relation: 'qualifies',
           provenance: 'tavily_snippet', consultedAt: '2026-01-01T00:00:00.000Z', excerpt: 'Um trecho literal de uma resposta de busca.' }])]);
+      // Seed recorded diagnostics through the same validation boundary used by the worker.
+      const retryAt = new Date(Date.now() + 60_000).toISOString();
+      await db.query("update public.jobs set status='queued', attempts=1, available_at=$2 where id=$1", [job,retryAt]);
+      for (let i = 0; i < 21; i++) {
+        const result = await db.query('select public.record_operational_diagnostic($1) as recorded', [JSON.stringify({
+          diagnosticId: randomUUID(), runId: randomUUID(), jobId: job, workflow: 'review', stage: 'review.gemini',
+          outcome: i === 20 ? 'retry' : 'failed',
+          code: i === 20 ? 'PROVIDER_RATE_LIMITED' : 'PROVIDER_UNAVAILABLE',
+          durationMs: i + 10, ...(i === 20 ? { attempt: 1, nextRetryAt: retryAt } : {}),
+        })]);
+        if (!result.rows[0]?.recorded) throw new Error('Diagnostic fixture rejected');
+      }
+      await db.query("update public.jobs set status='succeeded', attempts=0 where id=$1", [job]);
       await db.query("update public.site_settings set linkedin_url='https://www.linkedin.com/in/fixture/' where singleton");
     }
     return {
@@ -84,6 +97,10 @@ export async function editorialEndpoint(db, role, method, path, args) {
   }
   if (method !== 'POST') return undefined;
   const contracts = {
+    '/rest/v1/rpc/owner_operational_metrics': ['select public.owner_operational_metrics($1) as value', [args?.p_window]],
+    '/rest/v1/rpc/owner_operational_diagnostics': [
+      'select public.owner_operational_diagnostics($1,$2,$3,$4,$5,$6,$7) as value',
+      [args?.p_article_id,args?.p_event_id,args?.p_before_at,args?.p_before_id,args?.p_limit,args?.p_workflow,args?.p_channel_id]],
     '/rest/v1/rpc/set_site_interface_locale': ['select public.set_site_interface_locale($1,$2) as value',
       [args?.p_expected, args?.p_locale]],
     '/rest/v1/rpc/read_settings_section_v6': ['select public.read_settings_section_v6($1) as value', [args?.p_section]],

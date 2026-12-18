@@ -96,6 +96,7 @@ export async function startMockAuth({
   let publicResume = null;
   let alternateEdition = null;
   let reviewDetailsFault = null;
+  let diagnosticsFault = false;
   const editorialDb = editorial || articleFixture ? await startEditorialDb(ownerId, otherId, articleFixture ? draft : null) : null;
 
   function issueSession(role, options = {}) {
@@ -201,6 +202,15 @@ export async function startMockAuth({
       return response.end();
     }
     if (path.startsWith('/rest/v1/')) {
+      if (articleFixture && method === 'POST' && path === '/rest/v1/diagnostics_fixture_fault') {
+        const { mode } = await readBody(request);
+        if (typeof mode !== 'boolean') return json(response, 400, { message: 'Invalid fixture mode.' });
+        diagnosticsFault = mode;
+        return json(response, 200, { mode });
+      }
+      if (diagnosticsFault && path === '/rest/v1/rpc/owner_operational_diagnostics') {
+        return json(response, 500, { message: 'Synthetic diagnostics read error.' });
+      }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
         const { mode } = await readBody(request);
         if (![null, 'error', 'missing'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
@@ -228,7 +238,7 @@ export async function startMockAuth({
       }
       const realEditorialEndpoint = editorialDb && (
         (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release', '/rest/v1/site_interface_language'].includes(path)) ||
-        (method === 'POST' && ['/rest/v1/rpc/set_site_interface_locale', '/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
+        (method === 'POST' && ['/rest/v1/rpc/owner_operational_metrics', '/rest/v1/rpc/owner_operational_diagnostics', '/rest/v1/rpc/set_site_interface_locale', '/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
           '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/read_settings_section_v5', '/rest/v1/rpc/save_settings_section_v5',
           '/rest/v1/rpc/read_settings_section_v6', '/rest/v1/rpc/save_settings_section_v6', '/rest/v1/rpc/change_resume_v4'].includes(path))
       );

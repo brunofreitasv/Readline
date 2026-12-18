@@ -67,7 +67,7 @@ async function applyMigrations(db, files) {
   for (const file of files) {
     try {
       const sql = readFileSync('supabase/migrations/' + file, 'utf8');
-      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql', '0029_buffer_distribution.sql', '0030_configurable_footer.sql', '0031_factual_review_continuity.sql', '0032_factual_review_corrections.sql', '0033_site_interface_language.sql', '0034_article_working_draft.sql', '0035_theme_line_settings.sql'].includes(file)) {
+      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql', '0029_buffer_distribution.sql', '0030_configurable_footer.sql', '0031_factual_review_continuity.sql', '0032_factual_review_corrections.sql', '0033_site_interface_language.sql', '0034_article_working_draft.sql', '0035_theme_line_settings.sql', '0036_operational_observability.sql'].includes(file)) {
         for (const statement of splitResumeMigration(sql)) await db.exec(statement);
       } else {
         await db.exec(sql);
@@ -386,7 +386,7 @@ try {
   await applyMigrations(bufferDb, allMigrations.filter(name => name.slice(0, 4) < '0029'));
   const legacy = await seedBufferUpgrade(bufferDb, owner);
   const migration = '0029_buffer_distribution.sql';
-  await applyMigrations(bufferDb, [migration]);
+  await applyMigrations(bufferDb, allMigrations.filter(name => name >= migration && name.slice(0, 4) <= '0036'));
   await checkBufferDistribution(bufferDb, { owner, other, legacy });
   console.log('PASS: Buffer forward upgrade, exact event-scoped approval, one-time arm, state and role boundaries');
 } finally {

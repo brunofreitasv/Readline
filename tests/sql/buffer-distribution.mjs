@@ -109,12 +109,64 @@ export async function checkBufferDistribution(db, { owner, other, legacy }) {
   assert.equal(await f.claimPreview(), null, 'one preview job per event');
   const claim = await f.claim();
   assert.equal(await f.arm(claim), null, 'leased but stale health must not arm');
+  const armV2 = (d) => value('select public.arm_buffer_destination_v2($1,$2,$3,$4,$5,$6) as v',
+    [d.eventId,d.channelId,d.leaseToken,d.previewHash,d.generation,d.mode]);
+  assert.deepEqual(await armV2(claim), { allowed: false, code: 'HEALTH_STALE' });
+  assert.deepEqual(await armV2({ ...claim, channelId: 'invalid-channel' }), { allowed: false, code: 'CHANNEL_INVALID' });
+  assert.deepEqual(await armV2({ ...claim, leaseToken: randomUUID() }), { allowed: false, code: 'LEASE_LOST' });
+  assert.deepEqual(await armV2({ ...claim, previewHash: invalidHash }), { allowed: false, code: 'PREVIEW_CHANGED' });
+  const diagnostic = { diagnosticId: randomUUID(), runId: randomUUID(), workflow: 'distribution',
+    stage: 'distribution.pre_arm', outcome: 'blocked', code: 'HEALTH_STALE', eventId: claim.eventId, destinationId: claim.destinationId, attempt: claim.attempts };
+  await assert.rejects(value('select public.record_operational_diagnostic($1) as v',
+    [JSON.stringify({ ...diagnostic, secret: 'never-store' })]), /INVALID_DIAGNOSTIC/);
+  assert.equal(await value('select public.record_operational_diagnostic($1) as v', [JSON.stringify(diagnostic)]), true);
+  await assert.rejects(db.query('delete from public.operational_diagnostics'), { code: '42501' });
+  await f.role('anon');
+  await assert.rejects(value('select public.owner_operational_diagnostics() as v'), { code: '42501' });
+  await f.role('authenticated', other);
+  assert.deepEqual(await value('select public.owner_operational_diagnostics() as v'), []);
+  await f.owner();
+  const diagnosticHistory = await value('select public.owner_operational_diagnostics($1) as v', [first.articleId]);
+  assert.equal(diagnosticHistory[0].diagnosticId, diagnostic.diagnosticId);
+  assert.equal(diagnosticHistory[0].code, 'HEALTH_STALE');
+  assert.equal(diagnosticHistory[0].channelId, claim.channelId);
+  assert.equal(Date.parse(diagnosticHistory[0].nextRetryAt), Date.parse(claim.leaseUntil));
+  assert.deepEqual(await value('select public.owner_operational_diagnostics(p_channel_id => $1) as v', ['other']), []);
+  assert.deepEqual(await value('select public.owner_operational_diagnostics(p_before_at => $1,p_before_id => $2) as v',
+    [diagnosticHistory[0].createdAt,diagnostic.diagnosticId]), []);
+  await assert.rejects(value('select public.record_operational_diagnostic($1) as v',
+    [JSON.stringify(diagnostic)]), { code: '42501' });
+  await f.service();
+  await db.exec("reset role");
+  await db.query("update public.buffer_destinations set lease_started_at=clock_timestamp()-interval '2 minutes', lease_until=clock_timestamp()-interval '1 minute' where event_id=$1 and channel_id=$2", [claim.eventId,claim.channelId]);
+  await f.service();
+  assert.deepEqual(await armV2(claim), { allowed: false, code: 'LEASE_LOST' });
+  await db.exec("reset role");
+  await db.query("update public.buffer_destinations set lease_started_at=clock_timestamp(), lease_until=clock_timestamp()+interval '60 seconds' where event_id=$1 and channel_id=$2", [claim.eventId,claim.channelId]);
+  await f.service();
   assert.equal(await f.discover(claim.generation), true);
   assert.equal(await f.arm(claim, 'live'), null);
   assert.equal(await f.arm(claim, claim.mode, claim.generation + 1), null);
   assert.equal(await f.arm(claim, claim.mode, claim.generation, invalidHash), null);
-  assert.equal((await f.arm(claim)).channelId, claim.channelId);
+  const attempts = await Promise.all([armV2(claim), armV2(claim)]);
+  assert.equal(attempts.filter(a => a.allowed).length, 1);
+  assert.equal(attempts.find(a => a.allowed).destination.channelId, claim.channelId);
   assert.equal(await f.arm(claim), null, 'each destination arms once');
+  const exhausted = await f.claim();
+  assert.ok(exhausted);
+  const exhaustedDiagnostic = { ...diagnostic, diagnosticId: randomUUID(), destinationId: exhausted.destinationId, attempt: 3 };
+  await db.exec("reset role");
+  await db.query("update public.buffer_destinations set attempts=3, lease_started_at=clock_timestamp()-interval '2 minutes', lease_until=clock_timestamp()-interval '1 minute' where event_id=$1 and channel_id=$2",
+    [exhausted.eventId,exhausted.channelId]);
+  await f.service();
+  assert.equal(await value('select public.record_operational_diagnostic($1) as v', [JSON.stringify(exhaustedDiagnostic)]), true);
+  await value('select public.recover_buffer_work() as v');
+  await f.owner();
+  const recovered = await f.distribution(first);
+  assert.equal(recovered.events[0].destinations.find(d => d.channelId === exhausted.channelId).errorCode, 'ATTEMPTS_EXHAUSTED');
+  const exhaustedHistory = await value('select public.owner_operational_diagnostics(p_channel_id => $1) as v', [exhausted.channelId]);
+  assert.equal(exhaustedHistory[0].code, 'HEALTH_STALE');
+  assert.equal(exhaustedHistory[0].nextRetryAt, undefined);
   await f.owner();
   const second = await f.save('buffer-enabled', first.articleId, first.revisionId, 'b'.repeat(64));
   await f.publish(second);
@@ -126,10 +178,18 @@ export async function checkBufferDistribution(db, { owner, other, legacy }) {
   assert.equal(await f.finish(claim, 'accepted', 'provider-1', 'needs_approval', 'javascript:bad'), true);
   const updatedPreview = await f.preview();
   const copy = updatedPreview.copies[0];
+  const unapprovedLease = randomUUID();
+  await db.exec("reset role; begin");
+  await db.query("update public.buffer_destinations set lease_token=$3, lease_started_at=clock_timestamp(), lease_until=clock_timestamp()+interval '60 seconds' where event_id=$1 and channel_id=$2",
+    [updated.eventId,copy.channelId,unapprovedLease]);
+  await f.service();
+  assert.deepEqual(await armV2({ ...claim,eventId: updated.eventId,channelId: copy.channelId,
+    leaseToken: unapprovedLease,previewHash: copy.previewHash }), { allowed: false, code: 'APPROVAL_REQUIRED' });
+  await db.exec("rollback");
   await f.owner();
   const history = (await f.distribution(first)).events[1].destinations;
   assert.ok(history.some(d => d.status === 'awaiting_approval' && d.providerStatus === 'needs_approval' && d.externalUrl === null));
-  assert.ok(history.some(d => d.status === 'skipped'));
+  assert.ok(history.some(d => d.status === 'error' && d.errorCode === 'ATTEMPTS_EXHAUSTED'));
   assert.equal(await f.approve(updated.eventId, copy.channelId, invalidHash), false);
   assert.equal(await f.approve(updated.eventId, copy.channelId, copy.previewHash), true);
   await f.service();
@@ -321,6 +381,14 @@ export async function checkBufferDistribution(db, { owner, other, legacy }) {
   const cooling = await f.settings();
   assert.equal(cooling.providerHealth, 'rate_limited');
   assert.ok(cooling.rateLimitedUntil);
+  await f.service();
+  assert.equal(await value('select public.record_operational_diagnostic($1) as v', [JSON.stringify({
+    ...diagnostic, diagnosticId: randomUUID(), code: 'PROVIDER_BLOCKED', stage: 'distribution.health',
+    eventId: throttled.eventId, destinationId: throttled.destinationId, attempt: throttled.attempts,
+  })]), true);
+  await f.owner();
+  const cooldownHistory = await value('select public.owner_operational_diagnostics(p_event_id => $1) as v', [throttled.eventId]);
+  assert.equal(Date.parse(cooldownHistory[0].nextRetryAt), Date.parse(cooling.rateLimitedUntil));
   await db.exec('reset role');
   await db.query("update public.buffer_settings set rate_limited_until=now()-interval '1 second' where owner_id=$1", [owner]);
   await f.service();
@@ -343,6 +411,16 @@ export async function checkBufferDistribution(db, { owner, other, legacy }) {
   await assert.rejects(f.distribution(first), { code: '42501' });
   assert.equal(await f.approve(updated.eventId, copy.channelId, copy.previewHash), false);
   assert.equal(await retryPreview(retryEvent.eventId), false);
+  assert.deepEqual(await value('select public.owner_operational_diagnostics(p_article_id => $1) as v', [first.articleId]), []);
+  await db.exec('reset role');
+  await db.query("update public.operational_diagnostics set created_at=now()-interval '31 days' where diagnostic_id=$1", [diagnostic.diagnosticId]);
+  await f.owner();
+  const visible = await value('select public.owner_operational_diagnostics(p_article_id => $1) as v', [first.articleId]);
+  assert.ok(!visible.some(d => d.diagnosticId === diagnostic.diagnosticId));
+  await assert.rejects(value('select public.prune_operational_diagnostics() as v'), { code: '42501' });
+  await f.service();
+  assert.equal(await value('select public.prune_operational_diagnostics() as v'), 1);
+  assert.equal(await value('select public.prune_operational_diagnostics() as v'), 0);
   for (const role of ['authenticated', 'anon', 'service_role']) {
     await f.role(role, owner);
     await assert.rejects(db.query('update public.buffer_destinations set status = status'), { code: '42501' });

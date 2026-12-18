@@ -142,6 +142,7 @@ export async function finishBufferPreview(job: PreviewLease, result: PreviewResu
 
 export type BufferDestinationLease = DistributionDestination & {
   ownerId: string;
+  destinationId?: string;
   leaseToken: string;
   leaseStartedAt: string;
   leaseUntil: string;
@@ -164,6 +165,41 @@ export async function claimBufferDestination(): Promise<BufferDestinationLease |
 export async function armBufferDestination(destination: BufferDestinationLease): Promise<BufferDestinationLease | null> {
   return await admin('arm_buffer_destination', { ...destinationKey(destination),
     p_preview_hash: destination.previewHash, p_generation: destination.generation, p_mode: destination.mode }) as BufferDestinationLease | null;
+}
+
+const armRejection = z.enum(['STALE_INTENT', 'CHANNEL_INVALID', 'LEASE_LOST', 'PREVIEW_CHANGED',
+  'APPROVAL_REQUIRED', 'HEALTH_STALE', 'PROVIDER_BLOCKED']);
+const armDecision = z.discriminatedUnion('allowed', [
+  z.object({ allowed: z.literal(false), code: armRejection }),
+  z.object({ allowed: z.literal(true), destination: z.object({
+    eventId: z.string(), channelId: z.string(), leaseToken: z.string(), previewHash: z.string(),
+    generation: z.number(), mode: z.enum(['draft', 'live']), status: z.literal('armed'),
+    armedAt: z.string().datetime({ offset: true }), leaseUntil: z.string().datetime({ offset: true }),
+    ownerId: z.string(), accountId: z.string(), organizationId: z.string(), service: z.enum(['twitter', 'linkedin', 'substack']),
+    channelName: z.string(), previewText: z.string().min(1), requiresApproval: z.boolean(),
+    approvedAt: z.string().nullable(), destinationId: z.string().uuid(),
+    leaseStartedAt: z.string().datetime({ offset: true }), checkedAt: z.string().nullable(),
+    attempts: z.number().int(), reconcileAttempts: z.number().int(), settingsGeneration: z.number().int(),
+    providerPostId: z.null(), providerStatus: z.null(), externalUrl: z.null(), errorCode: z.null(),
+  }) }),
+]);
+
+export type BufferArmDecision = { allowed: true; destination: BufferDestinationLease }
+  | { allowed: false; code: z.infer<typeof armRejection> };
+
+export async function armBufferDestinationV2(destination: BufferDestinationLease): Promise<BufferArmDecision> {
+  const result = armDecision.safeParse(await admin('arm_buffer_destination_v2', { ...destinationKey(destination),
+    p_preview_hash: destination.previewHash, p_generation: destination.generation, p_mode: destination.mode }));
+  if (!result.success) throw new Error('INVALID_BUFFER_STORE_RESPONSE');
+  const decision = result.data;
+  if (!decision.allowed) return decision;
+  const armed = decision.destination;
+  if (armed.eventId !== destination.eventId || armed.channelId !== destination.channelId
+    || armed.leaseToken !== destination.leaseToken || armed.previewHash !== destination.previewHash
+    || armed.generation !== destination.generation || armed.mode !== destination.mode) {
+    throw new Error('INVALID_BUFFER_STORE_RESPONSE');
+  }
+  return { allowed: true, destination: armed };
 }
 
 export async function deferBufferDestination(destination: DestinationLeaseKey, errorCode: 'PROVIDER_BLOCKED' | 'STALE_INTENT',

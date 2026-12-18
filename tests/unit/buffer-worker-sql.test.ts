@@ -42,6 +42,7 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
   vi.stubEnv('VERCEL_ENV', 'development');
   vi.stubEnv('BUFFER_LIVE_ENABLED', 'true'); // Even then, development is draft-only.
   vi.stubEnv('WORKER_SECRET', 'fixture-worker-key');
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
   const network = vi.fn(() => { throw new Error('Unexpected network: this test is fully local'); });
   vi.stubGlobal('fetch', network);
 
@@ -74,7 +75,7 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
 
     // Only transport is replaced. Real repository functions call the real
     // migrated RPCs with their original named parameters and service role.
-    fake.rpc.mockImplementation(async (name: string, args: Record<string, unknown> = {}) => {
+    const queryRpc = async (name: string, args: Record<string, unknown>) => {
       const keys = Object.keys(args);
       if (![name, ...keys].every(key => /^[a-z][a-z0-9_]*$/.test(key))) throw new Error('Invalid fixture RPC identifier');
       const values = keys.map(key => Array.isArray(args[key]) ? JSON.stringify(args[key]) : args[key]);
@@ -87,6 +88,10 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
       } catch (error) {
         return { data: null, error: { message: (error as Error).message } };
       }
+    };
+    fake.rpc.mockImplementation((name: string, args: Record<string, unknown> = {}) => {
+      const promise = queryRpc(name, args);
+      return Object.assign(promise, { abortSignal: () => promise });
     });
 
     const sql = sqlBufferFixture(db, ownerId);
@@ -153,6 +158,14 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
     expect(network).not.toHaveBeenCalled();
     expect(fake.generate).toHaveBeenCalledTimes(3);
     await db.exec('reset role');
+    const accepted = info.mock.calls.map(call => JSON.parse(String(call[0])))
+      .find(record => record.code === 'BUFFER_DRAFT_ACCEPTED' && record.eventId === original.eventId);
+    expect(accepted).toBeDefined();
+    expect((await db.query(`select diagnostic_id, run_id, code, stage from public.operational_diagnostics
+      where diagnostic_id = $1`, [accepted.diagnosticId])).rows).toEqual([
+      { diagnostic_id: accepted.diagnosticId, run_id: accepted.runId, code: 'BUFFER_DRAFT_ACCEPTED', stage: 'distribution.buffer' },
+    ]);
+    expect((await db.query(`select 1 from public.operational_diagnostics where code = 'BUFFER_PUBLISHED'`)).rows).toEqual([]);
     expect((await db.query(`select state, input_tokens, output_tokens, search_requests
       from public.ai_usage_reservations order by id`)).rows).toEqual(Array.from({ length: 3 }, () =>
       ({ state: 'settled', input_tokens: 10, output_tokens: 6, search_requests: 0 })));

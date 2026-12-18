@@ -38,7 +38,8 @@ beforeEach(() => {
   m.readRevision.mockResolvedValue({ data: { body: 'Before.', title: 'Original', locale: 'pt' } });
   m.extractEditorial.mockResolvedValue({ findings: [finding], usage });
   m.reserve.mockResolvedValue('reservation');
-  m.priorClaims.mockResolvedValue({data:[],error:null});
+  m.priorClaims.mockImplementation((name) => name === 'record_operational_diagnostic'
+    ? { abortSignal: async () => ({data:true,error:null}) } : Promise.resolve({data:[],error:null}));
 });
 
 it('finishes Gemini-only review, retaining textual suggestions and factual unavailable without any Tavily call', async () => {
@@ -121,4 +122,75 @@ it('performs a fresh assessment when the owner supplies a source', async () => {
   await runNext();
   expect(m.search).toHaveBeenCalledWith('Git public history','test',expect.any(AbortSignal),{id:'author_source_1',query:'Git public history'});
   expect(m.finishJobStep).toHaveBeenLastCalledWith(next, expect.objectContaining({ status:'succeeded',findings:[claim] }));
+});
+
+it.each([
+  ['readRevision', 'review.load_revision', 'REVISION_READ_FAILED'],
+  ['priorClaims', 'review.prior_claims', 'CONTINUITY_READ_FAILED'],
+  ['finishJobStep', 'review.persist', 'WORKER_STEP_FAILED'],
+] as const)('identifies %s without changing the legacy job error', async (dependency, stage, code) => {
+  if (dependency === 'priorClaims') {
+    vi.stubEnv('TAVILY_API_KEY', 'fixture');
+    m.claimJob.mockResolvedValue({ ...job, checkpoint: { version: 2, nextPhase: 'claims', editorialStatus: 'completed', factualStatus: 'pending', cursor: 0, claims: [], calls: [] } });
+  }
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    m[dependency].mockRejectedValueOnce(new Error('DO_NOT_LOG_SENTINEL'));
+    await runNext();
+    expect(m.finishJobStep).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ status: 'failed', errorCode: 'WORKER_STEP_FAILED' }));
+    expect(log.mock.calls.flat().join(' ')).toContain(stage);
+    expect(log.mock.calls.flat().join(' ')).toContain(code);
+    expect(log.mock.calls.flat().join(' ')).not.toContain('DO_NOT_LOG_SENTINEL');
+  } finally { log.mockRestore(); }
+});
+
+it('attributes a 429 to Gemini and preserves the existing retry', async () => {
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    m.extractEditorial.mockRejectedValueOnce(Object.assign(new Error('private message'), { status: 429 }));
+    await runNext();
+    expect(m.finishJobStep).toHaveBeenLastCalledWith(job, expect.objectContaining({status:'failed', errorCode:'AI_TEMPORARY', retry:true}));
+    expect(log.mock.calls.flat().join(' ')).toContain('PROVIDER_RATE_LIMITED');
+  } finally { log.mockRestore(); }
+});
+
+it('persists the same diagnostic ID as the sanitized server log', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    m.claimJob.mockResolvedValue({ ...job, id:'07fb5ad7-f580-4bc0-826b-dad33d8270cd' });
+    m.readRevision.mockRejectedValueOnce(new Error('PRIVATE'));
+    await runNext();
+    const printed = log.mock.calls.map(call => JSON.parse(String(call[0]))).find(record => record.code === 'REVISION_READ_FAILED');
+    expect(printed).toBeDefined();
+    const recorded = m.priorClaims.mock.calls.find(call => call[0] === 'record_operational_diagnostic')?.[1].p_event;
+    expect(recorded?.diagnosticId).toBe(printed.diagnosticId);
+  } finally { log.mockRestore(); }
+});
+
+it('attributes Tavily failures to the search step and preserves the original retry policy', async () => {
+  vi.stubEnv('TAVILY_API_KEY', 'fixture');
+  const claim = { quote:'Before.', phase:'factual', searchHint:'author_source_1' };
+  const current = { ...job, payload: { reviewOptions: { sources: ['Git public history'], recheck: false } }, checkpoint: {version:2, nextPhase:'assessment', editorialStatus:'completed', factualStatus:'pending', cursor:0, claims:[claim], calls:[]} };
+  m.claimJob.mockResolvedValueOnce(current);
+  m.search.mockRejectedValueOnce(Object.assign(new Error('search details'), {status:503}));
+  const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await runNext();
+    expect(m.assessFact).not.toHaveBeenCalled();
+    expect(m.finishJobStep).toHaveBeenCalledWith(current, expect.objectContaining({errorCode:'AI_TEMPORARY', retry:true}));
+    expect(log.mock.calls.flat().join(' ')).toContain('review.tavily');
+    expect(log.mock.calls.flat().join(' ')).toContain('SEARCH_FAILED');
+    expect(log.mock.calls.flat().join(' ')).not.toContain('search details');
+  } finally { log.mockRestore(); }
+});
+
+it('does not announce a retry when the retry write fails', async () => {
+  m.extractEditorial.mockRejectedValueOnce(Object.assign(new Error('temporary failure'), {status:429}));
+  m.finishJobStep.mockRejectedValueOnce(new Error('retry write failed'));
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await runNext();
+    expect(warn.mock.calls.flat().join(' ')).not.toContain('"outcome":"retry"');
+    expect(m.finishJobStep).toHaveBeenLastCalledWith(job, expect.objectContaining({status:'failed', errorCode:'WORKER_STEP_FAILED'}));
+  } finally { warn.mockRestore(); }
 });

@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { createDiagnosticIds, type DiagnosticCode, type DiagnosticStage } from '@/features/observability/events';
+import { reportDiagnostic, withDiagnosticReports } from '@/features/observability/report';
 import { isPriorWarning, type PriorFinding } from '@/features/ai/review-continuity';
 import type { Locale, Revision } from '@/features/articles/types';
 import { latestJob } from '@/features/jobs/queue';
@@ -87,7 +89,7 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   };
 }
 
-export async function approveAndPublish(
+export function approveAndPublish(
   owner: Owner,
   revisionId: string,
   expectedHash: string,
@@ -95,29 +97,103 @@ export async function approveAndPublish(
   review: PublicationReviewToken,
   lifecycleToken: string,
 ): Promise<{ publicationId: string }> {
-  if (typeof lifecycleToken !== 'string' || !SHA256.test(lifecycleToken)) throw new PublicationError('PUBLICATION_STALE');
-  if (!SHA256.test(expectedHash)) throw new PublicationError('STALE');
-  const ids = [...new Set(acknowledgedFindingIds)];
-  if (ids.length !== acknowledgedFindingIds.length || ids.some((id) => !UUID.test(id))) {
-    throw new PublicationError('FINDINGS_UNACKNOWLEDGED');
+  return withDiagnosticReports(() => releasePublication(owner, revisionId, expectedHash, acknowledgedFindingIds, review, lifecycleToken));
+}
+
+async function verifyRevisionOwner(
+  supabase: Awaited<ReturnType<typeof createClient>>, owner: Owner, revisionId: string,
+): Promise<boolean> {
+  if (!UUID.test(revisionId)) return false;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      new Promise<boolean>(resolve => {
+        timer = setTimeout(() => { resolve(false); controller.abort(); }, 350);
+      }),
+      (async () => {
+        const { data, error } = await supabase.from('article_revisions')
+          .select('id,articles!inner(owner_id,deleted_at)').eq('id', revisionId)
+          .eq('articles.owner_id', owner.id).is('articles.deleted_at', null)
+          .abortSignal(controller.signal).maybeSingle();
+        return !error && data?.id === revisionId;
+      })(),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-  if (review !== null && (!review || !UUID.test(review.id) || !Object.hasOwn(jobStatusLabels, review.status))) {
-    throw new PublicationError('REVIEW_STALE');
+}
+
+async function releasePublication(
+  owner: Owner,
+  revisionId: string,
+  expectedHash: string,
+  acknowledgedFindingIds: string[],
+  review: PublicationReviewToken,
+  lifecycleToken: string,
+): Promise<{ publicationId: string }> {
+  const started = performance.now();
+  const { runId } = createDiagnosticIds();
+  const codeFor = (error: unknown): DiagnosticCode => {
+    switch (error instanceof PublicationError ? error.code : '') {
+      case 'STALE': case 'PUBLICATION_STALE': case 'REVIEW_STALE': case 'REVIEW_ACTIVE':
+      case 'FINDINGS_UNACKNOWLEDGED': case 'UNAUTHORIZED': case 'ORIGINAL_ONLY': case 'NOT_FOUND':
+      case 'INVALID_LOCALE': case 'PUBLICATION_SOURCE_CONFLICT':
+        return (error as PublicationError).code as DiagnosticCode;
+      default: return 'PUBLICATION_FAILED';
+    }
+  };
+  const report = (stage: DiagnosticStage, code: DiagnosticCode, durationMs: number, linked = false) =>
+    reportDiagnostic({ ...createDiagnosticIds(runId), workflow: 'publication', stage, outcome: code === 'OK' ? 'ok' : 'failed',
+      code, revisionId: linked ? revisionId : undefined, durationMs });
+
+  let ids: string[];
+  let supabase: Awaited<ReturnType<typeof createClient>>;
+  try {
+    if (typeof lifecycleToken !== 'string' || !SHA256.test(lifecycleToken)) throw new PublicationError('PUBLICATION_STALE');
+    if (!SHA256.test(expectedHash)) throw new PublicationError('STALE');
+    ids = [...new Set(acknowledgedFindingIds)];
+    if (ids.length !== acknowledgedFindingIds.length || ids.some((id) => !UUID.test(id))) {
+      throw new PublicationError('FINDINGS_UNACKNOWLEDGED');
+    }
+    if (review !== null && (!review || !UUID.test(review.id) || !Object.hasOwn(jobStatusLabels, review.status))) {
+      throw new PublicationError('REVIEW_STALE');
+    }
+    supabase = await createClient();
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user || userData.user.id !== owner.id) throw new PublicationError('UNAUTHORIZED');
+  } catch (error) {
+    report('publication.validate', codeFor(error), performance.now() - started);
+    throw error;
   }
-  const supabase = await createClient();
-  const { data: userData } = await supabase.auth.getUser();
-  if (!userData.user || userData.user.id !== owner.id) throw new PublicationError('UNAUTHORIZED');
-  const { data, error } = await supabase.rpc('approve_and_publish_review_v3', {
-    p_revision_id: revisionId,
-    p_expected_hash: expectedHash,
-    p_acknowledged_finding_ids: ids,
-    p_expected_review_job_id: review?.id ?? null,
-    p_expected_review_status: review?.status ?? null,
-    p_expected_lifecycle_token: lifecycleToken,
-  });
-  if (error) raise(error);
-  if (typeof data !== 'string') throw new PublicationError('PUBLICATION_FAILED');
-  return { publicationId: data };
+  const releaseStart = performance.now();
+  const validationDuration = releaseStart - started;
+  try {
+    const { data, error } = await supabase.rpc('approve_and_publish_review_v3', {
+      p_revision_id: revisionId,
+      p_expected_hash: expectedHash,
+      p_acknowledged_finding_ids: ids,
+      p_expected_review_job_id: review?.id ?? null,
+      p_expected_review_status: review?.status ?? null,
+      p_expected_lifecycle_token: lifecycleToken,
+    });
+    if (error) raise(error);
+    if (typeof data !== 'string') throw new PublicationError('PUBLICATION_FAILED');
+    report('publication.validate', 'OK', validationDuration, true);
+    report('publication.release', 'OK', performance.now() - releaseStart, true);
+    // The current RPC confirms the release, not whether it was a no-op or
+    // optional distribution was enqueued. Do not claim an enqueue here.
+    return { publicationId: data };
+  } catch (error) {
+    const duration = performance.now() - releaseStart;
+    const code = codeFor(error);
+    const verified = code !== 'UNAUTHORIZED' && code !== 'NOT_FOUND' && await verifyRevisionOwner(supabase, owner, revisionId);
+    report('publication.validate', 'OK', validationDuration, verified);
+    report('publication.release', code, duration, verified);
+    throw error;
+  }
 }
 
 export async function unpublish(owner: Owner, articleId: string, locale: Locale): Promise<void> {

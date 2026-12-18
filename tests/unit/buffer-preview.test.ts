@@ -266,3 +266,17 @@ it('allows identical copy for separate channels on the same service and binds di
   expect(first.text).toBe(second.text);
   expect(first.previewHash).not.toBe(second.previewHash);
 });
+
+it('does not emit preview ready when the persisted lease is lost', async () => {
+  const info = vi.spyOn(console, 'info').mockImplementation(() => {});
+  try {
+    await runNextDistributionPreview('draft');
+    expect(info.mock.calls.flat().join(' ')).toContain('PREVIEW_READY');
+    info.mockClear();
+    const original = fake.rpc.getMockImplementation()!;
+    fake.rpc.mockImplementation((name, args) => name === 'finish_buffer_preview'
+      ? Promise.resolve({ data: false, error: null }) : original(name, args));
+    await runNextDistributionPreview('draft');
+    expect(info.mock.calls.flat().join(' ')).not.toContain('PREVIEW_READY');
+  } finally { info.mockRestore(); }
+});

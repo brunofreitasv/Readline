@@ -1,5 +1,7 @@
 import 'server-only';
 
+import { createDiagnosticIds, type DiagnosticEvent } from '@/features/observability/events';
+import { reportDiagnostic, withDiagnosticReports } from '@/features/observability/report';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage, type AiConfig } from '@/features/ai/budget';
@@ -109,12 +111,20 @@ function transient(error: unknown): boolean {
 
 async function runDistributionPreview(claim: ClaimedBufferPreview, mode: DistributionMode): Promise<void> {
   const { job, channels } = claim;
-  const fail = (errorCode: PreviewErrorCode, retry = false) => finishBufferPreview(job, { errorCode, retry });
+  const start = performance.now();
+  const report = (outcome: DiagnosticEvent['outcome'], code: DiagnosticEvent['code'], httpStatus?: number) =>
+    reportDiagnostic({ ...createDiagnosticIds(), workflow: 'distribution', stage: 'distribution.preview', outcome, code,
+      jobId: job.id, revisionId: job.revisionId, eventId: job.publicationEventId, attempt: job.attempts,
+      durationMs: performance.now() - start, httpStatus });
+  const fail = async (errorCode: PreviewErrorCode, retry = false, code: DiagnosticEvent['code'] = errorCode, httpStatus?: number) => {
+    const recorded = await finishBufferPreview(job, { errorCode, retry });
+    report(recorded ? (retry ? 'retry' : 'failed') : 'blocked', recorded ? code : 'LEASE_LOST', httpStatus);
+  };
   if (!validChannelSet(channels) || channels.some(channel => channel.mode !== mode)) {
     await fail('PREVIEW_FAILED');
     return;
   }
-  if (!await bufferPreviewIsCurrent(job)) return;
+  if (!await bufferPreviewIsCurrent(job)) { report('blocked', 'STALE_INTENT'); return; }
   const config = readAiConfig();
   const siteOrigin = process.env.SITE_URL;
   if (!siteOrigin || !config) {
@@ -143,7 +153,7 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
   try {
     reservation = await reserveUsage(job.id, `${job.leaseToken}:distribution:preview`, estimateUsage(config, serialized, false), config);
   } catch (error) {
-    if (error instanceof Error && error.message === 'STALE_LEASE') return;
+    if (error instanceof Error && error.message === 'STALE_LEASE') { report('blocked', 'LEASE_LOST'); return; }
     if (error instanceof Error && error.message === 'BUDGET_EXCEEDED') {
       await fail('BUDGET_EXCEEDED');
       return;
@@ -160,6 +170,7 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
   }
   if (!stillCurrent) {
     await settleUsage(reservation, BigInt(0));
+    report('blocked', 'STALE_INTENT');
     return;
   }
 
@@ -168,30 +179,47 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
     const signal = AbortSignal.timeout(30_000);
     result = await generateDistributionPreview(event, channels, signal, config);
   } catch (error) {
+    const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : undefined;
     if (error instanceof GeminiOutputError) {
       await settleUsage(reservation, actualUsage(config, error.usage), error.usage);
       await fail('INVALID_PREVIEW');
     } else if (geminiAccessRejected(error)) {
       await settleUsage(reservation, BigInt(0));
-      await fail('AI_UNAVAILABLE');
+      await fail('AI_UNAVAILABLE', false, 'PROVIDER_REJECTED', status);
     } else {
       // It is not safe to assume a timeout or a missing usage field is free.
       await settleUsage(reservation, null);
-      await fail('PREVIEW_FAILED', transient(error) && job.attempts < 3);
+      const code = status === 429 ? 'PROVIDER_RATE_LIMITED'
+        : error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name) ? 'PROVIDER_TIMEOUT' : 'PREVIEW_FAILED';
+      await fail('PREVIEW_FAILED', transient(error) && job.attempts < 3, code, status);
     }
     return;
   }
   await settleUsage(reservation, actualUsage(config, result.usage), result.usage);
   // The SQL finish is the atomic post-provider eligibility check. It can yield
   // false on withdrawal/rebinding/lease loss, without saving any spent copy.
-  await finishBufferPreview(job, { copies: result.copies });
+  const persisted = await finishBufferPreview(job, { copies: result.copies });
+  report(persisted ? 'ok' : 'blocked', persisted ? 'PREVIEW_READY' : 'LEASE_LOST');
 }
 
 /** One standalone tick; review precedence and one active preview are enforced by claim_buffer_preview. */
 export async function runNextDistributionPreview(mode: DistributionMode): Promise<{ processed: boolean }> {
+  return withDiagnosticReports(() => nextDistributionPreview(mode));
+}
+
+async function nextDistributionPreview(mode: DistributionMode): Promise<{ processed: boolean }> {
   if (!process.env.BUFFER_API_KEY?.trim()) return { processed: false };
   const claim = await claimBufferPreview();
   if (!claim) return { processed: false };
-  await runDistributionPreview(claim, mode);
+  const started = performance.now();
+  try {
+    await runDistributionPreview(claim, mode);
+  } catch (error) {
+    const job = claim.job;
+    reportDiagnostic({ ...createDiagnosticIds(), workflow: 'distribution', stage: 'distribution.preview',
+      outcome: 'failed', code: 'BUFFER_WORKER_FAILED', jobId: job.id, revisionId: job.revisionId,
+      eventId: job.publicationEventId, attempt: job.attempts, durationMs: performance.now() - started });
+    throw error;
+  }
   return { processed: true };
 }

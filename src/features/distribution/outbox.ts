@@ -1,12 +1,17 @@
 import 'server-only';
 
+import { withDiagnosticReports } from '@/features/observability/report';
 import { BufferClient } from './buffer-client';
 import { readBufferConfig } from './config';
 import * as gateway from './repository';
 import { runNextDistributionPreview } from './preview';
 import { dispatchNextBufferDestination, reconcileNextBufferPost, refreshBufferHealth } from './worker';
 
-export async function runPublicationOutbox(): Promise<{ processed: boolean }> {
+export function runPublicationOutbox(): Promise<{ processed: boolean }> {
+  return withDiagnosticReports(runOutboxTick);
+}
+
+async function runOutboxTick(): Promise<{ processed: boolean }> {
   // Recover records even with no provider key; a lost receipt still must
   // become uncertain and must never re-enter the send queue.
   const recovered = (await gateway.recoverBufferWork()) > 0;
