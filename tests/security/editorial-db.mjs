@@ -68,6 +68,12 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
+      async setReviewReadFailure(failed) {
+        if (!article) throw new Error('Article fixture required');
+        await db.query(`update public.jobs set status=$2, error_code=$3
+          where revision_id=$1 and kind='review' and review_generation=1`,
+        [article.id, failed ? 'failed' : 'succeeded', failed ? 'REVISION_READ_FAILED' : null]);
+      },
       async query(role, sql, params = []) {
         if (!['owner', 'other', 'anonymous'].includes(role)) throw new Error('Invalid editorial fixture role');
         return db.transaction(async (tx) => {

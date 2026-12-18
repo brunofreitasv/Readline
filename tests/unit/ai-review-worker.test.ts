@@ -22,9 +22,8 @@ vi.mock('@/features/ai/budget', () => ({
 }));
 vi.mock('@/features/ai/search', () => ({ searchCommunity: m.search }));
 vi.mock('@/lib/supabase/admin', () => ({
-  createAdminClient: () => ({ rpc: m.priorClaims, from: () => ({ select: () => ({ eq: () => ({
-    eq: () => ({ is: () => ({ maybeSingle: m.readRevision }) }),
-  }) }) }) }),
+  createAdminClient: () => ({ rpc: (name: string, args: unknown) => name === 'read_leased_review_revision'
+    ? m.readRevision(args) : m.priorClaims(name, args) }),
 }));
 
 const job = { id: 'job', revisionId: 'rev', ownerId: 'owner', leaseToken: 'lease', kind: 'review', checkpoint: {}, attempts: 1 };
@@ -35,7 +34,7 @@ beforeEach(() => {
   vi.stubEnv('TAVILY_API_KEY', '');
   m.claimJob.mockResolvedValue(job);
   m.readConfig.mockReturnValue({ apiKey: 'test', model: 'test' });
-  m.readRevision.mockResolvedValue({ data: { body: 'Before.', title: 'Original', locale: 'pt' } });
+  m.readRevision.mockResolvedValue({ data: { id: 'rev', body: 'Before.', title: 'Original', locale: 'pt' } });
   m.extractEditorial.mockResolvedValue({ findings: [finding], usage });
   m.reserve.mockResolvedValue('reservation');
   m.priorClaims.mockImplementation((name) => name === 'record_operational_diagnostic'
@@ -44,6 +43,7 @@ beforeEach(() => {
 
 it('finishes Gemini-only review, retaining textual suggestions and factual unavailable without any Tavily call', async () => {
   await runNext();
+  expect(m.readRevision).toHaveBeenCalledWith({ p_job_id: 'job', p_lease_token: 'lease' });
   expect(m.reserve).toHaveBeenCalledWith('job', 'lease:review:editorial', BigInt(50), expect.any(Object));
   expect(m.settle).toHaveBeenCalledWith('reservation', BigInt(10), usage);
   expect(m.finishJobStep).toHaveBeenCalledWith(job, expect.objectContaining({
@@ -128,7 +128,7 @@ it.each([
   ['readRevision', 'review.load_revision', 'REVISION_READ_FAILED'],
   ['priorClaims', 'review.prior_claims', 'CONTINUITY_READ_FAILED'],
   ['finishJobStep', 'review.persist', 'WORKER_STEP_FAILED'],
-] as const)('identifies %s without changing the legacy job error', async (dependency, stage, code) => {
+] as const)('identifies %s without retaining raw errors', async (dependency, stage, code) => {
   if (dependency === 'priorClaims') {
     vi.stubEnv('TAVILY_API_KEY', 'fixture');
     m.claimJob.mockResolvedValue({ ...job, checkpoint: { version: 2, nextPhase: 'claims', editorialStatus: 'completed', factualStatus: 'pending', cursor: 0, claims: [], calls: [] } });
@@ -137,7 +137,7 @@ it.each([
   try {
     m[dependency].mockRejectedValueOnce(new Error('DO_NOT_LOG_SENTINEL'));
     await runNext();
-    expect(m.finishJobStep).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ status: 'failed', errorCode: 'WORKER_STEP_FAILED' }));
+    expect(m.finishJobStep).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ status: 'failed', errorCode: dependency === 'readRevision' ? code : 'WORKER_STEP_FAILED' }));
     expect(log.mock.calls.flat().join(' ')).toContain(stage);
     expect(log.mock.calls.flat().join(' ')).toContain(code);
     expect(log.mock.calls.flat().join(' ')).not.toContain('DO_NOT_LOG_SENTINEL');
@@ -193,4 +193,26 @@ it('does not announce a retry when the retry write fails', async () => {
     expect(warn.mock.calls.flat().join(' ')).not.toContain('"outcome":"retry"');
     expect(m.finishJobStep).toHaveBeenLastCalledWith(job, expect.objectContaining({status:'failed', errorCode:'WORKER_STEP_FAILED'}));
   } finally { warn.mockRestore(); }
+});
+
+it('handles a lost review lease without spending or trying to finish it', async () => {
+  m.readRevision.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'STALE_LEASE' } });
+  expect(await runNext()).toEqual({ processed: true });
+  expect(m.finishJobStep).not.toHaveBeenCalled();
+  expect(m.reserve).not.toHaveBeenCalled();
+});
+
+it('preserves the classified revision-read failure without exposing the database response', async () => {
+  m.readRevision.mockResolvedValueOnce({ data: null, error: { code: '42501', message: 'PRIVATE' } });
+  expect(await runNext()).toEqual({ processed: true });
+  expect(m.finishJobStep).toHaveBeenCalledWith(job, expect.objectContaining({ status: 'failed', errorCode: 'REVISION_READ_FAILED' }));
+  expect(m.reserve).not.toHaveBeenCalled();
+});
+
+it('finishes a replaced source revision without starting editorial AI', async () => {
+  m.readRevision.mockResolvedValueOnce({ data: null, error: { code: '40001', message: 'STALE_REVISION' } });
+  expect(await runNext()).toEqual({ processed: true });
+  expect(m.finishJobStep).toHaveBeenCalledWith(job, expect.objectContaining({ status: 'failed', errorCode: 'STALE_REVISION' }));
+  expect(m.reserve).not.toHaveBeenCalled();
+  expect(m.extractEditorial).not.toHaveBeenCalled();
 });

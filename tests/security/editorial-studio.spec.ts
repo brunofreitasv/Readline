@@ -64,6 +64,29 @@ test('cannot approve a preview whose full review is missing or failed; retries r
   }
 });
 
+test('failed review links directly to the single article diagnostics panel', async ({ page, request }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
+  const setFault = async (mode: 'revision-failed' | null) => {
+    expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } })).ok()).toBe(true);
+  };
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  try {
+    await setFault('revision-failed');
+    await page.goto('/studio/articles/' + articleId);
+    const panel = page.locator('#article-diagnostics');
+    await expect(panel).toHaveJSProperty('open', false);
+    await expect(page.getByText('Não foi possível carregar a revisão', { exact: false })).toBeVisible();
+    await page.getByRole('link', { name: 'Ver diagnósticos do artigo' }).click();
+    await expect(panel).toHaveJSProperty('open', true);
+    await expect(panel.locator('summary')).toBeFocused();
+    await expect(panel.getByText('O provedor limitou as solicitações')).toBeVisible();
+  } finally {
+    await setFault(null);
+  }
+});
+
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context }) => {
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
   await page.goto('/login');

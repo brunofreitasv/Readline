@@ -15,10 +15,24 @@ import { createDiagnosticIds, type DiagnosticEvent } from '@/features/observabil
 import type { ArticleLeasedJob } from './types';
 
 export async function getJobRevision(job: ArticleLeasedJob): Promise<Revision> {
-  const { data, error } = await createAdminClient().from('article_revisions')
-    .select('*,articles!inner(owner_id,deleted_at)').eq('id', job.revisionId)
-    .eq('articles.owner_id', job.ownerId).is('articles.deleted_at', null).maybeSingle();
-  if (error || !data) throw new Error(error ? 'REVISION_READ_FAILED' : 'NOT_FOUND');
+  const result = await (async () => {
+    try {
+      return await createAdminClient().rpc('read_leased_review_revision', {
+        p_job_id: job.id, p_lease_token: job.leaseToken,
+      });
+    } catch {
+      throw new Error('REVISION_READ_FAILED');
+    }
+  })();
+  const { data, error } = result;
+  if (error?.code === '40001' && (error.message === 'STALE_LEASE' || error.message === 'STALE_REVISION')) {
+    throw new Error(error.message);
+  }
+  if (error) throw new Error('REVISION_READ_FAILED');
+  if (data === null) throw new Error('NOT_FOUND');
+  if (typeof data !== 'object' || data === undefined || data.id !== job.revisionId || typeof data.body !== 'string') {
+    throw new Error('REVISION_READ_FAILED');
+  }
   return mapRevision(data);
 }
 
@@ -211,7 +225,7 @@ async function runNextJob(): Promise<{ processed: boolean }> {
   } catch (error) {
     const message = error instanceof Error ? error.message : '';
     if (message !== 'STALE_LEASE') {
-      const code = ['BUDGET_EXCEEDED', 'NOT_FOUND', 'STALE_REVISION'].includes(message) ? message : 'WORKER_STEP_FAILED';
+      const code = ['BUDGET_EXCEEDED', 'NOT_FOUND', 'STALE_REVISION', 'REVISION_READ_FAILED'].includes(message) ? message : 'WORKER_STEP_FAILED';
       try {
         await finishJobStep(job, { status: 'failed', errorCode: code });
       } catch (finishError) {

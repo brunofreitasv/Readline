@@ -213,7 +213,10 @@ export async function startMockAuth({
       }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
         const { mode } = await readBody(request);
-        if (![null, 'error', 'missing'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
+        if (![null, 'error', 'missing', 'revision-failed'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
+        if (mode === 'revision-failed' || reviewDetailsFault === 'revision-failed') {
+          await editorialDb.setReviewReadFailure(mode === 'revision-failed');
+        }
         reviewDetailsFault = mode;
         return json(response, 200, { mode });
       }

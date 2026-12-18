@@ -12,7 +12,7 @@ const diagnosticsInput = z.object({
   eventId: id.optional(),
   channelId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/).optional(),
   before: z.object({ at: date, id }).optional(),
-}).refine(value => value.scope === 'distribution' ? !!value.eventId : !value.eventId && !value.channelId);
+}).refine(value => value.scope === 'distribution' ? !value.channelId || !!value.eventId : !value.eventId && !value.channelId);
 export type DiagnosticsInput = z.input<typeof diagnosticsInput>;
 
 const diagnosticRow = z.object({
@@ -23,7 +23,16 @@ const diagnosticRow = z.object({
   code: z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/),
   attempt: count.nullable().default(null), nextRetryAt: date.nullable().default(null),
 });
-export type StudioDiagnostic = z.output<typeof diagnosticRow>;
+export type StudioDiagnostic = z.output<typeof diagnosticRow> & { publicationVersion?: number; channelName?: string };
+
+const distributionContext = z.object({
+  articleId: id,
+  events: z.array(z.object({
+    eventId: id, publicationVersion: count, destinations: z.array(z.object({
+      channelId: z.string(), channelName: z.string(),
+    })),
+  })),
+});
 
 export async function readStudioDiagnostics(input: DiagnosticsInput) {
   const parsed = diagnosticsInput.safeParse(input);
@@ -38,7 +47,24 @@ export async function readStudioDiagnostics(input: DiagnosticsInput) {
     });
     const rows = z.array(diagnosticRow).max(diagnosticPageSize + 1).safeParse(data);
     if (error || !rows.success) return { ok: false as const };
-    return { ok: true as const, ...normalizeDiagnosticPage(rows.data) };
+    const page = normalizeDiagnosticPage<StudioDiagnostic>(rows.data);
+    if (scope === 'distribution' && page.rows.some(row => row.eventId)) {
+      // Context is best-effort; do not hide valid diagnostics if this lookup fails.
+      try {
+        const context = await client.rpc('owner_article_distribution', { p_article_id: articleId });
+        const parsed = distributionContext.safeParse(context.data);
+        if (!context.error && parsed.success && parsed.data.articleId === articleId) {
+          const byEvent = new Map(parsed.data.events.map(item => [item.eventId, item]));
+          page.rows = page.rows.map(row => {
+            const event = row.eventId && byEvent.get(row.eventId);
+            if (!event) return row;
+            const channel = event.destinations.find(item => item.channelId === row.channelId);
+            return { ...row, publicationVersion: event.publicationVersion, channelName: channel?.channelName };
+          });
+        }
+      } catch { /* optional display context */ }
+    }
+    return { ok: true as const, ...page };
   } catch {
     return { ok: false as const };
   }

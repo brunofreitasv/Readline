@@ -10,7 +10,7 @@ import type { Revision, RevisionInput } from './types';
 import { deleteDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 
 type Props = {
-  initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode;
+  initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode; articleDiagnostics?: ReactNode;
   workingToken?: string | null; recoveredConflict?: boolean;
 };
 const AUTOSAVE_IDLE_MS = 3000;
@@ -65,7 +65,7 @@ function HistoryRevisionDetails({ revision, archived }: { revision: Revision; ar
   </details>;
 }
 
-export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, workingToken = null, recoveredConflict = false }: Props) {
+export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, articleDiagnostics, workingToken = null, recoveredConflict = false }: Props) {
   const interfaceLocale = useInterfaceLocale();
   const labels = copy[interfaceLocale];
   const revisionTime = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
@@ -292,5 +292,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         <HistoryRevisionDetails revision={revision} archived={isArchived(revision)} />
       </li>)}</ol>
     </details>}
+    {articleDiagnostics}
   </main>;
 }

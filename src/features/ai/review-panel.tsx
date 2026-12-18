@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { diagnosticCodeLabel, isKnownDiagnosticCode } from '@/features/observability/studio-labels';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './review-copy';
@@ -36,7 +37,8 @@ function EvidenceList({ finding }: { finding: Finding }) {
 }
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange }: Props) {
-  const labels = copy[useInterfaceLocale()];
+  const locale = useInterfaceLocale();
+  const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const state = typeof snapshot === 'object' ? snapshot.state : null;
@@ -51,6 +53,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const previousKey = useRef<string | null>(null);
   const activeJobId = state?.active ? state.job?.id : null;
   const active = Boolean(state?.active);
+  const failureCode = state?.job?.status === 'failed' ? state.job.errorCode : null;
 
   const refresh = useCallback(async () => {
     const version = ++request.current;
@@ -177,6 +180,17 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       </div>
       {active && <p className="studio-feedback" role="status">{labels.ongoing}</p>}
       {message && <p className="studio-feedback" role="status">{labels[message]}</p>}
+      {state?.job?.status === 'failed' && <p className="studio-feedback">
+        {failureCode && isKnownDiagnosticCode(failureCode) ? <>{diagnosticCodeLabel(failureCode, locale)}. </> : null}
+        <a href="#article-diagnostics" onClick={event => {
+          const details = document.getElementById('article-diagnostics');
+          if (!(details instanceof HTMLDetailsElement)) return;
+          event.preventDefault();
+          details.open = true;
+          details.querySelector('summary')?.focus({ preventScroll: true });
+          details.scrollIntoView({ block: 'start' });
+        }}>{labels.openDiagnostics}</a>
+      </p>}
 
       <div className="studio-stack studio-panel-divider">
         <h3>{labels.editorialReview}</h3>

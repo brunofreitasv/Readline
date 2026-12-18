@@ -31,6 +31,24 @@ it('never exposes a raw RPC failure and validates the client-supplied scope', as
   rpc.mockResolvedValueOnce({ data: null, error: new Error('SHOULD_NOT_REACH_STUDIO') });
   await expect(readStudioDiagnostics({ articleId, scope: 'editorial' })).resolves.toEqual({ ok: false });
   rpc.mockClear();
-  await expect(readStudioDiagnostics({ articleId, scope: 'distribution' })).resolves.toEqual({ ok: false });
+  await expect(readStudioDiagnostics({ articleId, scope: 'editorial', eventId: diagnosticId })).resolves.toEqual({ ok: false });
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it('attaches channel display names and publication numbers only for the matching publication and channel', async () => {
+  const eventId = '00000000-0000-4000-8000-000000000005';
+  const previousEventId = '00000000-0000-4000-8000-000000000006';
+  const key = { diagnosticId, runId, revisionId, createdAt, stage: 'distribution.buffer',
+    outcome: 'ok', code: 'BUFFER_DRAFT_ACCEPTED', channelId: 'channel' };
+  rpc.mockResolvedValueOnce({ data: [{ ...key, eventId }, { ...key, eventId: previousEventId }], error: null });
+  rpc.mockResolvedValueOnce({ data: { articleId, events: [
+    { eventId, publicationVersion: 3, destinations: [{ channelId: 'channel', channelName: 'X principal', previewText: 'private-preview' }] },
+    { eventId: previousEventId, publicationVersion: 2, destinations: [{ channelId: 'channel', channelName: 'X anterior' }] },
+  ] }, error: null });
+  const result = await readStudioDiagnostics({ articleId, scope: 'distribution' });
+  expect(result.ok).toBe(true);
+  if (!result.ok) return;
+  expect(result.rows[0]).toMatchObject({ publicationVersion: 3, channelName: 'X principal' });
+  expect(result.rows[1]).toMatchObject({ publicationVersion: 2, channelName: 'X anterior' });
+  expect(JSON.stringify(result)).not.toContain('private-preview');
 });

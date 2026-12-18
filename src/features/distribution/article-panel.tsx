@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { approveBufferPreviewAction, readArticleDistributionAction, retryBufferPreviewAction } from './actions';
-import { DiagnosticTimeline } from '@/features/observability/diagnostic-timeline';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { bufferDashboard, channelServiceLabels, distributionCopy, formatDistributionCheck, type DistributionCopyKey } from './studio-copy';
 import type { ArticleDistribution, BufferErrorCode, DestinationStatus, DistributionDestination, DistributionEvent,
@@ -36,8 +35,8 @@ function safePostLink(destination: DistributionDestination): string | null {
   } catch { return null; }
 }
 
-export function ArticleDistributionStatus({ distribution, published, runtimeMode, onApprove, approving, onRetryPreview, articleId }: {
-  distribution: ArticleDistribution; published: boolean; articleId?: string; runtimeMode?: DistributionMode | null;
+export function ArticleDistributionStatus({ distribution, published, runtimeMode, onApprove, approving, onRetryPreview }: {
+  distribution: ArticleDistribution; published: boolean; runtimeMode?: DistributionMode | null;
   onApprove: (destination: DistributionDestination) => void; approving: string | null; onRetryPreview?: (eventId: string) => void;
 }) {
   const locale = useInterfaceLocale();
@@ -78,17 +77,10 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
     })}</ul>;
   }
 
-  function diagnostics(event: DistributionEvent) {
-    return articleId && !event.legacy && <DiagnosticTimeline key={event.eventId}
-      filter={{ articleId, scope: 'distribution', eventId: event.eventId }}
-      channelNames={Object.fromEntries(event.destinations.map(item => [item.channelId, item.channelName]))} />;
-  }
-
   return <>
     {current && !current.legacy && current.destinations.length > 0 ? rows(current, published)
       : <p className="studio-meta">{current ? current.legacy ? t("Esta publicação é anterior à integração com Buffer.")
         : t("Não há canais de distribuição para esta publicação.") : t("Não há distribuição ativa para este artigo.")}</p>}
-    {current && diagnostics(current)}
     {retryEvent && onRetryPreview && <button type="button" className="studio-button" disabled={approving !== null}
       onClick={() => onRetryPreview(retryEvent.eventId)}>{approving === retryEvent.eventId ? t("Recolocando na fila…") : t("Tentar gerar prévia novamente")}</button>}
     {previous.length > 0 && <details open={!published || undefined}>
@@ -97,7 +89,6 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
       {previous.map(event => <div className="studio-distribution-previous" key={event.eventId}>
         <h4>{t("Publicação")} {event.publicationVersion} · {formatDistributionCheck(event.publishedAt, locale)}</h4>
         {rows(event, false)}
-        {diagnostics(event)}
       </div>)}
     </details>}
   </>;
@@ -183,7 +174,7 @@ export function ArticleDistributionPanel({ articleId, published }: {
   return <div className="studio-distribution studio-panel-divider" aria-labelledby="article-distribution-title">
     <h3 id="article-distribution-title">{t("Distribuição")}</h3>
     {!current && !error && <p className="studio-meta" role="status">{t("Consultando distribuição…")}</p>}
-    {current && <ArticleDistributionStatus distribution={current.distribution} runtimeMode={current.runtimeMode} articleId={articleId}
+    {current && <ArticleDistributionStatus distribution={current.distribution} runtimeMode={current.runtimeMode}
       published={published} onApprove={destination => void approve(destination)} approving={error ? 'unavailable' : approving}
       onRetryPreview={eventId => void retryPreview(eventId)} />}
     {error && <p className="studio-feedback" role="status">{t("Não foi possível consultar a distribuição.")}</p>}
