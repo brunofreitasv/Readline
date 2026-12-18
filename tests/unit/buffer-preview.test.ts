@@ -21,7 +21,7 @@ const event: PublicationEvent = {
 };
 const x: SelectedChannel = { channelId: 'x', service: 'twitter', mode: 'draft', generation: 2, accountId: 'account', organizationId: 'org' };
 const li: SelectedChannel = { ...x, channelId: 'li', service: 'linkedin' };
-const goodCopy = [{ channelId: 'li', summary: 'LinkedIn summary', hook: 'LinkedIn hook' }, { channelId: 'x', summary: 'X summary', hook: 'X hook' }];
+const goodCopy = [{ channelId: 'li', summary: 'LinkedIn summary', hook: 'LinkedIn hook' }, { channelId: 'x', summary: 'X summary', hook: 'X hook', takeaway: 'Check each stage.' }];
 const job = { id: 'job', owner_id: 'owner', revision_id: event.revisionId, publication_event_id: event.eventId, status: 'running',
   lease_token: 'lease', kind: 'distribution_preview', attempts: 1, payload: {}, checkpoint: {} };
 const claimed = { job, event: { ...event, canonicalUrl: undefined }, slug: 'publico', channels: [x, li] };
@@ -48,8 +48,8 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 it('appends only one canonical URL and computes the PostgreSQL-compatible immutable hash', () => {
-  const copy = buildChannelCopy(event, x, ' Um resumo é útil. ', ' Hook 🧪 ');
-  expect(copy.text).toBe('Hook 🧪\n\nUm resumo é útil.\n\n' + event.canonicalUrl);
+  const copy = buildChannelCopy(event, x, ' Um resumo é útil. ', ' Hook 🧪 ', ' Confira cada etapa. ');
+  expect(copy.text).toBe('Hook 🧪\n\nUm resumo é útil.\n\nA lição que fica: Confira cada etapa.\n\nVeja o post completo em:\n' + event.canonicalUrl);
   expect(copy.previewHash).toBe(createHash('sha256').update(JSON.stringify([
     'readline-buffer-v1', event.eventId, 'account', 'org', 'x', 'twitter', '2', 'draft', copy.text,
   ])).digest('hex'));
@@ -61,19 +61,37 @@ it('appends only one canonical URL and computes the PostgreSQL-compatible immuta
   expect(buildChannelCopy(event, x, 'Outro resumo.', copy.hook).previewHash).not.toBe(copy.previewHash);
 });
 
-it.each(['https://evil.test', 'evil.test/path', 'mailto:somebody', 'www．evil．test', '[link](/other)', '@person', '＃hashtag', '192.0.2.1'])(
+it.each(['**negrito**', '*itálico*', '`inline`', 'https://evil.test', 'evil.test/path', 'mailto:somebody', 'www．evil．test', '[link](/other)', '@person', '＃hashtag', '192.0.2.1'])(
   'rejects prohibited generated content %s', (text) => {
     expect(() => buildChannelCopy(event, x, 'Safe', text)).toThrow('INVALID_PREVIEW');
   },
 );
 
-it('counts Unicode code points, including separators, within conservative channel caps', () => {
-  expect(() => buildChannelCopy(event, x, '漢'.repeat(117), 'É')).not.toThrow();
-  expect(() => buildChannelCopy(event, x, '漢'.repeat(118), 'É')).toThrow('INVALID_PREVIEW');
-  for (const service of ['linkedin', 'substack'] as const) {
-    expect(() => buildChannelCopy(event, { ...li, service }, '🧪'.repeat(997), 'É')).not.toThrow();
-    expect(() => buildChannelCopy(event, { ...li, service }, '🧪'.repeat(998), 'É')).toThrow('INVALID_PREVIEW');
-  }
+it('accepts room for a substantive Portuguese summary and counts the final X post', () => {
+  // Heading and line breaks weigh 29; a public URL weighs 23; É weighs one.
+  expect(() => buildChannelCopy(event, x, 'á'.repeat(227), 'É')).not.toThrow();
+  expect(() => buildChannelCopy(event, x, 'á'.repeat(228), 'É')).toThrow('INVALID_PREVIEW');
+  expect(() => buildChannelCopy(event, x, '漢'.repeat(113), 'É')).not.toThrow();
+  expect(() => buildChannelCopy(event, x, '漢'.repeat(114), 'É')).toThrow('INVALID_PREVIEW');
+});
+
+it('reserves the raw length of a localhost link on X', () => {
+  const local = { ...event, canonicalUrl: 'http://localhost:3000/pt/artigos/publico' };
+  expect(() => buildChannelCopy(local, x, 'a'.repeat(210), 'H')).not.toThrow();
+  expect(() => buildChannelCopy(local, x, 'a'.repeat(211), 'H')).toThrow('INVALID_PREVIEW');
+});
+
+it('rejects a hook over ten words and unsafe text in a takeaway', () => {
+  expect(() => buildChannelCopy(event, x, 'Resumo concreto.', 'Um dois três quatro cinco seis sete oito nove dez onze')).toThrow('INVALID_PREVIEW');
+  expect(() => buildChannelCopy(event, x, 'Resumo concreto.', 'Gancho.', 'https://evil.test')).toThrow('INVALID_PREVIEW');
+});
+
+it('omits the takeaway when absent and uses English labels for English originals', () => {
+  const english = { ...event, locale: 'en' as const, canonicalUrl: 'https://blog.example.org/en/articles/publico' };
+  expect(buildChannelCopy(english, li, 'I compared the two worker states.', 'A draft is not live.').text)
+    .toBe('A draft is not live.\n\nI compared the two worker states.\n\nRead the full post:\n' + english.canonicalUrl);
+  expect(buildChannelCopy(english, li, 'I compared the two worker states.', 'A draft is not live.', 'Check the receipt.').text)
+    .toContain('The takeaway: Check the receipt.');
 });
 
 it('passes only the immutable published content and channel instructions to Gemini, meters before calling and settles before saving', async () => {
@@ -81,9 +99,12 @@ it('passes only the immutable published content and channel instructions to Gemi
   const [request] = fake.generate.mock.calls[0];
   expect(JSON.parse(request.contents)).toEqual({
     title: event.title, bodyMarkdown: event.bodyMarkdown, tags: event.tags, locale: 'pt',
-    channels: [{ channelId: 'x', service: 'twitter', maxCopyCodePoints: 120 }, { channelId: 'li', service: 'linkedin', maxCopyCodePoints: 1000 }],
+    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number) }],
   });
-  expect(request.config.systemInstruction).toContain('Brazilian Portuguese');
+  expect(request.config.systemInstruction).toContain('original language: Brazilian Portuguese.');
+  expect(request.config.systemInstruction).toContain('what I tried or investigated and what happened');
+  expect(request.config.systemInstruction).toContain('Omit takeaway');
+  expect(request.config.systemInstruction).toContain('inserts the exact article link');
   expect(request.config.responseJsonSchema.items.properties.channelId.enum).toEqual(['x', 'li']);
   expect(request.config.tools).toBeUndefined();
   expect(fake.rpc.mock.invocationCallOrder[rpcCalls().indexOf('reserve_ai_usage')]).toBeLessThan(fake.generate.mock.invocationCallOrder[0]);
@@ -92,8 +113,8 @@ it('passes only the immutable published content and channel instructions to Gemi
     p_reservation_id: 'reservation', p_actual_microusd: '17', p_input_tokens: 10, p_output_tokens: 7, p_search_requests: 0,
   }]);
   expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null,
-    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\n' + event.canonicalUrl, previewHash: expect.any(String) },
-      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\n' + event.canonicalUrl, previewHash: expect.any(String) }] });
+    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String) },
+      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String) }] });
 });
 
 it('builds English instructions and an event-bound English link on an updated release', async () => {
@@ -101,7 +122,7 @@ it('builds English instructions and an event-bound English link on an updated re
     ? { ...claimed, event: { ...claimed.event, locale: 'en', eventType: 'article.updated' } }
     : name === 'reserve_ai_usage' ? 'reservation' : true, error: null }));
   await runNextDistributionPreview('draft');
-  expect(fake.generate.mock.calls[0][0].config.systemInstruction).toContain('English');
+  expect(fake.generate.mock.calls[0][0].config.systemInstruction).toContain('original language: English.');
   expect(finish().p_copies[0].text).toContain('/en/articles/publico');
 });
 
@@ -210,7 +231,7 @@ it.each(['http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000'])
     fake.generate.mockResolvedValueOnce({ text: JSON.stringify(goodCopy.filter(copy => copy.channelId === 'x')), usageMetadata });
     await runNextDistributionPreview('live');
     expect(fake.generate).toHaveBeenCalledOnce();
-    expect(finish().p_copies[0].text).toBe('X hook\n\nX summary\n\n' + site + '/pt/artigos/publico');
+    expect(finish().p_copies[0].text).toBe('X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + site + '/pt/artigos/publico');
   },
 );
 

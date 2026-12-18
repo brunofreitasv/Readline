@@ -126,7 +126,7 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
     const original = await current();
     expect(original).toMatchObject({ status: 'draft', providerStatus: 'draft', requiresApproval: false });
     expect(createPost).toHaveBeenCalledExactlyOnceWith({
-      channelId, mode: 'draft', text: 'Um gancho.\n\nUm resumo curto.\n\nhttps://blog.example.test/pt/artigos/worker-fixture',
+      channelId, mode: 'draft', text: 'Um gancho.\n\nUm resumo curto.\n\nVeja o post completo em:\nhttps://blog.example.test/pt/artigos/worker-fixture',
     });
 
     const second = await sql.save('worker-fixture', first.articleId, first.revisionId, 'b'.repeat(64));

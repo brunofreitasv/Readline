@@ -12,7 +12,7 @@ Buffer availability, channel count, queue limits and API quotas depend on your a
 
 ## Publish and check the result
 
-Readline generates channel-specific summary + hook + canonical link in the original article language from the published snapshot. It does not send private drafts, review findings, résumé/profile content or credentials to Buffer.
+Readline uses the published snapshot to write a short channel-specific hook, a concrete summary, and an optional practical takeaway if the article supports one. It adds the reading invitation and the exact canonical link in the original article language. It does not send private drafts, review findings, résumé/profile content or credentials to Buffer.
 
 - A first publication can create a Buffer draft or, for explicitly enabled live delivery, enter Buffer's queue automatically. In all modes, an update or republication after withdrawal requires approval of the **exact** new preview for each destination. Approval from a prior event, channel or mode does not carry over.
 - In the article's publication panel, check each channel and its last observation. Pending/generating is work in Readline. Awaiting approval can mean exact-preview approval in Readline, or a received post waiting for approval **in Buffer**. A draft exists in Buffer but is not queued for publication. Scheduled or sending is not sent. Only a reported sent status confirms Buffer marked the item sent; use the displayed link if available or check Buffer/the social account directly.
