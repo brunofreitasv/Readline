@@ -258,7 +258,10 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
     join public.article_heads h on h.revision_id = r.id and h.article_id = a.id and h.locale = r.locale
     where r.id = p_revision_id and r.source_revision_id is null
   ), prior as materialized (
-    select f.*, old.created_at as revision_created_at, j.review_generation, j.status as job_status, j.review_scope,
+    select f.*, old.created_at as revision_created_at, j.review_generation,
+      case when j.review_scope = 'full' then j.status not in ('queued','running')
+        else j.status = 'succeeded' and public.review_phase_status(j,'factual') = 'completed'
+      end as material_eligible,
       coalesce(public.review_quote_context(old.title,old.body,f.quote) = public.review_quote_context(t.title,t.body,f.quote),false) as same_context,
       f.outcome in ('supported','challenged','mixed') and f.evidence <> '[]'::jsonb as material
     from target t
@@ -279,19 +282,17 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
   ), relevant as (
     select distinct on (p.quote) p.*
     from prior p
-    -- Findings are committed between assessments while the older job is still
-    -- queued/running. Never hide those warnings. Active prior support cannot
-    -- supersede a warning or be used to skip a new assessment.
+    -- Keep warnings from intermediate assessments. Material from a partial
+    -- attempt becomes eligible for reuse once its factual phase completes.
     where p.outcome in ('challenged','mixed','insufficient')
-      or (p.same_context and p.material and (p.job_status = 'succeeded'
-        or (p.review_scope = 'full' and p.job_status not in ('queued','running'))))
+      or (p.same_context and p.material and p.material_eligible)
     order by p.quote, (p.outcome = 'insufficient'), p.revision_created_at desc, p.revision_id desc,
       p.review_generation desc, p.created_at desc, p.id desc
   )
   select jsonb_build_object('id',r.id,'quote',r.quote,'category',r.category,'status',r.status,'explanation',r.explanation,
     'suggestion',case when r.same_context then r.suggestion else null end,'evidence',r.evidence,'decision',r.decision,
     'phase',r.phase,'editorialCategory',r.editorial_category,'outcome',r.outcome,'jobId',r.job_id,
-    'sourceRevisionId',r.revision_id,'contextChanged',not r.same_context), r.same_context and r.material and r.job_status not in ('queued','running')
+    'sourceRevisionId',r.revision_id,'contextChanged',not r.same_context), r.same_context and r.material and r.material_eligible
   from relevant r;
 $$;
 

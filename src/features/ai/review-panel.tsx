@@ -125,9 +125,10 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   }
 
   function phaseStatus(phase: ReviewPhase) {
+    const displayStatus = phase === 'editorial' ? state?.editorialStatus : state?.factualStatus;
     const status = state?.phases[phase]?.status;
-    if (status === 'queued' || status === 'running') return status;
-    return (phase === 'editorial' ? state?.editorialStatus : state?.factualStatus) ?? 'not_started';
+    if (displayStatus === 'pending' && (status === 'queued' || status === 'running')) return status;
+    return displayStatus ?? 'not_started';
   }
 
   function retryButton(phase: ReviewPhase) {

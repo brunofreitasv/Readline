@@ -113,3 +113,22 @@ it('passes the owner’s observed phase generation to the retry queue', async ()
     p_revision_id: revisionId, p_phase: 'factual', p_expected_generation: 4,
   });
 });
+
+it.each(['queued', 'running'])('reports factual checking unavailable during a %s full review without Tavily', async status => {
+  const revisionId = '5364423b-068e-4caf-9109-73ec33aec1bf';
+  for (const [key, value] of Object.entries({
+    GEMINI_API_KEY: 'dummy', GEMINI_MODEL: 'gemini-3-flash', AI_MONTHLY_BUDGET_MICROUSD: '10000',
+    AI_INPUT_MICROUSD_PER_MILLION: '1', AI_OUTPUT_MICROUSD_PER_MILLION: '1', AI_SEARCH_MICROUSD_PER_REQUEST: '1',
+    TAVILY_API_KEY: '',
+  })) vi.stubEnv(key, value);
+  const query = {
+    select: () => query, eq: () => query, order: () => query, limit: () => query, or: () => query,
+    maybeSingle: async () => ({ data: { id: 'job', status, kind: 'review', revision_id: revisionId, checkpoint: {} } }),
+    then: (resolve: (value: unknown) => unknown) => resolve({ data: [], error: null }),
+  };
+  mocks.from.mockReturnValue(query);
+  mocks.rpc.mockResolvedValue({ data: [], error: null });
+  expect(await loadReviewAction(revisionId)).toMatchObject({
+    active: true, searchEnabled: false, editorialStatus: 'pending', factualStatus: 'unavailable',
+  });
+});

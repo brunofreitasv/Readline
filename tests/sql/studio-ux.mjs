@@ -52,9 +52,9 @@ try {
   await finish(factualLease, 'failed', { ...checkpoint, factualStatus: 'failed', nextPhase: 'done' });
 
   const before = await state();
-  const attempts = await Promise.allSettled([retry(1), retry(1)]);
-  assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
-  assert.equal(attempts.filter(result => result.status === 'rejected').length, 1);
+  // PGlite serializes transactions on this connection.
+  await retry(1);
+  await assert.rejects(retry(1), { message: 'REVIEW_ACTIVE' });
   const queuedJobs = (await db.query("select * from public.jobs where revision_id=$1 and status='queued'", [revision])).rows;
   assert.equal(queuedJobs.length, 1);
   assert.equal(queuedJobs[0].review_scope, 'factual');
@@ -100,13 +100,30 @@ try {
   assert.deepEqual(retainedWarnings.map(finding => finding.id), [factualFinding.id]);
   assert.equal((await state()).observedSearch, true);
 
+  await retry(4);
+  const partialLease = await claim();
+  const partialWarning = { ...factualFinding, id: randomUUID(), quote: 'First.', outcome: 'mixed', status: 'inconclusive' };
+  await finish(partialLease, 'queued', { ...checkpoint, nextPhase: 'assessment' }, [
+    { ...factualFinding, id: randomUUID(), outcome: 'supported', status: 'supported' },
+    partialWarning,
+  ]);
+  const unavailableLease = await claim();
+  await finish(unavailableLease, 'succeeded', { ...checkpoint, factualStatus: 'unavailable', nextPhase: 'done' });
+
   const latest = await state();
+  assert.equal(latest.factual.status, 'unavailable');
+  assert.equal(latest.results.factual, insufficient.id);
+  const afterUnavailable = await asOwner('select public.owner_review_continuity($1) as result', [revision]);
+  assert.deepEqual(afterUnavailable.map(finding => finding.id), [partialWarning.id, factualFinding.id]);
+  const reuse = (await db.query("select reuse_material from public.review_continuity_rows($1,$2,$3) where finding->>'id'=$4",
+    [revision, owner, insufficient.id, partialWarning.id])).rows;
+  assert.deepEqual(reuse, [{ reuse_material: false }]);
   const lifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
   const release = ids => asOwner('select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as result',
-    [revision, 'a'.repeat(64), ids, insufficient.id, 'succeeded', lifecycle.lifecycleToken]);
+    [revision, 'a'.repeat(64), ids, unavailableLease.id, 'succeeded', lifecycle.lifecycleToken]);
   const currentFactual = (await db.query('select id from public.review_findings where job_id=$1', [latest.results.factual])).rows[0].id;
-  await assert.rejects(release([currentFactual, factualFinding.id]), { message: 'FINDINGS_UNACKNOWLEDGED' });
-  assert.ok(await release([currentFactual, factualFinding.id, editorialFinding.id]));
+  await assert.rejects(release([currentFactual, factualFinding.id, partialWarning.id]), { message: 'FINDINGS_UNACKNOWLEDGED' });
+  assert.ok(await release([currentFactual, factualFinding.id, editorialFinding.id, partialWarning.id]));
 
   console.log('Studio review attempt checks passed');
 } finally {

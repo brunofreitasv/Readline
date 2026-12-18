@@ -47,10 +47,11 @@ export async function loadReviewAction(revisionId: string) {
   const enabled = config !== null;
   const searchEnabled = Boolean(readReviewSearchKey(config));
   const phaseDisplayStatus = (status: PhaseRef['status'] | undefined, available: boolean) => {
-    if (status === 'queued' || status === 'running') return 'pending' as const;
-    if (status && status !== 'not_started') return status;
+    const active = status === 'queued' || status === 'running';
+    if (status && status !== 'not_started' && !active) return status;
     if (!enabled) return 'disabled' as const;
-    return available ? 'not_started' as const : 'unavailable' as const;
+    if (!available) return 'unavailable' as const;
+    return active ? 'pending' as const : 'not_started' as const;
   };
   return {
     ...attempts,
