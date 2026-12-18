@@ -5,23 +5,15 @@ import { createClient } from '@/lib/supabase/server';
 import type { Locale } from '@/features/articles/types';
 import { draftSchema, localizedDraftSchema, resumeLocaleSchema, type LocalizedResume, type ResumeCommand } from './schema';
 
-const releaseIdentity = {
+// The editor only needs the current draft and publication identity. SQL retains
+// the original snapshots and history, but they are not sent to the browser.
+const releaseSchema = z.object({
   revision: z.number().int(), publishedAt: z.iso.datetime({ offset: true }), withdrawnAt: z.string().nullable(),
-  sourceLocale: resumeLocaleSchema,
-};
-const releaseSchema = z.discriminatedUnion('canonicalOnly', [
-  z.object({ ...releaseIdentity, canonicalOnly: z.literal(false), content: draftSchema }),
-  z.object({ ...releaseIdentity, canonicalOnly: z.literal(true), content: draftSchema.partial() }),
-]).refine((release) => !release.canonicalOnly
-  || (Object.keys(release.content).length === 1 && release.content[release.sourceLocale] !== undefined));
-
+  sourceLocale: resumeLocaleSchema, canonicalOnly: z.boolean(),
+});
 const studioSchema = z.object({
   content: localizedDraftSchema, revision: z.number().int(), release: releaseSchema.nullable(),
   sourceLocale: resumeLocaleSchema,
-  legacyDrafts: z.record(z.string(), z.unknown()).nullable(),
-  history: z.array(z.object({
-    id: z.uuid(), locale: resumeLocaleSchema, content: z.unknown(), createdAt: z.string(),
-  })),
 });
 export type ResumeStudioState = z.infer<typeof studioSchema>;
 
@@ -38,9 +30,9 @@ export async function resumeOperation(command: ResumeCommand): Promise<ResumeStu
     p_release_published_at: command.action === 'withdraw' ? command.publishedAt : null,
   });
   if (error) throw new Error(error.message);
-  studioSchema.parse(data);
-  // Validation must not silently normalize untouched saved or archived text.
-  return data as ResumeStudioState;
+  const state = studioSchema.parse(data);
+  // Validation must not silently normalize untouched saved draft text.
+  return { ...state, content: data.content as LocalizedResume };
 }
 
 export type PublicResumeRelease =

@@ -1,47 +1,105 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { decideFindingAction } from '@/features/ai/review-actions';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { applyReviewSuggestionsAction, loadReviewAction, requestReviewAction } from '@/features/ai/review-actions';
 
 const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(), from: vi.fn(), rpc: vi.fn(),
-  getArticleSourceLocale: vi.fn(), getCurrentRevision: vi.fn(), revisionHash: vi.fn(),
+  revisionHash: vi.fn(),
 }));
 
 vi.mock('@/features/auth/owner', () => ({ requireOwner: mocks.requireOwner }));
 vi.mock('@/features/articles/repository', () => ({
-  getArticleSourceLocale: mocks.getArticleSourceLocale,
-  getCurrentRevision: mocks.getCurrentRevision,
   revisionHash: mocks.revisionHash,
+  mapRevision: (r: Record<string, unknown>) => ({ ...r, articleId: r.article_id, sourceRevisionId: r.source_revision_id }),
 }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: mocks.from, rpc: mocks.rpc, auth: { getUser: async () => ({ data: { user: owner } }) } }) }));
 
 const owner = { id: 'owner' };
+afterEach(() => vi.unstubAllEnvs());
 
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.requireOwner.mockResolvedValue(owner);
 });
 
-describe('review action concurrency', () => {
-  it('joins the finding to its reviewed revision, not its accepted revision', async () => {
-    const relationship = 'revision_id,quote,suggestion,article_revisions!review_findings_revision_id_fkey(article_id,locale)';
-    const select = vi.fn((query: string) => ({
-      eq: vi.fn().mockReturnThis(),
-      maybeSingle: vi.fn().mockResolvedValue(query === relationship ? { data: {
-        revision_id: 'original', quote: 'before', suggestion: 'after',
-        article_revisions: { article_id: 'article', locale: 'pt' },
-      } } : { data: null, error: { code: 'PGRST201' } }),
-    }));
-    mocks.from.mockReturnValue({ select });
-    mocks.getCurrentRevision.mockResolvedValue({ id: 'original', articleId: 'article', locale: 'pt', sourceRevisionId: null, body: 'before' });
-    mocks.getArticleSourceLocale.mockResolvedValue('pt');
-    mocks.revisionHash.mockReturnValue('hash');
-    mocks.rpc.mockResolvedValue({ data: null, error: null });
-
-    const result = await decideFindingAction('finding', 'accepted');
-    expect(select).toHaveBeenCalledWith(relationship);
-    expect(result.ok).toBe(true);
-    expect(mocks.rpc).toHaveBeenCalledWith('decide_review_finding', {
-      p_finding_id: 'finding', p_decision: 'accepted', p_new_body: 'after', p_new_hash: 'hash',
-    });
+it('applies a unique selected batch with exact old and new hashes and returns the new revision', async () => {
+  const ids = {
+    revision: '5364423b-068e-4caf-9109-73ec33aec1bf',
+    next: '5364423b-068e-4caf-9109-73ec33aec1b0',
+    finding: '5364423b-068e-4caf-9109-73ec33aec1b1',
+  };
+  const original = { id: ids.revision, article_id: 'article', locale: 'pt', source_revision_id: null,
+    body: 'before', hash: 'a'.repeat(64), tags: [] };
+  mocks.from.mockImplementation((table: string) => table === 'review_findings' ? ({
+    select: () => ({ eq: () => ({ in: vi.fn().mockResolvedValue({ data: [{ id: ids.finding, quote: 'before', suggestion: 'after',
+      phase: 'editorial', decision: null }] }) }) }),
+  }) : ({
+    select: () => ({ eq: (_key: string, id: string) => ({
+      maybeSingle: () => Promise.resolve({ data: original }),
+      single: () => Promise.resolve({ data: { ...original, id, body: 'after', hash: 'b'.repeat(64) } }),
+    }) }),
+  }));
+  mocks.revisionHash.mockReturnValue('b'.repeat(64));
+  mocks.rpc.mockResolvedValue({ data: ids.next, error: null });
+  const result = await applyReviewSuggestionsAction({ revisionId: ids.revision, expectedHash: original.hash, findingIds: [ids.finding] });
+  expect(result).toMatchObject({ ok: true, revision: { id: ids.next, body: 'after' } });
+  expect(mocks.rpc).toHaveBeenCalledWith('apply_editorial_suggestions', {
+    p_revision_id: ids.revision, p_expected_hash: original.hash, p_finding_ids: [ids.finding],
+    p_new_body: 'after', p_new_hash: 'b'.repeat(64),
   });
+});
+
+it('loads the exact current review independently of a capped history', async () => {
+  const revisionId = '5364423b-068e-4caf-9109-73ec33aec1bf';
+  const jobId = '5364423b-068e-4caf-9109-73ec33aec1b0';
+  const latest = { id: 'latest', jobId };
+  const allHistory = Array.from({ length: 1100 }, (_, i) => ({ id: 'older-' + i, jobId: 'older' }));
+  mocks.from.mockImplementation((table: string) => {
+    if (table === 'jobs') {
+      const query = {
+        select: () => query, eq: () => query, order: () => query, limit: () => query,
+        maybeSingle: async () => ({ data: { id: jobId, status: 'succeeded', kind: 'review', revision_id: revisionId, checkpoint: {} } }),
+      };
+      return query;
+    }
+    let rows = [...allHistory, latest];
+    const query = {
+      select: () => query,
+      eq: (field: string, value: string) => {
+        if (field === 'job_id') rows = rows.filter(row => row.jobId === value);
+        return query;
+      },
+      or: (filter: string) => {
+        expect(filter).toBe(`job_id.is.null,job_id.neq.${jobId}`);
+        rows = allHistory;
+        return query;
+      },
+      order: () => query,
+      limit: (count: number) => { rows = rows.slice(0, count); return query; },
+      then: (resolve: (value: unknown) => unknown) => resolve({ data: rows.slice(0, 1000), error: null }),
+    };
+    return query;
+  });
+  mocks.rpc.mockResolvedValue({ data: [], error: null });
+  const result = await loadReviewAction(revisionId);
+  expect(result.findings).toHaveLength(81);
+  expect(result.findings.filter(finding => finding.jobId === jobId)).toEqual([latest]);
+});
+
+it('does not silently attach to a concurrent review with different factual options', async () => {
+  const revisionId = '5364423b-068e-4caf-9109-73ec33aec1bf';
+  for (const [key,value] of Object.entries({
+    GEMINI_API_KEY:'dummy',GEMINI_MODEL:'gemini-3-flash',AI_MONTHLY_BUDGET_MICROUSD:'10000',
+    AI_INPUT_MICROUSD_PER_MILLION:'1',AI_OUTPUT_MICROUSD_PER_MILLION:'1',AI_SEARCH_MICROUSD_PER_REQUEST:'1',TAVILY_API_KEY:'dummy',
+  })) vi.stubEnv(key,value);
+  mocks.rpc.mockResolvedValue({ data: { id:'review', revision_id:revisionId, kind:'review', payload:{} }, error:null });
+  expect(await requestReviewAction(revisionId,{sources:'Git public history',recheck:false})).toEqual({ok:false,code:'REVIEW_ACTIVE'});
+  expect(mocks.rpc).toHaveBeenCalledWith('enqueue_job',{p_kind:'review',p_revision_id:revisionId,
+    p_payload:{reviewOptions:{sources:['Git public history'],recheck:false}}});
+  const options = {sources:'https://private.local/path',recheck:false};
+  mocks.rpc.mockClear();
+  expect(await requestReviewAction(revisionId,options)).toEqual({ok:false,code:'INVALID_REVIEW_OPTIONS'});
+  expect(mocks.rpc).not.toHaveBeenCalled();
+  vi.stubEnv('TAVILY_API_KEY','');
+  expect(await requestReviewAction(revisionId,{sources:'Git public history',recheck:true})).toEqual({ok:false,code:'REVIEW_SEARCH_DISABLED'});
+  expect(mocks.rpc).not.toHaveBeenCalled();
 });

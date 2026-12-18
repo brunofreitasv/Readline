@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { getInterfaceLocale } from '@/features/interface-language/service';
+import { publicCopy } from '@/features/blog/interface-copy';
 import { archiveHref, archiveParams } from '@/features/blog/archive-params';
 import { ArchiveFilters, ArchivePagination, ArchiveRows } from '@/features/blog/archive-list';
 import { publicSectionPath, sectionMetadata } from '@/features/blog/metadata';
@@ -16,26 +18,28 @@ export default async function Blog({ params, searchParams }: PublicSectionProps)
   const input = await searchParams;
   requireCanonicalSection((await params).locale, 'blog', input);
   const filters = archiveParams(input);
-  const result = await readBlogArchive('blog', filters, { topics: true });
+  const [locale, result] = await Promise.all([getInterfaceLocale(), readBlogArchive('blog', filters, { topics: true })]);
+  const copy = publicCopy[locale].archive;
+  const labels = copy.blog;
 
-  return <PublicShell section="blog">
-    <SectionIntro section="blog" />
-    <ArchiveFilters kind="blog" filters={filters} topics={result.ok ? result.topics : []} />
+  return <PublicShell section="blog" locale={locale}>
+    <SectionIntro section="blog" locale={locale} />
+    <ArchiveFilters kind="blog" locale={locale} filters={filters} topics={result.ok ? result.topics : []} />
     {!result.ok ? <div className="portfolio-notice">
-      <p>Os artigos estão temporariamente indisponíveis.</p>
-      <a href={archiveHref('blog', filters)}>Tentar novamente</a>
+      <p>{labels.failed}</p>
+      <a href={archiveHref('blog', filters)}>{copy.retry}</a>
     </div> : <>
-      {result.items.length ? <ArchiveRows items={result.items} grouped />
+      {result.items.length ? <ArchiveRows items={result.items} locale={locale} grouped />
         : <div className="portfolio-notice">
-          {filters.page > 1 ? <><p>Não há artigos nesta página.</p>
-            <Link href={archiveHref('blog', { ...filters, page: 1 })}>Primeira página</Link></>
+          {filters.page > 1 ? <><p>{labels.outOfRange}</p>
+            <Link href={archiveHref('blog', { ...filters, page: 1 })}>{copy.first}</Link></>
             : filters.query || filters.tag
-              ? <><p>Nenhum artigo corresponde aos filtros.</p>
-                <Link href={publicSectionPath('blog')}>Limpar filtros</Link></>
-              : <><p>Ainda não há artigos publicados.</p>
-                <Link href={publicSectionPath('projects')}>Ver projetos</Link></>}
+              ? <><p>{labels.noMatches}</p>
+                <Link href={publicSectionPath('blog')}>{copy.clear}</Link></>
+              : <><p>{labels.empty}</p>
+                <Link href={publicSectionPath('projects')}>{labels.other}</Link></>}
         </div>}
-      <ArchivePagination kind="blog" params={filters} hasMore={result.hasMore} />
+      <ArchivePagination kind="blog" locale={locale} params={filters} hasMore={result.hasMore} />
     </>}
   </PublicShell>;
 }

@@ -1,0 +1,185 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { approveBufferPreviewAction, readArticleDistributionAction, retryBufferPreviewAction } from './actions';
+import { useInterfaceLocale } from '@/features/interface-language/provider';
+import { bufferDashboard, channelServiceLabels, distributionCopy, formatDistributionCheck, type DistributionCopyKey } from './studio-copy';
+import type { ArticleDistribution, BufferErrorCode, DestinationStatus, DistributionDestination, DistributionEvent,
+  DistributionMode } from './types';
+
+const labels: Record<DestinationStatus, DistributionCopyKey> = {
+  pending: 'Na fila', generating: 'Gerando prévia', awaiting_approval: 'Aguardando sua aprovação',
+  ready: 'Pronto para enviar ao Buffer', armed: 'Envio ao Buffer em andamento', draft: 'Rascunho no Buffer · não publicado',
+  scheduled: 'Agendado no Buffer', sending: 'Buffer enviando ao canal', sent: 'Publicado no canal',
+  error: 'Falha na distribuição', uncertain: 'Resultado incerto', skipped: 'Não distribuído', retired: 'Distribuição encerrada',
+};
+const guidance: Partial<Record<BufferErrorCode, DistributionCopyKey>> = {
+  AI_UNAVAILABLE: 'O gerador de prévias está indisponível. Confira a configuração de IA.',
+  BUDGET_EXCEEDED: 'O limite de IA impediu a geração da prévia.',
+  INVALID_PREVIEW: 'A prévia gerada não passou nas validações.',
+  PREVIEW_FAILED: 'Não foi possível gerar uma prévia.',
+  ATTEMPTS_EXHAUSTED: 'As tentativas antes do envio foram esgotadas.',
+  PROVIDER_BLOCKED: 'Confira a chave e o estado do canal nas configurações.',
+  PROVIDER_REJECTED: 'O Buffer recusou a solicitação. Confira o canal no Buffer.',
+  PROVIDER_POST_ERROR: 'O Buffer informou uma falha na postagem.',
+  STALE_INTENT: 'A publicação ou a seleção de canais mudou antes do envio.',
+};
+
+function safePostLink(destination: DistributionDestination): string | null {
+  if (!destination.externalUrl || destination.providerStatus !== 'sent') return null;
+  try {
+    const url = new URL(destination.externalUrl);
+    const hosts = { twitter: ['x.com', 'twitter.com'], linkedin: ['linkedin.com'], substack: ['substack.com'] };
+    return url.protocol === 'https:' && !url.port && !url.username && !url.password &&
+      hosts[destination.service]?.some(host => url.hostname === host || url.hostname.endsWith(`.${host}`)) ? url.href : null;
+  } catch { return null; }
+}
+
+export function ArticleDistributionStatus({ distribution, published, runtimeMode, onApprove, approving, onRetryPreview }: {
+  distribution: ArticleDistribution; published: boolean; runtimeMode?: DistributionMode | null;
+  onApprove: (destination: DistributionDestination) => void; approving: string | null; onRetryPreview?: (eventId: string) => void;
+}) {
+  const locale = useInterfaceLocale();
+  const t = distributionCopy(locale);
+  const current = distribution.events.find(event => event.current);
+  const retryEvent = published && current?.canRetryPreview === true &&
+    (runtimeMode === undefined || current.destinations.every(destination => destination.mode === runtimeMode)) ? current : null;
+  const previous = distribution.events.filter(event => !event.current && !event.legacy && event.destinations.length);
+  const hasExternalEffects = previous.some(event => event.destinations.some(destination =>
+    destination.armedAt || destination.providerStatus || ['armed', 'uncertain', 'draft', 'scheduled', 'sending', 'sent'].includes(destination.status)));
+
+  function rows(event: DistributionEvent, canApprove: boolean) {
+    return <ul className="studio-distribution-list">{event.destinations.map(destination => {
+      const postLink = safePostLink(destination);
+      const errorHint = destination.errorCode && guidance[destination.errorCode];
+      const key = `${destination.eventId}:${destination.channelId}`;
+      const isExternalApproval = destination.providerStatus === 'needs_approval';
+      const approve = canApprove && destination.status === 'awaiting_approval' && destination.requiresApproval &&
+        !destination.armedAt && destination.providerStatus === null && Boolean(destination.previewText && destination.previewHash) &&
+        (runtimeMode === undefined || runtimeMode === destination.mode);
+      return <li className="studio-inset" key={key}>
+        <h4>{channelServiceLabels[destination.service]} · {destination.channelName}</h4>
+        <p>{t(isExternalApproval ? "Aguardando aprovação no Buffer" : labels[destination.status])}</p>
+        {destination.checkedAt && <p className="studio-meta">{t("Última verificação:")} {formatDistributionCheck(destination.checkedAt, locale)}</p>}
+        {destination.status === 'uncertain' && <p>{t("Resultado incerto. Confira no Buffer antes de publicar novamente.")}{' '}
+          <a href={bufferDashboard} target="_blank" rel="noreferrer">{t("Abrir Buffer")}</a></p>}
+        {destination.status === 'awaiting_approval' && !isExternalApproval && runtimeMode !== undefined && runtimeMode !== destination.mode &&
+          <p className="studio-meta">{t("A conexão ou o modo do servidor mudou. Esta prévia não pode ser aprovada neste modo.")}</p>}
+        {errorHint && <p className="studio-meta">{t(errorHint)}</p>}
+        {postLink && <a href={postLink} target="_blank" rel="noreferrer">{t("Ver publicação no canal")}</a>}
+        {destination.previewText && <details className="studio-distribution-preview" open={approve || undefined}>
+          <summary>{t("Prévia exata para este canal")}</summary>
+          <p className="studio-plain-preview">{destination.previewText}</p>
+          {approve && <button type="button" className="studio-button" disabled={approving !== null}
+            onClick={() => onApprove(destination)}>{approving === key ? t("Aprovando…") : t("Aprovar esta prévia")}</button>}
+        </details>}
+      </li>;
+    })}</ul>;
+  }
+
+  return <>
+    {current && !current.legacy && current.destinations.length > 0 ? rows(current, published)
+      : <p className="studio-meta">{current ? current.legacy ? t("Esta publicação é anterior à integração com Buffer.")
+        : t("Não há canais de distribuição para esta publicação.") : t("Não há distribuição ativa para este artigo.")}</p>}
+    {retryEvent && onRetryPreview && <button type="button" className="studio-button" disabled={approving !== null}
+      onClick={() => onRetryPreview(retryEvent.eventId)}>{approving === retryEvent.eventId ? t("Recolocando na fila…") : t("Tentar gerar prévia novamente")}</button>}
+    {previous.length > 0 && <details open={!published || undefined}>
+      <summary>{t("Distribuição de versões anteriores")}</summary>
+      {hasExternalEffects && <p>{t("Retirar do blog não remove rascunhos, agendamentos ou publicações externas. Confira o Buffer se precisar removê-los.")}</p>}
+      {previous.map(event => <div className="studio-distribution-previous" key={event.eventId}>
+        <h4>{t("Publicação")} {event.publicationVersion} · {formatDistributionCheck(event.publishedAt, locale)}</h4>
+        {rows(event, false)}
+      </div>)}
+    </details>}
+  </>;
+}
+
+const activeStatuses = new Set<DestinationStatus>(['pending', 'generating', 'ready', 'armed']);
+
+export function ArticleDistributionPanel({ articleId, published }: {
+  articleId: string; published: boolean;
+}) {
+  const locale = useInterfaceLocale();
+  const t = distributionCopy(locale);
+  const request = useRef(0);
+  const [current, setCurrent] = useState<{ distribution: ArticleDistribution; runtimeMode: DistributionMode | null } | null>(null);
+  const [error, setError] = useState(false);
+  const [message, setMessage] = useState<DistributionCopyKey | ''>('');
+  const [approving, setApproving] = useState<string | null>(null);
+  const read = useCallback(async () => {
+    const version = ++request.current;
+    try {
+      const result = await readArticleDistributionAction(articleId);
+      if (version !== request.current) return;
+      if (!result.ok) throw new Error();
+      setCurrent({ distribution: result.distribution, runtimeMode: result.runtimeMode });
+      setError(false);
+    } catch {
+      if (version === request.current) setError(true);
+    }
+  }, [articleId]);
+
+  const invalidatePendingRead = useCallback(() => { ++request.current; }, []);
+  useEffect(() => {
+    const timer = window.setTimeout(() => void read(), 0);
+    return () => {
+      window.clearTimeout(timer);
+      invalidatePendingRead();
+    };
+  }, [invalidatePendingRead, read]);
+
+  const working = published && current?.runtimeMode && current.distribution.events.some(event => event.current &&
+    event.destinations.some(item => item.mode === current.runtimeMode && activeStatuses.has(item.status)));
+  useEffect(() => {
+    if (!working || error) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void read();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [error, read, working]);
+
+  async function approve(destination: DistributionDestination) {
+    if (!destination.previewHash) return;
+    setApproving(`${destination.eventId}:${destination.channelId}`);
+    setMessage('');
+    try {
+      const result = await approveBufferPreviewAction({
+        eventId: destination.eventId, channelId: destination.channelId, previewHash: destination.previewHash,
+      });
+      setMessage(result.ok ? "Prévia aprovada. Isso ainda não confirma uma publicação externa."
+        : result.code === 'STALE_PREVIEW' ? "A prévia mudou ou não está mais disponível. Confira o estado atual."
+        : "Não foi possível aprovar a prévia.");
+      await read();
+    } catch {
+      setMessage("Não foi possível confirmar a aprovação. Confira o estado atual.");
+      await read();
+    } finally { setApproving(null); }
+  }
+
+  async function retryPreview(eventId: string) {
+    setApproving(eventId);
+    setMessage('');
+    try {
+      const result = await retryBufferPreviewAction(eventId);
+      setMessage(result.ok ? "Geração da prévia colocada na fila novamente."
+        : result.code === 'STALE_PREVIEW' ? "Esta prévia não pode mais ser gerada novamente. Confira o estado atual."
+        : "Não foi possível colocar a geração da prévia na fila.");
+      await read();
+    } catch {
+      setMessage("Não foi possível confirmar a nova tentativa.");
+      await read();
+    } finally { setApproving(null); }
+  }
+
+  return <div className="studio-distribution studio-panel-divider" aria-labelledby="article-distribution-title">
+    <h3 id="article-distribution-title">{t("Distribuição")}</h3>
+    {!current && !error && <p className="studio-meta" role="status">{t("Consultando distribuição…")}</p>}
+    {current && <ArticleDistributionStatus distribution={current.distribution} runtimeMode={current.runtimeMode}
+      published={published} onApprove={destination => void approve(destination)} approving={error ? 'unavailable' : approving}
+      onRetryPreview={eventId => void retryPreview(eventId)} />}
+    {error && <p className="studio-feedback" role="status">{t("Não foi possível consultar a distribuição.")}</p>}
+    {(error || current && !working && current.distribution.events.some(item => item.destinations.length)) &&
+      <button type="button" className="studio-button" onClick={() => void read()}>{t("Atualizar status")}</button>}
+    {message && <p className="studio-feedback" role="status">{t(message)}</p>}
+  </div>;
+}

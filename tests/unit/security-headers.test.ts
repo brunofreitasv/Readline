@@ -26,14 +26,14 @@ describe('browser security policy', () => {
       "base-uri 'self'",
       "frame-src 'none'",
       "frame-ancestors 'none'",
-      `form-action 'self' ${supabaseOrigin} https://accounts.google.com https://www.linkedin.com`,
+      `form-action 'self' ${supabaseOrigin} https://accounts.google.com`,
     ]);
   });
 
   it('allows the debugging runtime only in development', () => {
     const policy = buildContentSecurityPolicy(nonce, { development: true, supabaseOrigin: '' });
     expect(policy).toContain(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'unsafe-eval'`);
-    expect(policy).toContain("form-action 'self' https://accounts.google.com https://www.linkedin.com");
+    expect(policy).toContain("form-action 'self' https://accounts.google.com");
   });
 
   it('only enables HSTS on a configured HTTPS production origin', () => {

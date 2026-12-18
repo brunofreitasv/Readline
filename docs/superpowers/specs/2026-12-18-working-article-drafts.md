@@ -1,0 +1,3 @@
+# Working article drafts
+
+Save a private working copy after 3 seconds of idle editing; further saves replace it rather than creating revision history. Make a restore point after five minutes of active editor use with outstanding changes, or immediately via Save version. Save the exact text before opening review/publication; applying suggestions still creates an immutable reviewed revision. Do not re-append identical head content. Reload recovers the working copy without altering publication. An optimistic draft token and expected head prevent overwriting another tab. Before the first version, an article still appears as a private draft. Existing revisions and published URLs are unchanged.

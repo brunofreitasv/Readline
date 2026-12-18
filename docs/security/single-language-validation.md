@@ -1,5 +1,7 @@
 # Single-language editorial validation
 
+Historical evidence for schema 0025. For the subsequent release, see [Editorial and Buffer validation](editorial-buffer-validation.md).
+
 Candidate product commit `2367402e86c6de84b6d76473d8d51ebf0545735b`,
 base `b4f2edb9c01fd057b1c61f504395bdef561f278f` (PR #7 hotfix tree).
 Subagent-driven implementation and slice/whole-branch review; no Critical or

@@ -12,7 +12,7 @@ export type AiConfig = {
   monthly: bigint;
   inputPerMillion: bigint;
   outputPerMillion: bigint;
-  searchPerRequest: bigint;
+  searchPerRequest: bigint | null;
 };
 
 function configuredRate(value: string | undefined): bigint | null {
@@ -29,13 +29,19 @@ export function readAiConfig(): AiConfig | null {
   const outputPerMillion = configuredRate(process.env.AI_OUTPUT_MICROUSD_PER_MILLION);
   const searchPerRequest = configuredRate(process.env.AI_SEARCH_MICROUSD_PER_REQUEST);
   if (!apiKey || !model || !/^gemini-\d+(?:\.\d+)?-flash(?:-lite)?(?:-\d{3})?$/.test(model)
-    || !monthly || inputPerMillion === null || outputPerMillion === null || searchPerRequest === null) return null;
+    || !monthly || inputPerMillion === null || outputPerMillion === null) return null;
   return { apiKey, model, monthly, inputPerMillion, outputPerMillion, searchPerRequest };
 }
 
+// An unpriced optional search service must not block metered Gemini text work.
+export function readReviewSearchKey(config: AiConfig | null): string | undefined {
+  return config && config.searchPerRequest !== null ? process.env.TAVILY_API_KEY?.trim() || undefined : undefined;
+}
+
 function cost(config: AiConfig, inputTokens: bigint, outputTokens: bigint, searchRequests: bigint): bigint {
+  if (searchRequests > BigInt(0) && config.searchPerRequest === null) throw new Error('SEARCH_NOT_CONFIGURED');
   const tokens = inputTokens * config.inputPerMillion + outputTokens * config.outputPerMillion;
-  return (tokens + million - BigInt(1)) / million + searchRequests * config.searchPerRequest;
+  return (tokens + million - BigInt(1)) / million + searchRequests * (config.searchPerRequest ?? BigInt(0));
 }
 
 export function estimateUsage(config: AiConfig, serializedInput: string, groundsOnSearch: boolean): bigint {

@@ -1,14 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { diagnosticCodeLabel, isKnownDiagnosticCode } from '@/features/observability/studio-labels';
+import { useInterfaceLocale } from '@/features/interface-language/provider';
+import { interfaceLanguageTag } from '@/features/interface-language/locale';
+import { copy } from './review-copy';
 import type { Revision } from '@/features/articles/types';
-import { jobStatusLabels } from '@/features/jobs/types';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
-import { REVIEW_LIMITS } from './contracts';
-import { cancelReviewAction, decideFindingAction, loadReviewAction, requestReviewAction } from './review-actions';
-import { findingStatusLabels, safeEvidenceUrl } from './review';
+import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction } from './review-actions';
+import { applyEditorialEdits, safeEvidenceUrl } from './review';
+import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 
 type Props = {
   revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
@@ -16,58 +19,84 @@ type Props = {
   onPublicationChange: () => void;
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
+type Finding = ReviewState['findings'][number];
+type Snapshot = { state: ReviewState; publication: PublicationPreview } | 'loading' | 'error';
 
-const categoryLabels = { fact: 'Afirmação factual', experiment: 'Resultado experimental', opinion: 'Opinião' };
-const relationLabels = { supports: 'Apoio', challenges: 'Contraponto', qualifies: 'Ressalva' };
-
-function findingLabel(finding: ReviewState['findings'][number]) {
-  if (finding.evidence.some((source) => source.relation === 'supports') &&
-      finding.evidence.some((source) => source.relation === 'challenges')) return 'Perspectivas divergentes';
-  if (finding.category !== 'fact' && finding.status === 'supported') return 'Alinhamento com fontes consultadas';
-  if (finding.category !== 'fact' && finding.status === 'contradicted') return 'Divergência com fontes consultadas';
-  return findingStatusLabels[finding.status];
+function EvidenceList({ finding }: { finding: Finding }) {
+  const interfaceLocale = useInterfaceLocale();
+  const labels = copy[interfaceLocale];
+  return finding.evidence.length > 0 && <ul className="studio-sources">{finding.evidence.map((source) => {
+    const url = safeEvidenceUrl(source.url);
+    return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>
+      <p className="studio-meta">{source.provenance === 'tavily_snippet' ? labels.snippet : labels.historicalSource}
+        {' · '}<time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString(interfaceLanguageTag(interfaceLocale), { timeZone: 'UTC' })}</time>
+        {source.relation && ' · ' + labels[source.relation]}</p>
+      {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
+    </li>;
+  })}</ul>;
 }
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange }: Props) {
-  const [state, setState] = useState<ReviewState | null>(null);
-  const [publication, setPublication] = useState<PublicationPreview | null>(null);
-  const [publicationError, setPublicationError] = useState(false);
-  const [message, setMessage] = useState('');
+  const locale = useInterfaceLocale();
+  const labels = copy[locale];
+  const [snapshot, setSnapshot] = useState<Snapshot>('loading');
+  const [refreshing, setRefreshing] = useState(false);
+  const state = typeof snapshot === 'object' ? snapshot.state : null;
+  const publication = typeof snapshot === 'object' ? snapshot.publication : null;
+  const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [busy, setBusy] = useState(false);
-  const mounted = useRef(false);
-  const active = state?.job?.status === 'queued' || state?.job?.status === 'running';
-  const currentJob = state?.job;
-  const refresh = useCallback(async () => setState(await loadReviewAction(revision.id)), [revision.id]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showDiff, setShowDiff] = useState(false);
+  const [sourceHints, setSourceHints] = useState('');
+  const [recheck, setRecheck] = useState(false);
+  const request = useRef(0);
+  const previousKey = useRef<string | null>(null);
+  const activeJobId = state?.active ? state.job?.id : null;
+  const active = Boolean(state?.active);
+  const failureCode = state?.job?.status === 'failed' ? state.job.errorCode : null;
 
-  const refreshPublication = useCallback(() => publicationPreviewAction(revision.id).then((result) => {
-    if (!mounted.current) return;
-    if (!result.ok) throw new Error(result.code);
-    setPublication(result.preview);
-    setPublicationError(false);
-  }).catch(() => {
-    if (mounted.current) setPublicationError(true);
-  }), [revision.id]);
+  const refresh = useCallback(async () => {
+    const version = ++request.current;
+    setRefreshing(true);
+    const [review, preview] = await Promise.allSettled([loadReviewAction(revision.id), publicationPreviewAction(revision.id)]);
+    if (version !== request.current) return;
+    const details = review.status === 'fulfilled' ? review.value : null;
+    const candidate = preview.status === 'fulfilled' && preview.value.ok ? preview.value.preview : null;
+    const ready = details && candidate && candidate.id === revision.id && candidate.hash === revision.hash
+      && coherentReviewSnapshot(details, candidate);
+    const nextKey = ready ? editorialSnapshotKey(candidate) : null;
+    if (!ready || previousKey.current !== nextKey) {
+      setSelected(new Set());
+      setShowDiff(false);
+    }
+    previousKey.current = nextKey;
+    setSnapshot(ready ? { state: details, publication: candidate } : 'error');
+    setRefreshing(false);
+  }, [revision.id, revision.hash]);
 
   useEffect(() => {
-    mounted.current = true;
-    void refreshPublication();
-    let active = true;
-    loadReviewAction(revision.id).then((result) => {
-      if (active) setState(result);
-    }).catch(() => {
-      if (active) setMessage('Não foi possível carregar a revisão.');
-    });
-    return () => { active = false; mounted.current = false; };
-  }, [revision.id, refreshPublication]);
-
+    const timer = window.setTimeout(() => void refresh(), 0);
+    return () => window.clearTimeout(timer);
+  }, [refresh]);
   useEffect(() => {
     if (!active) return;
-    const timer = window.setInterval(() => {
-      void refresh().catch(() => setMessage('Não foi possível atualizar a revisão.'));
-      void refreshPublication();
-    }, 5000);
+    const timer = window.setInterval(() => void refresh(), 5000);
     return () => window.clearInterval(timer);
-  }, [active, refresh, refreshPublication]);
+  }, [active, refresh]);
+
+  const current = state?.findings.filter(({ jobId }) => jobId === state.job?.id) ?? [];
+  const editorial = current.filter(({ phase }) => phase === 'editorial');
+  const factual = current.filter(({ phase }) => phase === 'factual');
+  const prior = state?.continuity ?? [];
+  const legacy = current.filter(({ phase }) => phase === null);
+  const historical = state?.findings.filter((finding) => finding.jobId !== state.job?.id) ?? [];
+  const edits = editorial.filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
+    .sort((a, b) => revision.body.indexOf(a.quote) - revision.body.indexOf(b.quote));
+  let invalidPreview = false;
+  if (showDiff && edits.length) {
+    try { applyEditorialEdits(revision.body, edits.map(({ quote, suggestion }) => ({ quote, suggestion: suggestion! }))); }
+    catch { invalidPreview = true; }
+  }
 
   async function perform(operation: () => Promise<void>) {
     setBusy(true);
@@ -76,77 +105,172 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       await operation();
       await refresh();
     } catch (error) {
-      const detail = error instanceof Error && /^[A-Z_]+$/.test(error.message) ? ` (${error.message})` : '';
-      setMessage(`Não foi possível concluir a ação${detail}.`);
+      const code = error instanceof Error ? error.message : '';
+      setMessage(code === 'REVISION_RELOAD_FAILED' ? 'reloadFailed'
+        : code === 'INVALID_REVIEW_OPTIONS' ? 'invalidOptions'
+        : code === 'REVIEW_SEARCH_DISABLED' ? 'searchDisabled'
+        : code === 'REVIEW_ACTIVE' ? 'reviewActive'
+        : code === 'STALE' || code === 'INVALID_SELECTION' ? 'conflict'
+        : 'actionFailed');
+      await refresh();
     } finally {
       setBusy(false);
     }
   }
 
-  async function decide(id: string, decision: 'accepted' | 'rejected') {
-    if (decision === 'accepted') onApplyingChange(true);
+  async function copyCorrection(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setMessage('copied');
+    } catch { setMessage('copyFailed'); }
+  }
+
+  function correction(finding: Finding) {
+    const text = finding.suggestion;
+    if (!text || !finding.evidence.length || (finding.outcome !== 'challenged' && finding.outcome !== 'mixed')) return null;
+    return <div className="studio-inset">
+      <p>{labels.correction}</p><blockquote lang={revision.locale}>{text}</blockquote>
+      <button type="button" className="studio-button" onClick={() => void copyCorrection(text)}>{labels.copyCorrection}</button>
+    </div>;
+  }
+
+  async function apply() {
+    if (editorBusy || busy || active || refreshing || invalidPreview || !showDiff || !edits.length) return;
+    onApplyingChange(true);
     try {
       await perform(async () => {
-        const result = await decideFindingAction(id, decision);
+        const result = await applyReviewSuggestionsAction({ revisionId: revision.id, expectedHash: revision.hash, findingIds: edits.map(({ id }) => id) });
         if (!result.ok) throw new Error(result.code);
-        if (result.revision && mounted.current) onRevision(result.revision);
+        onRevision(result.revision);
       });
     } finally {
-      if (decision === 'accepted') onApplyingChange(false);
+      onApplyingChange(false);
     }
   }
 
   return <>
     <section className="studio-panel" aria-labelledby="review-heading">
-      <h2 id="review-heading">Revisão fundamentada</h2>
-      <p className="studio-meta">Opcional. Você pode publicar sem solicitar revisão.</p>
-      <p>A revisão busca referências, contrapontos e ressalvas para até {REVIEW_LIMITS.claims} ideias ou afirmações.</p>
-      {state && !state.enabled && <p className="studio-feedback" role="status">Configure Gemini, Tavily e o orçamento para ativar a revisão com pesquisa.</p>}
+      <h2 id="review-heading" tabIndex={-1}>{labels.heading}</h2>
+      <p className="studio-meta">{labels.intro}</p>
+      {state?.searchEnabled && <details className="studio-inset">
+        <summary>{labels.factualOptions}</summary>
+        <p className="studio-meta">{labels.sourceHelp}</p>
+        <label>{labels.sources}
+          <textarea value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
+            disabled={busy || active || editorBusy || refreshing} />
+        </label>
+        <label className="studio-check">
+          <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
+            disabled={busy || active || editorBusy || refreshing} />
+          <span>{labels.recheck}</span>
+        </label>
+      </details>}
       <div className="studio-actions">
-        <button className="studio-button" type="button" disabled={busy || editorBusy || active || !state?.enabled} onClick={() => void perform(async () => {
-          const result = await requestReviewAction(revision.id);
-          if (!result.ok) throw new Error(result.code);
-        })}>Solicitar revisão</button>
-        {active && currentJob && <button className="studio-button" type="button" disabled={busy}
-          onClick={() => void perform(() => cancelReviewAction(currentJob.id))}>Cancelar revisão</button>}
+        <button className="studio-button" type="button" disabled={busy || editorBusy || active || refreshing || !state?.enabled}
+          onClick={() => void perform(async () => {
+            const result = await requestReviewAction(revision.id, { sources: sourceHints, recheck });
+            if (!result.ok) throw new Error(result.code);
+            setSelected(new Set());
+            setShowDiff(false);
+            setSourceHints('');
+            setRecheck(false);
+          })}>{labels.request}</button>
+        {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
+          onClick={() => void perform(() => cancelReviewAction(activeJobId))}>{labels.cancel}</button>}
       </div>
-      {state?.job && <p className="studio-feedback" role="status">{jobStatusLabels[state.job.status]} · {state.job.steps} etapas concluídas{state.job.errorCode ? ` (${state.job.errorCode})` : ''}</p>}
-      {message && <p className="studio-feedback" role="status">{message}</p>}
-      {state?.findings.length ? <div className="studio-stack studio-panel-divider">
-        <h3>Apontamentos</h3>
-        <ol className="studio-findings">
-          {state.findings.map((finding) => <li key={finding.id}>
-            <div className="studio-stack">
-              <p>{categoryLabels[finding.category]} · {findingLabel(finding)}</p>
-              {finding.quote && <blockquote>{finding.quote}</blockquote>}
-              {finding.explanation && <p>{finding.explanation}</p>}
-              {finding.suggestion && <p>Sugestão de substituição: {finding.suggestion}</p>}
-              {finding.evidence.length > 0 && <div className="studio-stack">
-                <h4>Fontes</h4>
-                <ul className="studio-sources">{finding.evidence.map((source) => {
-                  const url = safeEvidenceUrl(source.url);
-                  return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>{' '}
-                    <time className="studio-meta" dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString('pt-BR')}</time>
-                    {source.relation && <p>{relationLabels[source.relation]}</p>}
-                    {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
-                  </li>;
-                })}</ul>
-              </div>}
-              {finding.decision ? <p className="studio-feedback" role="status">{finding.decision === 'accepted' ? 'Sugestão aceita' : 'Apontamento recusado'}</p> : <div className="studio-actions">
-                {finding.suggestion && <button className="studio-button" type="button" disabled={busy || editorBusy}
-                  onClick={() => void decide(finding.id, 'accepted')}>Aceitar sugestão</button>}
-                <button className="studio-button" type="button" disabled={busy} onClick={() => void decide(finding.id, 'rejected')}>Recusar apontamento</button>
-              </div>}
-            </div>
-          </li>)}
-        </ol>
-      </div> : null}
+      {active && <p className="studio-feedback" role="status">{labels.ongoing}</p>}
+      {message && <p className="studio-feedback" role="status">{labels[message]}</p>}
+      {state?.job?.status === 'failed' && <p className="studio-feedback">
+        {failureCode && isKnownDiagnosticCode(failureCode) ? <>{diagnosticCodeLabel(failureCode, locale)}. </> : null}
+        <a href="#article-diagnostics" onClick={event => {
+          const details = document.getElementById('article-diagnostics');
+          if (!(details instanceof HTMLDetailsElement)) return;
+          event.preventDefault();
+          details.open = true;
+          details.querySelector('summary')?.focus({ preventScroll: true });
+          details.scrollIntoView({ block: 'start' });
+        }}>{labels.openDiagnostics}</a>
+      </p>}
+
+      <div className="studio-stack studio-panel-divider">
+        <h3>{labels.editorialReview}</h3>
+        <p className="studio-meta" role="status">{state ? labels[state.editorialStatus] : labels.reviewUnavailable}
+          {state?.editorialStatus === 'completed' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
+        {editorial.length > 0 && <ol className="studio-findings">{editorial.map(finding => <li key={finding.id}>
+          <p>{finding.editorialCategory ? labels[finding.editorialCategory] : labels.suggestion}</p>
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote>
+          <p lang={revision.locale}>{finding.explanation}</p>
+          <p>{finding.suggestion === '' ? labels.removeSuggestion : <>{labels.suggestion}: <span lang={revision.locale}>{finding.suggestion}</span></>}</p>
+          {finding.decision === 'accepted' ? <p className="studio-meta">{labels.applied}</p>
+            : finding.decision === null && <label className="studio-check">
+              <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active || refreshing}
+                onChange={(event) => {
+                  const checked = event.target.checked;
+                  setSelected(current => {
+                    const next = new Set(current);
+                    if (checked) next.add(finding.id); else next.delete(finding.id);
+                    return next;
+                  });
+                  setShowDiff(false);
+                }} /> <span>{labels.select} <span lang={revision.locale}>{finding.quote}</span></span>
+            </label>}
+        </li>)}</ol>}
+        {edits.length > 0 && <button type="button" className="studio-button" disabled={editorBusy || busy || active || refreshing}
+          aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>{labels.previewChanges} ({edits.length})</button>}
+        {showDiff && edits.length > 0 && <div className="studio-inset studio-review-diff" id="review-diff">
+          <h4>{labels.previewSelection}</h4>
+          {invalidPreview ? <p role="status">{labels.invalidSelection}</p>
+            : <><ol className="studio-findings">{edits.map(edit => <li key={edit.id}>
+              <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{edit.quote}</del></pre>
+              <p>{labels.after}</p><pre className="studio-plain-preview">{edit.suggestion === '' ? labels.removed : <ins lang={revision.locale}>{edit.suggestion}</ins>}</pre>
+            </li>)}</ol>
+            <button className="studio-button studio-button--primary" type="button" disabled={editorBusy || busy || active || refreshing}
+              onClick={() => void apply()}>{labels.apply}</button></>}
+        </div>}
+      </div>
+
+      <div className="studio-stack studio-panel-divider">
+        <h3>{labels.factCheck}</h3>
+        <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
+          : state.factualStatus !== 'completed' ? labels[state.factualStatus]
+          : !factual.length && !prior.length ? labels.noClaims
+          : labels.limitedCoverage}</p>
+        {factual.length > 0 && <ol className="studio-findings">{factual.map(finding => <li key={finding.id}>
+          <p>{finding.outcome ? labels[finding.outcome] : labels.inconclusive}</p>
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote>
+          <p lang={revision.locale}>{finding.explanation}</p>
+          <EvidenceList finding={finding} />
+          {correction(finding)}
+        </li>)}</ol>}
+        {prior.length > 0 && <details className="studio-inset" open={prior.some(f => f.outcome !== 'supported') || undefined}>
+          <summary>{labels.priorResults} ({prior.length})</summary>
+          <p className="studio-meta">{labels.priorNotice}</p>
+          <ol className="studio-findings">{prior.map(finding => <li key={finding.id}>
+            <p>{labels[finding.outcome]}{finding.contextChanged && ' · ' + labels.contextChanged}</p>
+            <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p>
+            <EvidenceList finding={finding} />
+            {!finding.contextChanged && correction(finding)}
+          </li>)}</ol>
+        </details>}
+      </div>
+      {legacy.length > 0 && <div className="studio-stack studio-panel-divider">
+        <h3>{labels.legacy}</h3>
+        <ul className="studio-findings">{legacy.map(finding => <li key={finding.id}>
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p><EvidenceList finding={finding} />
+        </li>)}</ul>
+      </div>}
+      {historical.length > 0 && <details className="studio-panel-divider">
+        <summary>{labels.older}</summary>
+        <ul className="studio-findings">{historical.map(finding => <li key={finding.id}>
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p><EvidenceList finding={finding} />
+        </li>)}</ul>
+      </details>}
     </section>
-    {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || publicationError}
-      onPublicationChange={onPublicationChange} onFindingsChange={() => void refreshPublication()} />}
-    {!publication && !publicationError && <p className="studio-meta" role="status">Carregando publicação…</p>}
-    {publicationError && <p className="studio-feedback" role="status">Não foi possível carregar a publicação.{' '}
-      <button className="studio-button" type="button" onClick={() => void refreshPublication()}>Tentar novamente</button>
-    </p>}
+    {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
+      reviewActive={active} factualStatus={state?.factualStatus} onPublicationChange={onPublicationChange} onFindingsChange={refresh} />}
+    {snapshot === 'loading' && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
+    {snapshot === 'error' && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>
+      <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
+    </div>}
   </>;
 }

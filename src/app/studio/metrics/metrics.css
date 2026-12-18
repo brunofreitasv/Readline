@@ -76,3 +76,20 @@
 .metrics-table-wrap time, .metrics-value { white-space: nowrap; }
 .metrics-table-wrap td small { display: block; }
 .metrics-status { font-weight: 550; }
+
+.metrics-operation-header,
+.metrics-operation-windows {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.metrics-operation-header { justify-content: space-between; gap: 12px; }
+
+.metrics-grid dd.metrics-queue-age,
+.metrics-grid dd.metrics-unmeasured {
+  color: var(--editorial-nav);
+  font: inherit;
+  font-size: 14px;
+}

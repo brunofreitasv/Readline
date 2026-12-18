@@ -60,6 +60,45 @@ test('no article writes or provider redirects are allowed by the mock', async (t
   await assert.rejects(fixture.request('https://example.test'), /loopback/);
 });
 
+test('editorial fixture publishes without Buffer and reads distribution only as owner', async (t) => {
+  const { startMockAuth } = await load();
+  const fixture = await startMockAuth({ port: 0, articleFixture: true });
+  t.after(fixture.close);
+  const owner = fixture.issueSession('owner');
+  const rpc = (name, body, session = owner) => fixture.request('/rest/v1/rpc/' + name, { body, session });
+  async function value(name, payload) {
+    const response = await rpc(name, payload);
+    assert.equal(response.status, 200, name);
+    return response.json();
+  }
+
+  const hash = 'a'.repeat(64);
+  const revision = await value('save_article_revision_v2', {
+    p_article_id: null, p_locale: 'pt', p_title: 'Fixture sem Buffer', p_slug: 'fixture-no-buffer',
+    p_body: 'Conteúdo de teste.', p_tags: [], p_hash: hash,
+    p_source_revision_id: null, p_expected_head_id: null,
+  });
+  const saved = await fixture.request('/rest/v1/article_revisions?id=eq.' + revision, { session: owner });
+  const [{ article_id: articleId }] = await saved.json();
+  const lifecycle = await value('owner_publication_lifecycle', { p_article_id: articleId });
+  assert.deepEqual(await value('owner_review_continuity',{p_revision_id:revision}),[]);
+  assert.equal((await rpc('owner_review_continuity',{p_revision_id:revision},fixture.issueSession('other'))).status,403);
+  await value('approve_and_publish_review_v3', {
+    p_revision_id: revision, p_expected_hash: hash, p_acknowledged_finding_ids: [],
+    p_expected_review_job_id: null, p_expected_review_status: null, p_expected_lifecycle_token: lifecycle.lifecycleToken,
+  });
+  const args = { p_article_id: articleId };
+  const distribution = await value('owner_article_distribution', args);
+  assert.equal(distribution.articleId, articleId);
+  assert.equal(distribution.events.length, 1);
+  assert.equal(distribution.events[0].current, true);
+  assert.deepEqual(distribution.events[0].destinations, []);
+  assert.equal((await rpc('owner_article_distribution', args, fixture.issueSession('other'))).status, 403);
+  const publicArticle = await fixture.request('/rest/v1/publications?slug=eq.fixture-no-buffer&withdrawn_at=is.null');
+  assert.equal((await publicArticle.json())[0].revision_id, revision);
+  assert.equal((await fixture.request('/rest/v1/editorial_fixture_delivery', { body: { outcome: 'accepted' } })).status, 405);
+});
+
 test('fixture shutdown escalates when a child ignores SIGTERM', { skip: process.platform === 'win32' }, async () => {
   const { spawn } = await import('node:child_process');
   const { once } = await import('node:events');

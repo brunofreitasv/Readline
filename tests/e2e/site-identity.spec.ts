@@ -38,6 +38,8 @@ test('shared site identity controls wordmark and browser title with an explicit 
     await save.click();
     await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
     changed = true;
+    await expect(page.locator('.studio-identity .portfolio-brand')).toHaveText('Linha Editorial.');
+    await expect(page).toHaveTitle('Studio · Engineering %s Notes');
     await page.goto('/pt');
     await expect(page.locator('.portfolio-brand')).toHaveText('Linha Editorial.');
     await expect(page.getByRole('heading', { level: 1, name: slogan })).toBeVisible();

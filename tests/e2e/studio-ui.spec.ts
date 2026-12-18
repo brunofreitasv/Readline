@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
-import { integrationClient, removeArticleFixture, requireIdleIntegrationQueue } from '../integration/fixtures';
+import { integrationClient, removeArticleFixture, requireIdleIntegrationQueue, requiredIntegrationEnv } from '../integration/fixtures';
 import { signInStudio } from './studio-session';
 
 test('Login restores the saved public theme across a full page load', async ({ page }) => {
@@ -162,11 +162,13 @@ test.describe('owner Studio shell', () => {
   test('Studio Metrics keeps empty and populated activity in the dark palette and scrolls wide tables', async ({ page }) => {
     test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
     const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
+    const owner = integrationClient('NEXT_PUBLIC_SUPABASE_ANON_KEY');
+    const session = await owner.auth.signInWithPassword({
+      email: requiredIntegrationEnv('TEST_OWNER_EMAIL'),
+      password: requiredIntegrationEnv('TEST_OWNER_PASSWORD'),
+    });
+    if (session.error) throw session.error;
     await requireIdleIntegrationQueue(admin);
-    const { data: owner, error: ownerError } = await admin.from('owners').select('user_id').single();
-    if (ownerError) throw ownerError;
-    const articleId = randomUUID();
-    const revisionId = randomUUID();
     const errorCode = `STUDIO_METRICS_${randomUUID()}`;
     const activity = page.getByRole('region', { name: 'Atividade do sistema' });
     const empty = activity.getByText('As tarefas aparecem aqui conforme você usa o estúdio.');
@@ -175,23 +177,31 @@ test.describe('owner Studio shell', () => {
     await expect(empty).toBeVisible();
     await expect(activity.getByRole('table')).toHaveCount(0);
 
-    const article = await admin.from('articles').insert({ id: articleId, owner_id: owner.user_id });
+    const revision = await owner.rpc('save_article_revision_v2', {
+      p_article_id: null, p_locale: 'pt', p_title: 'Métricas de teste', p_slug: `metrics-${randomUUID()}`,
+      p_body: 'Rascunho para verificar as métricas.', p_hash: 'e'.repeat(64), p_tags: [],
+      p_source_revision_id: null, p_expected_head_id: null,
+    });
+    if (revision.error) throw revision.error;
+    const article = await owner.from('article_revisions').select('article_id').eq('id', revision.data).single();
     if (article.error) throw article.error;
+    const articleId = article.data.article_id;
     try {
-      const revision = await admin.from('article_revisions').insert({
-        id: revisionId, article_id: articleId, locale: 'pt', title: 'Métricas de teste', slug: `metrics-${articleId}`,
-        body: 'Rascunho para verificar as métricas.', hash: 'e'.repeat(64),
-      });
-      if (revision.error) throw revision.error;
-      const job = await admin.from('jobs').insert({
-        owner_id: owner.user_id, revision_id: revisionId, kind: 'adaptation_linkedin', status: 'failed', error_code: errorCode,
-      });
+      const job = await owner.rpc('enqueue_job', { p_kind: 'review', p_revision_id: revision.data });
       if (job.error) throw job.error;
+      const claim = await admin.rpc('claim_job');
+      if (claim.error) throw claim.error;
+      if (claim.data?.id !== job.data.id) throw new Error('The local worker did not claim the metrics fixture job');
+      const finished = await admin.rpc('finish_job_step', {
+        p_job_id: claim.data.id, p_lease_token: claim.data.lease_token, p_status: 'failed',
+        p_checkpoint: {}, p_error_code: errorCode,
+      });
+      if (finished.error) throw finished.error;
 
       await page.reload();
       const table = activity.getByRole('table');
       const row = table.getByRole('row').filter({ hasText: errorCode });
-      await expect(row.getByRole('rowheader')).toHaveText('Adaptação para LinkedIn');
+      await expect(row.getByRole('rowheader')).toHaveText('Revisão com fontes');
       await expect(row.getByRole('cell').first()).toContainText('Falhou');
       await expect(row.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
       await expect(empty).toHaveCount(0);
@@ -242,7 +252,9 @@ test.describe('owner Studio shell', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       }
     }
-    await expect(page.getByRole('group', { name: 'Original · Inglês' })).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Conteúdo', exact: true })).toHaveCount(1);
+    await expect(summary).toHaveAttribute('lang', 'en-US');
+    await expect(page.getByText(/Original · Inglês/)).toHaveCount(0);
     await expect(page.getByRole('tab')).toHaveCount(0);
     await expect(page.getByRole('combobox')).toHaveCount(0);
 
@@ -305,7 +317,7 @@ test.describe('owner Studio shell', () => {
     }
   });
 
-  test('a long article title wraps and its article and distribution routes select Artigos', async ({ page }) => {
+  test('a long article title wraps and its the article route selects Artigos', async ({ page }) => {
     test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
     const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
     await requireIdleIntegrationQueue(admin);
@@ -340,11 +352,7 @@ test.describe('owner Studio shell', () => {
       const articles = page.getByRole('navigation', { name: 'Navegação do estúdio' }).getByRole('link', { name: 'Artigos' });
       await expect(articles).toHaveAttribute('aria-current', 'location');
 
-      await page.goto(`/studio/distribution/${revisionId}`);
-      await expect(page.getByRole('main')).toHaveCount(1);
-      await expect(page.getByRole('main')).toHaveAttribute('id', 'studio-content');
-      await expect(page.getByText('Publique esta revisão no blog para preparar os canais externos.')).toBeVisible();
-      await expect(articles).toHaveAttribute('aria-current', 'location');
+      expect((await page.goto(`/studio/distribution/${revisionId}`))?.status()).toBe(404);
     } finally {
       await removeArticleFixture(admin, articleId);
     }
@@ -356,7 +364,7 @@ test.describe('owner Studio shell', () => {
     const title = `Rascunho de teste ${randomUUID()}`;
     await page.goto('/studio/articles/new');
     const main = page.getByRole('main');
-    const save = main.getByRole('button', { name: 'Salvar', exact: true });
+    const save = main.getByRole('button', { name: 'Salvar versão e revisar', exact: true });
     const status = main.getByRole('status').filter({ hasText: /^(Salvo|Alterações pendentes|Salvando…)$/ });
     await expect(save).toBeDisabled();
     await expect(status).toHaveText('Salvo');
@@ -374,7 +382,7 @@ test.describe('owner Studio shell', () => {
       await expect(main.getByRole('region', { name: 'Prévia', exact: true })).toContainText('Um rascunho para verificar Markdown.');
       await expect(save).not.toHaveClass(/studio-button--primary/);
       await expect(main.getByRole('button', { name: 'Remover artigo' })).toHaveClass(/studio-button--danger/);
-      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
+      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
       await expect(main.getByRole('textbox', { name: 'Markdown' })).toHaveCSS('font-family', /JetBrains Mono/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } finally {
@@ -383,7 +391,7 @@ test.describe('owner Studio shell', () => {
     }
   });
 
-  test('article workflows preserve read-only legacy translation, original approval and disconnected distribution', async ({ page }) => {
+  test('article history preserves read-only legacy translations', async ({ page }) => {
     test.skip(!process.env.SUPABASE_SERVICE_ROLE_KEY, 'Requires the disposable local Supabase fixture');
     const admin = integrationClient('SUPABASE_SERVICE_ROLE_KEY');
     await requireIdleIntegrationQueue(admin);
@@ -413,23 +421,7 @@ test.describe('owner Studio shell', () => {
         { article_id: articleId, revision_id: translationId, locale: 'en' },
       ]);
       if (heads.error) throw heads.error;
-      const finding = await admin.from('review_findings').insert({ revision_id: revisionId, status: 'inconclusive',
-        category: 'fact', quote: pt.body, explanation: 'Um apontamento para o teste.',
-        evidence: [{ title: 'Fonte de teste', url: 'https://example.com/source', consultedAt: '2026-01-01T00:00:00Z', relation: 'qualifies' }],
-      });
-      if (finding.error) throw finding.error;
-
-      await page.goto(`/studio/distribution/${revisionId}`);
-      await expect(page.getByText('Publique esta revisão no blog para preparar os canais externos.')).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Voltar ao estúdio' })).toHaveAttribute('href', '/studio');
-
       await page.goto(`/studio/articles/${articleId}`);
-      const review = page.getByRole('region', { name: 'Revisão fundamentada' });
-      await expect(review.getByText('Afirmação factual · Inconclusivo')).toBeVisible();
-      await expect(review.getByRole('link', { name: 'Fonte de teste' })).toHaveAttribute('href', 'https://example.com/source');
-      await expect(review.getByRole('button', { name: 'Recusar apontamento' })).toBeEnabled();
-      await review.getByRole('button', { name: 'Recusar apontamento' }).click();
-      await expect(review.getByRole('status').filter({ hasText: 'Apontamento recusado' })).toBeVisible();
       await page.getByText('Histórico de revisões', { exact: true }).click();
       const archived = page.getByRole('listitem').filter({ hasText: 'Previous translation' });
       await archived.getByText('Ver revisão', { exact: true }).click();
@@ -439,56 +431,6 @@ test.describe('owner Studio shell', () => {
       await expect(archived.getByRole('button', { name: 'Copiar Markdown' })).toBeVisible();
       await expect(archived.getByRole('button', { name: 'Restaurar' })).toHaveCount(0);
 
-      const publish = page.getByRole('button', { name: 'Publicar original', exact: true });
-      await expect(publish).toBeDisabled();
-      const acknowledgment = page.getByRole('checkbox', { name: /Reconheço o apontamento/ });
-      await expect(acknowledgment).toBeVisible();
-      await acknowledgment.check();
-      await expect(publish).toBeEnabled();
-      await publish.click();
-      await expect(page.getByRole('status').filter({ hasText: 'Publicado no blog.' })).toBeVisible();
-      const versions = [
-        { id: randomUUID(), channel: 'linkedin', body: 'Resumo de teste para o LinkedIn.' },
-        { id: randomUUID(), channel: 'substack', body: 'Rascunho de teste para o Substack.' },
-      ];
-      const drafts = await admin.from('channel_versions').insert(versions.map((version) => ({ ...version,
-        revision_id: revisionId, locale: 'pt', hash: 'c'.repeat(64), blog_url: `https://example.com/pt/artigos/${slug}`,
-      })));
-      if (drafts.error) throw drafts.error;
-      const draftHeads = await admin.from('channel_version_heads').insert(versions.map(({ id, channel }) => ({
-        revision_id: revisionId, version_id: id, channel,
-      })));
-      if (draftHeads.error) throw draftHeads.error;
-      const adaptationJobs = await admin.from('jobs').insert(versions.map(({ channel }) => ({
-        owner_id: owner.user_id, revision_id: revisionId, kind: `adaptation_${channel}`, status: 'succeeded',
-      })));
-      if (adaptationJobs.error) throw adaptationJobs.error;
-
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-
-      await page.getByRole('link', { name: 'Preparar LinkedIn e Substack' }).click();
-      await expect(page).toHaveURL(`/studio/distribution/${revisionId}`);
-      await expect(page.getByRole('link', { name: 'Voltar ao editor' })).toHaveAttribute('href', `/studio/articles/${articleId}`);
-      const linkedIn = page.getByRole('region', { name: 'Publicação no LinkedIn' });
-      const connectionLink = linkedIn.getByRole('link', { name: 'Conecte seu perfil no estúdio' });
-      if (process.env.TEST_LINKEDIN_CONFIGURED === '1') {
-        await expect(connectionLink).toHaveAttribute('href', '/studio');
-      } else {
-        await expect(linkedIn.getByRole('status')).toContainText('A publicação automática está indisponível.');
-        await expect(connectionLink).toHaveCount(0);
-      }
-      const channels = page.getByRole('region', { name: 'Canais externos' });
-      await expect(channels.getByRole('definition')).toHaveText(['Concluída', 'Concluída']);
-      await expect(linkedIn.getByRole('button', { name: 'Aprovar e publicar no LinkedIn' })).toHaveCount(0);
-      await expect(page.getByRole('textbox', { name: 'Editar rascunho' })).toHaveCount(2);
-      await expect(page.getByRole('link', { name: 'Baixar Markdown' }).first()).toHaveAttribute('href', /\?format=md$/);
-      await expect(page.getByRole('link', { name: 'Baixar HTML' }).first()).toHaveAttribute('href', /\?format=html$/);
-      await page.getByRole('textbox', { name: 'URL publicada' }).fill('https://example.com/publicacao-manual');
-      await page.getByRole('button', { name: 'Registrar publicação manual' }).click();
-      await expect(page.getByRole('status').filter({ hasText: 'Publicação manual registrada' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Gerar rascunho para LinkedIn' })).toHaveClass(/studio-button--primary/);
-      await expect(page.getByRole('link', { name: 'Baixar Markdown' }).first()).toHaveClass(/studio-button/);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } finally {
       await removeArticleFixture(admin, articleId);
     }

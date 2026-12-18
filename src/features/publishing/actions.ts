@@ -3,7 +3,7 @@
 import { revalidatePath } from 'next/cache';
 import { isSameOriginRequest } from '@/lib/security/same-origin';
 import { requireOwner } from '@/features/auth/owner';
-import { approveAndPublish, getPublicationPreview, PublicationError, unpublish } from '@/features/publishing/service';
+import { approveAndPublish, getPublicationPreview, PublicationError, unpublish, type PublicationReviewToken } from '@/features/publishing/service';
 import type { Locale } from '@/features/articles/types';
 
 async function assertSameOrigin() {
@@ -24,11 +24,14 @@ export async function approveAndPublishAction(input: {
   revisionId: string;
   expectedHash: string;
   acknowledgedFindingIds: string[];
+  review: PublicationReviewToken;
+  lifecycleToken: string;
 }) {
   try {
     await assertSameOrigin();
     const owner = await requireOwner();
-    const result = await approveAndPublish(owner, input.revisionId, input.expectedHash, input.acknowledgedFindingIds);
+    if (input.review === undefined) throw new PublicationError('REVIEW_STALE');
+    const result = await approveAndPublish(owner, input.revisionId, input.expectedHash, input.acknowledgedFindingIds, input.review, input.lifecycleToken);
     revalidatePath('/pt');
     revalidatePath('/en');
     revalidatePath('/');

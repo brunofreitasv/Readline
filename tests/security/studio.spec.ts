@@ -39,7 +39,6 @@ test('the actual owner session cookie is HttpOnly', async ({ page, context }) =>
 
 for (const [screen, path] of [
   ['article editor', '/studio/articles/00000000-0000-4000-8000-000000000003'],
-  ['distribution', '/studio/distribution/00000000-0000-4000-8000-000000000005'],
 ]) {
   test(`owner can sign out from the synthetic ${screen}`, async ({ page }) => {
     await page.goto('/login');

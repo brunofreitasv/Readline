@@ -14,9 +14,15 @@ let articleId: string;
 let revisionId: string;
 const articleFixtures: string[] = [];
 
-async function publish(id: string, hash: string, findings: string[] = []) {
-  const { data, error } = await client.rpc('approve_and_publish', {
+async function publish(id: string, hash: string, findings: string[] = [], review: { id: string; status: string } | null = null) {
+  const article = await client.from('article_revisions').select('article_id').eq('id', id).single();
+  if (article.error) throw new Error(article.error.message);
+  const preview = await client.rpc('owner_publication_lifecycle', { p_article_id: article.data.article_id });
+  if (preview.error) throw new Error(preview.error.message);
+  const { data, error } = await client.rpc('approve_and_publish_review_v3', {
+    p_expected_lifecycle_token: preview.data.lifecycleToken,
     p_revision_id: id, p_expected_hash: hash, p_acknowledged_finding_ids: findings,
+    p_expected_review_job_id: review?.id ?? null, p_expected_review_status: review?.status ?? null,
   });
   if (error) throw new Error(error.message);
   return data as string;
@@ -69,11 +75,21 @@ describe('explicit blog publication (local Supabase)', () => {
       body: 'Texto sujeito a revisão', tags: [], sourceRevisionId: null,
     }, null);
     articleFixtures.push(findingRevision.articleId);
+    const { data: job, error: jobError } = await client.rpc('enqueue_job', {
+      p_kind: 'review', p_revision_id: findingRevision.id,
+    });
+    if (jobError || !job) throw jobError ?? new Error('Missing review job');
+    const { error: cancelError } = await client.rpc('cancel_job', { p_job_id: job.id });
+    if (cancelError) throw cancelError;
+    const review = { id: job.id, status: 'cancelled' };
     const finding = crypto.randomUUID();
-    const { error: insertError } = await client.from('review_findings').insert({ id: finding, revision_id: findingRevision.id, status: 'inconclusive' });
+    const { error: insertError } = await admin.from('review_findings').insert({
+      id: finding, revision_id: findingRevision.id, job_id: job.id, status: 'inconclusive',
+    });
     if (insertError) throw insertError;
-    await expect(publish(findingRevision.id, findingRevision.hash)).rejects.toThrow('FINDINGS_UNACKNOWLEDGED');
-    const result = await publish(findingRevision.id, findingRevision.hash, [finding]);
+    await expect(publish(findingRevision.id, findingRevision.hash)).rejects.toThrow('REVIEW_STALE');
+    await expect(publish(findingRevision.id, findingRevision.hash, [], review)).rejects.toThrow('FINDINGS_UNACKNOWLEDGED');
+    const result = await publish(findingRevision.id, findingRevision.hash, [finding], review);
     expect(result).toBeTruthy();
   });
 });

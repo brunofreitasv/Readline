@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { startEditorialDb, editorialEndpoint } from './editorial-db.mjs';
+import { startEditorialDb, editorialEndpoint, editorialArticleEndpoint } from './editorial-db.mjs';
 
 const host = '127.0.0.1';
 const appPort = 3039;
@@ -13,7 +13,6 @@ export const appOrigin = 'http://localhost:' + appPort;
 export const mockOrigin = 'http://' + host + ':' + mockPort;
 export const articleId = '00000000-0000-4000-8000-000000000003';
 export const revisionId = '00000000-0000-4000-8000-000000000005';
-export const channelVersionId = '00000000-0000-4000-8000-000000000004';
 export const privateMarker = 'Synthetic Studio article marker';
 export const publicMarker = 'Synthetic published article marker';
 const fixtureDate = '2026-01-01T00:00:00.000Z';
@@ -78,7 +77,10 @@ async function readBody(request) {
   return JSON.parse(body || '{}');
 }
 
-export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, otherId = otherUuid, editorial = false } = {}) {
+export async function startMockAuth({
+  port = mockPort, ownerId = ownerUuid, otherId = otherUuid, editorial = false,
+  articleFixture = process.env.READLINE_EDITORIAL_ARTICLE === '1',
+} = {}) {
   if (ownerId === otherId) throw new Error('Fixture identities must be distinct.');
   const users = Object.fromEntries([['owner', ownerId], ['other', otherId]].map(([role, id]) => [role, {
     id, aud: 'authenticated', role: 'authenticated', email: role + '@example.test',
@@ -93,7 +95,9 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
   let publicProfile = null;
   let publicResume = null;
   let alternateEdition = null;
-  const editorialDb = editorial ? await startEditorialDb(ownerId, otherId) : null;
+  let reviewDetailsFault = null;
+  let diagnosticsFault = false;
+  const editorialDb = editorial || articleFixture ? await startEditorialDb(ownerId, otherId, articleFixture ? draft : null) : null;
 
   function issueSession(role, options = {}) {
     if (!Object.hasOwn(users, role)) throw new Error('Unknown fixture identity.');
@@ -198,16 +202,54 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       return response.end();
     }
     if (path.startsWith('/rest/v1/')) {
+      if (articleFixture && method === 'POST' && path === '/rest/v1/diagnostics_fixture_fault') {
+        const { mode } = await readBody(request);
+        if (typeof mode !== 'boolean') return json(response, 400, { message: 'Invalid fixture mode.' });
+        diagnosticsFault = mode;
+        return json(response, 200, { mode });
+      }
+      if (diagnosticsFault && path === '/rest/v1/rpc/owner_operational_diagnostics') {
+        return json(response, 500, { message: 'Synthetic diagnostics read error.' });
+      }
+      if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
+        const { mode } = await readBody(request);
+        if (![null, 'error', 'missing', 'revision-failed'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
+        if (mode === 'revision-failed' || reviewDetailsFault === 'revision-failed') {
+          await editorialDb.setReviewReadFailure(mode === 'revision-failed');
+        }
+        reviewDetailsFault = mode;
+        return json(response, 200, { mode });
+      }
+      if (articleFixture && method === 'GET' && path === '/rest/v1/review_findings'
+        && url.searchParams.get('select')?.includes('editorialCategory:')) {
+        if (reviewDetailsFault === 'error') return json(response, 500, { message: 'Synthetic review detail error.' });
+        if (reviewDetailsFault === 'missing') return json(response, 200, []);
+      }
+      if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
+        try {
+          // Parse only the article fixture RPCs; other fixture handlers may read the body below.
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
+          const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb, role, method, url,
+            articleRpc ? await readBody(request) : undefined) : undefined;
+          if (result !== undefined) {
+            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|review_continuity)$/.test(path) ? 'write' : 'read');
+            return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
+          }
+        } catch (error) {
+          return json(response, error.code === '42501' ? 403 : 400, { code: error.code, message: error.message });
+        }
+      }
       const realEditorialEndpoint = editorialDb && (
-        (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release'].includes(path)) ||
-        (method === 'POST' && ['/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
-          '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/change_resume_v4'].includes(path))
+        (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release', '/rest/v1/site_interface_language'].includes(path)) ||
+        (method === 'POST' && ['/rest/v1/rpc/owner_operational_metrics', '/rest/v1/rpc/owner_operational_diagnostics', '/rest/v1/rpc/set_site_interface_locale', '/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
+          '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/read_settings_section_v5', '/rest/v1/rpc/save_settings_section_v5',
+          '/rest/v1/rpc/read_settings_section_v6', '/rest/v1/rpc/save_settings_section_v6', '/rest/v1/rpc/change_resume_v4'].includes(path))
       );
       if (realEditorialEndpoint) {
         try {
           const args = method === 'POST' ? await readBody(request) : undefined;
           const result = await editorialEndpoint(editorialDb, role, method, path, args);
-          record(path.includes('/save_settings_') || (path.endsWith('/change_resume_v4') && args.p_action !== 'status') ? 'write' : 'read');
+          record(path.includes('/save_settings_') || path.endsWith('/set_site_interface_locale') || (path.endsWith('/change_resume_v4') && args.p_action !== 'status') ? 'write' : 'read');
           return json(response, 200, result);
         } catch (error) {
           return json(response, error.code === '42501' ? 403 : 400, { code: error.code, message: error.message });
@@ -246,17 +288,17 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v4'
         && (await readBody(request)).p_action === 'status') {
         record('read');
-        return json(response, 200, { content: resumeLocale, legacyDrafts: null,
+        return json(response, 200, { content: { ...resumeLocale, summary: 'Active private CV draft' }, legacyDrafts: null,
           revision: 0, release: null, sourceLocale: 'en', history: [] });
       }
-      if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/read_settings_section_v4') {
+      if (method === 'POST' && role === 'owner' && ['/rest/v1/rpc/read_settings_section_v4','/rest/v1/rpc/read_settings_section_v5','/rest/v1/rpc/read_settings_section_v6'].includes(path)) {
         const args = await readBody(request);
         if (['profile', 'identity'].includes(args.p_section)) {
           const profile = args.p_section === 'profile';
           record('read');
           return json(response, 200, { section: args.p_section, revision: 0, sourceLocale: 'pt', isPublished: false,
             content: profile ? { title: 'Caderno técnico', bio: '' } : { slogan: 'Engenharia na fronteira.' },
-            shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline' },
+            shared: profile ? { github_url: '', linkedin_url: '' } : { site_title: 'readline', browser_title: 'Readline', ...(!path.endsWith('_v4') ? { footer_text: 'Escrito por readline.' } : {}), ...(path.endsWith('_v6') ? { theme_line: '' } : {}) },
           });
         }
       }
@@ -282,6 +324,7 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
         const matches = role === 'owner' && url.searchParams.get('user_id') === 'eq.' + ownerId;
         return json(response, 200, matches ? [{ user_id: ownerId }] : []);
       }
+      if (path === '/rest/v1/article_working_drafts' && role === 'owner') return json(response, 200, []);
       if (path === '/rest/v1/articles' && role === 'owner') {
         return json(response, 200, [{
           id: articleId, updated_at: fixtureDate, source_locale: 'pt',
@@ -315,20 +358,7 @@ export async function startMockAuth({ port = mockPort, ownerId = ownerUuid, othe
       if (path === '/rest/v1/resume_release' && publicResume && url.searchParams.get('withdrawn_at') === 'is.null') {
         return json(response, 200, [publicResume]);
       }
-      if (path === '/rest/v1/channel_versions' && role === 'owner'
-        && url.searchParams.get('id') === null) {
-        return json(response, 200, []);
-      }
-      if (path === '/rest/v1/channel_versions' && role === 'owner'
-        && url.searchParams.get('id') === 'eq.' + channelVersionId) {
-        return json(response, 200, {
-          id: channelVersionId, revision_id: '00000000-0000-4000-8000-000000000005',
-          channel: 'substack', locale: 'en', body: 'Synthetic export draft.',
-          hash: 'fixture', blog_url: appOrigin + '/en',
-          created_at: '2026-01-01T00:00:00.000Z',
-        });
-      }
-      if (['articles', 'ai_usage_reservations', 'publications', 'site_settings', 'resume_release', 'linkedin_connections', 'linkedin_publications', 'channel_version_heads', 'manual_channel_publications', 'review_findings', 'publication_approvals', 'jobs'].includes(path.split('/').at(-1))) {
+      if (['articles', 'ai_usage_reservations', 'publications', 'site_settings', 'resume_release', 'review_findings', 'publication_approvals', 'jobs'].includes(path.split('/').at(-1))) {
         return json(response, 200, []);
       }
     }
@@ -428,6 +458,10 @@ export async function startFixtureApp({ signal, httpsSite = false, editorial = f
     SITE_URL: httpsSite ? appOrigin.replace(/^http:/, 'https:') : appOrigin,
     WORKER_SECRET: 'local-test-fixture-worker',
     NEXT_TELEMETRY_DISABLED: '1',
+    ...(process.env.READLINE_EDITORIAL_ARTICLE === '1' ? {
+      GEMINI_API_KEY: 'synthetic-no-network', GEMINI_MODEL: 'gemini-2.5-flash', AI_MONTHLY_BUDGET_MICROUSD: '1000',
+      AI_INPUT_MICROUSD_PER_MILLION: '1', AI_OUTPUT_MICROUSD_PER_MILLION: '1',
+    } : {}),
   };
   const next = fileURLToPath(new URL('../../node_modules/next/dist/bin/next', import.meta.url));
   const run = (args) => spawn(process.execPath, [next, ...args], { cwd: root, env, stdio: 'inherit' });

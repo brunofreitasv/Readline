@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "eventId": "00000000-0000-4000-8000-000000000001",
+  "eventType": "article.published",
+  "articleId": "00000000-0000-4000-8000-000000000002",
+  "publicationId": "00000000-0000-4000-8000-000000000003",
+  "revisionId": "00000000-0000-4000-8000-000000000004",
+  "publicationVersion": 1,
+  "publishedAt": "2026-12-15T12:00:00Z",
+  "contentHash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+  "locale": "pt",
+  "title": "Um jardim em miniatura",
+  "bodyMarkdown": "# Um jardim em miniatura\n\nExperimento fictício.\n",
+  "tags": [
+    "jardim"
+  ],
+  "canonicalUrl": "https://public.example/pt/artigos/jardim-em-miniatura",
+  "imageUrl": null
+}

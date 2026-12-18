@@ -1,16 +1,18 @@
 import Link from 'next/link';
+import { interfaceLanguageTag, type InterfaceLocale } from '@/features/interface-language/locale';
+import { publicCopy } from './interface-copy';
 import { archiveHref, type ArchiveKind, type ArchiveParams } from './archive-params';
 import { languageTag, localePath } from './metadata';
 import type { PublicationSummary } from './queries';
 
-export function PublicationDate({ item, full = false }: { item: PublicationSummary; full?: boolean }) {
+export function PublicationDate({ item, full = false, locale = 'pt' }: { item: PublicationSummary; full?: boolean; locale?: InterfaceLocale }) {
   const value = new Date(item.published_at);
   return <time className="portfolio-date" dateTime={item.published_at}>
-    {value.toLocaleDateString("pt-BR", { day: 'numeric', month: 'short', year: full ? 'numeric' : undefined, timeZone: 'UTC' })}
+    {value.toLocaleDateString(interfaceLanguageTag(locale), { day: 'numeric', month: 'short', year: full ? 'numeric' : undefined, timeZone: 'UTC' })}
   </time>;
 }
 
-export function ArchiveRows({ items, grouped = false }: { items: PublicationSummary[]; grouped?: boolean }) {
+export function ArchiveRows({ items, grouped = false, locale = 'pt' }: { items: PublicationSummary[]; grouped?: boolean; locale?: InterfaceLocale }) {
   const groups = new Map<string, PublicationSummary[]>();
   for (const item of items) {
     const key = grouped ? String(new Date(item.published_at).getUTCFullYear()) : '';
@@ -31,48 +33,50 @@ export function ArchiveRows({ items, grouped = false }: { items: PublicationSumm
               {item.tags.filter((tag) => tag !== category).map((tag, index) => <li key={index}>{tag}</li>)}
             </ul>}
           </div>
-          <PublicationDate item={item} />
+          <PublicationDate item={item} locale={locale} />
         </li>;
       })}
     </ul>
   </div>);
 }
 
-export function ProjectCards({ items }: { items: PublicationSummary[] }) {
+export function ProjectCards({ items, locale = 'pt' }: { items: PublicationSummary[]; locale?: InterfaceLocale }) {
   return <ul className="portfolio-projects">
     {items.map((item) => <li key={item.id}>
       <div>
         <h2><Link lang={languageTag(item.locale)} href={localePath(item.locale, item.slug)}>{item.title}</Link></h2>
         {item.summary && <p lang={languageTag(item.locale)}>{item.summary}</p>}
       </div>
-      <PublicationDate item={item} full />
+      <PublicationDate item={item} locale={locale} full />
     </li>)}
   </ul>;
 }
 
-export function ArchivePagination({ kind, params, hasMore }: {
-  kind: ArchiveKind; params: ArchiveParams; hasMore: boolean;
+export function ArchivePagination({ kind, params, hasMore, locale = 'pt' }: {
+  kind: ArchiveKind; params: ArchiveParams; hasMore: boolean; locale?: InterfaceLocale;
 }) {
   if (!hasMore && params.page === 1) return null;
-  return <nav className="portfolio-pagination" aria-label="Paginação">
-    {params.page > 1 && <Link href={archiveHref(kind, { ...params, page: params.page - 1 })} rel="prev">Anterior</Link>}
-    <span aria-current="page">Página {params.page}</span>
-    {hasMore && <Link href={archiveHref(kind, { ...params, page: params.page + 1 })} rel="next">Próxima</Link>}
+  const copy = publicCopy[locale].archive;
+  return <nav className="portfolio-pagination" aria-label={copy.pagination}>
+    {params.page > 1 && <Link href={archiveHref(kind, { ...params, page: params.page - 1 })} rel="prev">{copy.previous}</Link>}
+    <span aria-current="page">{copy.page(params.page)}</span>
+    {hasMore && <Link href={archiveHref(kind, { ...params, page: params.page + 1 })} rel="next">{copy.next}</Link>}
   </nav>;
 }
 
-export function ArchiveFilters({ kind, filters, topics }: { kind: ArchiveKind; filters: ArchiveParams; topics: string[] }) {
+export function ArchiveFilters({ kind, filters, topics, locale = 'pt' }: { kind: ArchiveKind; filters: ArchiveParams; topics: string[]; locale?: InterfaceLocale }) {
   const tags = new Set(topics);
   if (filters.tag) tags.add(filters.tag);
-  const label = kind === 'blog' ? 'Buscar artigos' : 'Buscar projetos';
+  const copy = publicCopy[locale].archive;
+  const label = copy[kind].search;
   return <form className="portfolio-filter" action={archiveHref(kind, { query:'', tag:'', page:1 })} method="get" role="search" aria-label={label}>
     <label>{label}<input name="q" type="search" defaultValue={filters.query} maxLength={100} /></label>
-    <label>Assunto
+    <label>{copy.topic}
       <select name="tag" defaultValue={filters.tag}>
-        <option value="">Todos os assuntos</option>
+        <option value="">{copy.allTopics}</option>
         {[...tags].map((tag) => <option key={tag} value={tag}>{tag}</option>)}
       </select>
     </label>
-    <button>Buscar</button>
+    <button>{copy.search}</button>
   </form>;
 }

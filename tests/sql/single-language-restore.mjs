@@ -56,5 +56,61 @@ export async function checkSingleLanguageRestore(db, owner) {
     await db.query('update public.resume_draft set canonical_content=$1 where singleton',[cv('Do not overwrite')]);
     await assert.rejects(db.exec(guard),/non-pristine résumé draft/);
   } finally {await db.exec('rollback');}
-  console.log('PASS: actual restore SQL scripts preserve old/new canonical CV and settings, frozen withdrawn release, guard and pristine seed');
+  await begin('true');
+  try {
+    const ownerRole = async () => {
+      await db.exec('set local role authenticated');
+      await db.query("select set_config('request.jwt.claim.sub',$1,true)",[owner]);
+    };
+    await db.exec(guard);
+    await ownerRole();
+    const hash = 'a'.repeat(64);
+    const revision = (await db.query("select public.save_article_revision_v2(null,'pt','Restored','restored','Public snapshot',array[]::text[],$1,null,null) id",[hash])).rows[0].id;
+    await db.exec('reset role');
+    await db.query(`insert into public.publications(article_id,revision_id,locale,title,slug,body,tags,hash)
+      select article_id,id,locale,title,slug,body,tags,hash from public.article_revisions where id=$1`,[revision]);
+    await db.exec(cleanup);
+    await db.exec(canonical);
+    for (const table of ['publication_outbox','jobs','buffer_settings','buffer_channels','buffer_destinations']) {
+      assert.equal((await db.query(`select count(*)::int n from public.${table}`)).rows[0].n,0,
+        `content-only restore cannot populate ${table}`);
+    }
+    assert.equal((await db.query('select body from public.publications')).rows[0].body,'Public snapshot');
+    await ownerRole();
+    await db.query("select public.unpublish_article(article_id,'pt') from public.article_revisions where id=$1",[revision]);
+    await db.query(`select public.approve_and_publish_review_v3($1,$2,$3,null,null,public.owner_publication_lifecycle(article_id)->>'lifecycleToken') from public.article_revisions where id=$1`,[revision,hash,[]]);
+    await db.exec('reset role; savepoint expected_cleanup_failure');
+    await assert.rejects(db.exec(cleanup),/Restore must not enqueue publication events/);
+  } finally {await db.exec('rollback');}
+  await begin('true');
+  try {
+    // Outbox records intentionally have no mutable foreign-key dependency.
+    // Even an otherwise-empty target can have delivery state from another cutoff.
+    await db.exec(`insert into public.publication_outbox(event_id,article_id,publication_id,revision_id,publication_version,published_at,slug,snapshot)
+      values(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),17,now(),'older-event','{}')`);
+    await db.exec('savepoint before_restore_guard');
+    await assert.rejects(db.exec(guard),/Restore needs an empty target: public.publication_outbox/);
+    await db.exec('rollback to savepoint before_restore_guard');
+    assert.equal((await db.query('select publication_version::int version from public.publication_outbox')).rows[0].version,17);
+  } finally {await db.exec('rollback');}
+  await begin('true');
+  try {
+    // Even disabled discovery carries identity/selection from another cutoff.
+    await db.query("insert into public.buffer_settings(owner_id,account_id,organization_id) values($1,'account','org')",[owner]);
+    await db.exec('savepoint before_restore_guard');
+    await assert.rejects(db.exec(guard),/Restore needs an empty target: public.buffer_settings/);
+    await db.exec('rollback to savepoint before_restore_guard');
+    assert.equal((await db.query('select account_id from public.buffer_settings')).rows[0].account_id,'account');
+  } finally {await db.exec('rollback');}
+  await begin('true');
+  try {
+    await db.exec(guard);
+    await db.query('insert into public.buffer_settings(owner_id) values($1)',[owner]);
+    await assert.rejects(db.exec(cleanup),/Restore must not import Buffer distribution state/);
+  } finally {await db.exec('rollback');}
+  // Both the exporter and importer construct their allowlists from these manifests.
+  const archiveTables = ['editorial-archive-tables','published-edition-archive-tables']
+    .flatMap(name => readFileSync(`scripts/${name}.txt`,'utf8').trim().split(/\s+/));
+  assert.ok(archiveTables.every(name => !/buffer|publication_outbox|jobs|review_findings|reservations|vault|linkedin|channel/.test(name)));
+  console.log('PASS: actual restore SQL scripts preserve old/new canonical CV and settings, frozen withdrawn release, pristine seed, event watermark and Buffer no-replay fence');
 }

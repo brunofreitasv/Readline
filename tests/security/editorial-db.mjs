@@ -1,10 +1,11 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 
 // The HTTP adapter intentionally implements only the exact endpoints needed
 // for this browser contract. Mutations use the actual migrated SQL, not a JS
 // reimplementation of the editor. This is not real PostgREST/Auth.
-export async function startEditorialDb(ownerId, otherId) {
+export async function startEditorialDb(ownerId, otherId, article = null) {
   const db = new PGlite();
   const migrations = readdirSync('supabase/migrations').filter((file) => file.endsWith('.sql')).sort();
   try {
@@ -31,8 +32,48 @@ export async function startEditorialDb(ownerId, otherId) {
       }
       await db.exec(readFileSync('supabase/migrations/' + file, 'utf8'));
     }
+    if (article) {
+      const body = 'Primeira frase. Segunda frase. A informação não tem fonte suficiente.';
+      const hash = createHash('sha256').update(JSON.stringify({ articleId: article.article_id, locale: article.locale,
+        title: article.title, slug: article.slug, body, tags: article.tags, sourceRevisionId: null })).digest('hex');
+      await db.query('insert into public.articles(id, owner_id) values($1,$2)', [article.article_id, ownerId]);
+      await db.query(`insert into public.article_revisions(id,article_id,locale,title,slug,body,tags,hash)
+        values($1,$2,$3,$4,$5,$6,$7,$8)`, [article.id,article.article_id,article.locale,article.title,article.slug,body,article.tags,hash]);
+      await db.query("insert into public.article_heads(article_id,locale,revision_id) values($1,'pt',$2)", [article.article_id,article.id]);
+      const job = randomUUID();
+      await db.query(`insert into public.jobs(id,owner_id,revision_id,kind,status,review_generation,checkpoint)
+        values($1,$2,$3,'review','succeeded',1,$4)`, [job,ownerId,article.id,JSON.stringify({
+          version: 2, nextPhase: 'done', editorialStatus: 'completed', factualStatus: 'completed', calls: [],
+        })]);
+      await db.query(`insert into public.review_findings(job_id,revision_id,quote,suggestion,status,category,phase,editorial_category,outcome,explanation,evidence)
+        values($1,$2,'Primeira frase.','Primeira edição.','inconclusive','opinion','editorial','clarity','suggestion','Clarificar o texto.','[]'),
+        ($1,$2,'Segunda frase.','','inconclusive','opinion','editorial','repetition','suggestion','Remover repetição.','[]'),
+        ($1,$2,'A informação não tem fonte suficiente.',null,'inconclusive','fact','factual',null,'insufficient','O trecho não cobre toda a afirmação.',$3)`,
+        [job,article.id,JSON.stringify([{ title: 'Fonte sintética', url: 'https://example.test/source', relation: 'qualifies',
+          provenance: 'tavily_snippet', consultedAt: '2026-01-01T00:00:00.000Z', excerpt: 'Um trecho literal de uma resposta de busca.' }])]);
+      // Seed recorded diagnostics through the same validation boundary used by the worker.
+      const retryAt = new Date(Date.now() + 60_000).toISOString();
+      await db.query("update public.jobs set status='queued', attempts=1, available_at=$2 where id=$1", [job,retryAt]);
+      for (let i = 0; i < 21; i++) {
+        const result = await db.query('select public.record_operational_diagnostic($1) as recorded', [JSON.stringify({
+          diagnosticId: randomUUID(), runId: randomUUID(), jobId: job, workflow: 'review', stage: 'review.gemini',
+          outcome: i === 20 ? 'retry' : 'failed',
+          code: i === 20 ? 'PROVIDER_RATE_LIMITED' : 'PROVIDER_UNAVAILABLE',
+          durationMs: i + 10, ...(i === 20 ? { attempt: 1, nextRetryAt: retryAt } : {}),
+        })]);
+        if (!result.rows[0]?.recorded) throw new Error('Diagnostic fixture rejected');
+      }
+      await db.query("update public.jobs set status='succeeded', attempts=0 where id=$1", [job]);
+      await db.query("update public.site_settings set linkedin_url='https://www.linkedin.com/in/fixture/' where singleton");
+    }
     return {
       close: () => db.close(),
+      async setReviewReadFailure(failed) {
+        if (!article) throw new Error('Article fixture required');
+        await db.query(`update public.jobs set status=$2, error_code=$3
+          where revision_id=$1 and kind='review' and review_generation=1`,
+        [article.id, failed ? 'failed' : 'succeeded', failed ? 'REVISION_READ_FAILED' : null]);
+      },
       async query(role, sql, params = []) {
         if (!['owner', 'other', 'anonymous'].includes(role)) throw new Error('Invalid editorial fixture role');
         return db.transaction(async (tx) => {
@@ -51,6 +92,9 @@ export async function startEditorialDb(ownerId, otherId) {
 }
 
 export async function editorialEndpoint(db, role, method, path, args) {
+  if (method === 'GET' && path === '/rest/v1/site_interface_language') {
+    return db.query(role, 'select locale from public.site_interface_language where singleton');
+  }
   if (method === 'GET' && path === '/rest/v1/site_settings') {
     return db.query(role, 'select * from public.site_settings where singleton');
   }
@@ -59,6 +103,18 @@ export async function editorialEndpoint(db, role, method, path, args) {
   }
   if (method !== 'POST') return undefined;
   const contracts = {
+    '/rest/v1/rpc/owner_operational_metrics': ['select public.owner_operational_metrics($1) as value', [args?.p_window]],
+    '/rest/v1/rpc/owner_operational_diagnostics': [
+      'select public.owner_operational_diagnostics($1,$2,$3,$4,$5,$6,$7) as value',
+      [args?.p_article_id,args?.p_event_id,args?.p_before_at,args?.p_before_id,args?.p_limit,args?.p_workflow,args?.p_channel_id]],
+    '/rest/v1/rpc/set_site_interface_locale': ['select public.set_site_interface_locale($1,$2) as value',
+      [args?.p_expected, args?.p_locale]],
+    '/rest/v1/rpc/read_settings_section_v6': ['select public.read_settings_section_v6($1) as value', [args?.p_section]],
+    '/rest/v1/rpc/save_settings_section_v6': ['select public.save_settings_section_v6($1,$2,$3,$4) as value',
+      [args?.p_section, args?.p_expected_revision, args?.p_content, args?.p_shared]],
+    '/rest/v1/rpc/read_settings_section_v5': ['select public.read_settings_section_v5($1) as value', [args?.p_section]],
+    '/rest/v1/rpc/save_settings_section_v5': ['select public.save_settings_section_v5($1,$2,$3,$4) as value',
+      [args?.p_section, args?.p_expected_revision, args?.p_content, args?.p_shared]],
     '/rest/v1/rpc/read_settings_section_v4': ['select public.read_settings_section_v4($1) as value', [args?.p_section]],
     '/rest/v1/rpc/read_settings_recovery_v4': ['select public.read_settings_recovery_v4($1) as value', [args?.p_section]],
     '/rest/v1/rpc/save_settings_section_v4': ['select public.save_settings_section_v4($1,$2,$3,$4) as value',
@@ -71,4 +127,58 @@ export async function editorialEndpoint(db, role, method, path, args) {
   const [sql, parameters] = contract;
   const [row] = await db.query(role, sql, parameters.map((value) => value ?? null));
   return row.value;
+}
+
+export async function editorialArticleEndpoint(db, role, method, url, args) {
+  const path = url.pathname;
+  const params = url.searchParams;
+  const eq = field => params.get(field)?.replace(/^eq\./, '') ?? null;
+  if (method === 'GET') {
+    if (path === '/rest/v1/article_working_drafts') return db.query(role, 'select * from public.article_working_drafts where article_id=$1', [eq('article_id')]);
+    if (path === '/rest/v1/article_revisions') {
+      return eq('id') ? db.query(role, 'select * from public.article_revisions where id=$1', [eq('id')])
+        : db.query(role, 'select * from public.article_revisions where article_id=$1 order by created_at desc', [eq('article_id')]);
+    }
+    if (path === '/rest/v1/articles' && eq('id')) return db.query(role, 'select * from public.articles where id=$1', [eq('id')]);
+    if (path === '/rest/v1/articles') return db.query(role, `select a.*,
+      coalesce((select jsonb_agg(jsonb_build_object('locale', h.locale, 'article_revisions', jsonb_build_object('title',r.title)))
+        from public.article_heads h join public.article_revisions r on r.id=h.revision_id where h.article_id=a.id), '[]'::jsonb) as article_heads,
+      (select jsonb_build_object('title', w.title) from public.article_working_drafts w where w.article_id=a.id) as article_working_drafts
+      from public.articles a where a.deleted_at is null order by a.updated_at desc`);
+    if (path === '/rest/v1/article_heads') return db.query(role, `select h.*,to_jsonb(r) as revision from public.article_heads h
+      join public.article_revisions r on r.id=h.revision_id where h.article_id=$1 and h.locale=$2`, [eq('article_id'),eq('locale')]);
+    if (path === '/rest/v1/publications') return db.query(role, `select * from public.publications where
+      ($1::uuid is null or article_id=$1) and ($2::text is null or slug=$2) and ($3::text is null or locale=$3)
+      and ($4::boolean is false or withdrawn_at is null)`, [eq('article_id'),eq('slug'),eq('locale'),params.get('withdrawn_at')==='is.null']);
+    if (path === '/rest/v1/jobs' && eq('revision_id')) return db.query(role, `select * from public.jobs where revision_id=$1
+      and kind='review' order by review_generation desc limit 1`, [eq('revision_id')]);
+    if (path === '/rest/v1/review_findings' && eq('revision_id')) return db.query(role, `select *,editorial_category as "editorialCategory",job_id as "jobId"
+      from public.review_findings where revision_id=$1 and ($2::uuid is null or job_id=$2)
+      and ($3::uuid[] is null or id=any($3)) and ($4::uuid is null or job_id is distinct from $4)
+      order by created_at ${params.get('order')?.startsWith('created_at.desc') ? 'desc' : 'asc'},id limit $5`,
+      [eq('revision_id'),eq('job_id'),params.get('id')?.slice(4,-1).split(',') ?? null,
+        /job_id\.neq\.([0-9a-f-]{36})/.exec(params.get('or') ?? '')?.[1] ?? null, params.get('limit') ?? null]);
+  }
+  if (method !== 'POST') return undefined;
+  const contracts = {
+    enqueue_job: ['select public.enqueue_job($1,$2,$3) as value', ['kind','revision_id','payload']],
+    cancel_job: ['select public.cancel_job($1) as value',['job_id']],
+    apply_editorial_suggestions: ['select public.apply_editorial_suggestions($1,$2,$3,$4,$5) as value',
+      ['revision_id','expected_hash','finding_ids','new_body','new_hash']],
+    owner_review_continuity: ['select public.owner_review_continuity($1) as value',['revision_id']],
+    owner_publication_lifecycle: ['select public.owner_publication_lifecycle($1) as value',['article_id']],
+    approve_and_publish_review_v3: ['select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as value',
+      ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token']],
+    unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
+    owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
+    save_working_article: ['select public.save_working_article($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
+      ['article_id','locale','title','slug','body','tags','hash','expected_head_id','expected_token','checkpoint']],
+    save_article_revision_v2: ['select public.save_article_revision_v2($1,$2,$3,$4,$5,$6,$7,$8,$9) as value',
+      ['article_id','locale','title','slug','body','tags','hash','source_revision_id','expected_head_id']],
+  };
+  const contract = contracts[path.split('/').at(-1)];
+  if (!contract) return undefined;
+  const [sql, keys] = contract;
+  const [row] = await db.query(role, sql, keys.map(key => args['p_' + key] ?? null));
+  return row.value ?? null;
 }

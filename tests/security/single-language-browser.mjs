@@ -47,6 +47,8 @@ await runWithFixtureApp(async (app) => {
     await page.getByRole('button', { name: 'Entrar com Google' }).click();
     await expect(page).toHaveURL(appOrigin + '/studio');
     await page.goto(appOrigin + '/studio/settings');
+    await expect(page.getByText('Histórico somente para consulta', { exact: true })).toHaveCount(0);
+    await expect(page.locator('main pre')).toHaveCount(0);
     const profile = page.getByRole('region', { name: 'Perfil público' });
     await expect(profile.getByRole('textbox', { name: 'Nome' })).toHaveValue('Perfil público de teste');
     await expect(profile.getByRole('combobox')).toHaveCount(0);
@@ -73,6 +75,9 @@ await runWithFixtureApp(async (app) => {
 
     await identityTab.click();
     const slogan = 'Um único slogan publicado.';
+    const footer = identity.getByRole('textbox', { name: /Texto do rodapé/ });
+    const footerText = 'Rodapé personalizado.';
+    await footer.fill(footerText);
     await identity.getByRole('textbox', { name: 'Slogan' }).fill(slogan);
     await identity.getByRole('button', { name: 'Salvar e publicar' }).click();
     await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
@@ -81,6 +86,14 @@ await runWithFixtureApp(async (app) => {
     await expect(visitor.getByRole('heading', { level: 1 })).toHaveText(slogan);
     await visitor.reload();
     await expect(visitor.getByRole('heading', { level: 1 })).toHaveText(slogan);
+    await expect(visitor.getByText(footerText, { exact: true })).toBeVisible();
+    await footer.fill('');
+    await identity.getByRole('button', { name: 'Salvar e publicar' }).click();
+    await expect(identity.getByRole('status')).toHaveText('Alterações publicadas.');
+    await visitor.reload();
+    await expect(visitor.getByText(footerText, { exact: true })).toHaveCount(0);
+    await expect(visitor.locator('footer p')).toHaveCount(0);
+    await expect(visitor.getByRole('navigation', { name: 'Rodapé' }).getByText('Currículo')).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByRole('button', { name: 'Ativar tema escuro' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-editorial-theme', 'dark');
@@ -88,10 +101,14 @@ await runWithFixtureApp(async (app) => {
     await screenshot(page, 'settings-identity-mobile-dark.png');
 
     await page.goto(appOrigin + '/studio/resume');
+    await expect(page.getByText('Conteúdo anterior (privado)', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('Traduções antigas do currículo (privado)', { exact: true })).toHaveCount(0);
     const cv = page.getByRole('textbox', { name: 'Resumo profissional' });
     await expect(cv).toHaveValue('Original English CV');
     await expect(page.getByRole('combobox')).toHaveCount(0);
-    await expect(page.getByRole('group', { name: 'Original · Inglês' })).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Conteúdo', exact: true })).toHaveCount(1);
+    await expect(cv).toHaveAttribute('lang', 'en-US');
+    await expect(page.getByText(/Original · Inglês/)).toHaveCount(0);
     const summary = 'One canonical English résumé.';
     await cv.fill(summary);
     await page.getByRole('button', { name: 'Salvar rascunho' }).click();
@@ -138,7 +155,8 @@ await runWithFixtureApp(async (app) => {
 
     assert.deepEqual(errors, [], 'no runtime hydration or CSP errors');
     const writes = app.fixture.events().filter(e => e.operation === 'write');
-    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v4')).length >= 2);
+    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v4')).length >= 1);
+    assert.ok(writes.filter(e => e.path.endsWith('save_settings_section_v6')).length >= 2);
     assert.ok(writes.filter(e => e.path.endsWith('change_resume_v4')).length >= 3);
     console.log('PASS: hydrated Chromium, real migrated Settings/CV RPC saves, hard reload, visible public result, private draft/published separation, unified navigation, article editor, desktop/mobile, light/dark');
   } finally {

@@ -1,7 +1,7 @@
 import 'server-only';
 
 import { createClient } from '@/lib/supabase/server';
-import { settingsDraftSchema, settingsRecoverySchema, type SettingsDraft, type SettingsRecovery, type SettingsSave, type SettingsSection } from './draft-schema';
+import { settingsDraftSchema, type SettingsDraft, type SettingsSave, type SettingsSection } from './draft-schema';
 
 function parseSection<S extends SettingsSection>(section: S, data: unknown): SettingsDraft<S> {
   const parsed = settingsDraftSchema.parse(data);
@@ -11,24 +11,17 @@ function parseSection<S extends SettingsSection>(section: S, data: unknown): Set
 
 export async function getSettingsDraft<S extends SettingsSection>(section: S): Promise<SettingsDraft<S>> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('read_settings_section_v4', { p_section: section });
+  const { data, error } = await supabase.rpc(section === 'identity' ? 'read_settings_section_v6' : 'read_settings_section_v4', { p_section: section });
   if (error) throw new Error(error.message);
   return parseSection(section, data);
 }
 
 export async function publishSettingsSection(command: SettingsSave): Promise<SettingsDraft> {
   const supabase = await createClient();
-  const { data, error } = await supabase.rpc('save_settings_section_v4', {
+  const { data, error } = await supabase.rpc(command.section === 'identity' ? 'save_settings_section_v6' : 'save_settings_section_v4', {
     p_section: command.section, p_expected_revision: command.revision,
     p_content: command.content, p_shared: command.shared,
   });
   if (error) throw new Error(error.message);
   return parseSection(command.section, data);
-}
-
-export async function getSettingsRecovery(section: SettingsSection): Promise<SettingsRecovery> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc('read_settings_recovery_v4', { p_section: section });
-  if (error) throw new Error(error.message);
-  return settingsRecoverySchema.parse(data);
 }
