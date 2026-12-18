@@ -1,7 +1,8 @@
-import { createElement } from 'react';
+import { createElement, type ComponentType, type PropsWithChildren } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ArticleEditor } from '@/features/articles/editor';
+import { InterfaceLocaleProvider } from '@/features/interface-language/provider';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import type { Revision } from '@/features/articles/types';
 
@@ -27,7 +28,7 @@ describe('one editable original', () => {
     expect(html).toMatch(/<option value="pt" selected="">Português/);
     expect(html).toMatch(/<option value="en">Inglês/);
     const existing = renderToStaticMarkup(createElement(ArticleEditor, { initial: original, current: original, history: [] }));
-    expect(existing).toContain('Idioma original: Inglês');
+    expect(existing).not.toContain('Idioma original:');
     expect(existing).not.toContain('<select');
     expect(existing).not.toMatch(/Preparar publicação|revisão das duas versões|Usar este idioma como original/);
   });
@@ -85,4 +86,32 @@ describe('one editable original', () => {
     }
   });
 
+});
+
+describe('article authoring interface language', () => {
+  const Provider: ComponentType<PropsWithChildren<{ locale: 'en' }>> = InterfaceLocaleProvider as
+    ComponentType<PropsWithChildren<{ locale: 'en' }>>;
+  it('renders English editor and review controls around a Portuguese draft without changing its language', () => {
+    const draft = { ...original, locale: 'pt' as const, title: 'Texto escrito em português' };
+    const html = renderToStaticMarkup(createElement(Provider, { locale: 'en' }, createElement(ArticleEditor, {
+      initial: draft, current: draft, history: [],
+    })));
+    expect(html).toContain('Article editor');
+    expect(html).toContain('Review article');
+    expect(html).toContain('Loading publication');
+    expect(html).toMatch(/lang="pt"[^>]*value="Texto escrito em português"/);
+    expect(html).not.toContain('Idioma original:');
+    expect(html).not.toContain('Original language:');
+  });
+
+  it('uses English publication controls with no edit to the original article URL or text', () => {
+    const draft = { ...original, locale: 'pt' as const, title: 'Texto escrito em português' };
+    const html = renderToStaticMarkup(createElement(Provider, { locale: 'en' }, createElement(ApprovalPanel, { ...callbacks,
+      preview: { ...draft, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
+    })));
+    expect(html).toContain('Exact publication preview');
+    expect(html).toContain('/pt/artigos/original');
+    expect(html).toContain('<h3 lang="pt">Texto escrito em português</h3>');
+    expect(html).toMatch(/>Publish<\/button>/);
+  });
 });

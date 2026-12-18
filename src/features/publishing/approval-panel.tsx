@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { useInterfaceLocale } from '@/features/interface-language/provider';
+import { copy } from './approval-copy';
 import type { ReviewPhaseStatus } from '@/features/ai/contracts';
 import { editorialSnapshotKey } from '@/features/ai/editorial-snapshot';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
@@ -11,10 +13,11 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; factualStatus?: ReviewPhaseStatus;
   onPublicationChange: () => void; onFindingsChange: () => Promise<void>;
 }) {
+  const labels = copy[useInterfaceLocale()];
   const token = JSON.stringify([preview.lifecycleToken, editorialSnapshotKey(preview)]);
   const [ack, setAck] = useState<{ token: string; ids: string[] }>({ token, ids: [] });
   const acknowledged = ack.token === token ? ack.ids : [];
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
   const publishedRevision = preview.publishedRevisionId;
   const hasLive = publishedRevision || preview.hasHistoricalPublication || preview.publicationSourceConflict;
@@ -27,24 +30,24 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
       const result = await approveAndPublishAction({ revisionId: preview.id, expectedHash: preview.hash, review: preview.review, lifecycleToken: preview.lifecycleToken,
         acknowledgedFindingIds: preview.findings.filter(({ id }) => acknowledged.includes(id)).map(({ id }) => id) });
       if (result.ok) {
-        setMessage('Publicado no blog.');
+        setMessage('published');
         await onFindingsChange();
         onPublicationChange();
         return;
       }
       if (['FINDINGS_UNACKNOWLEDGED', 'REVIEW_STALE', 'REVIEW_ACTIVE', 'PUBLICATION_STALE', 'PUBLICATION_SOURCE_CONFLICT'].includes(result.code)) {
         setAck({ token, ids: [] });
-        setMessage(result.code === 'REVIEW_ACTIVE' ? 'Aguarde ou cancele a revisão para poder publicar.'
-          : result.code === 'PUBLICATION_STALE' ? 'A publicação no blog mudou. Confira o estado atual antes de confirmar novamente.'
-          : result.code === 'PUBLICATION_SOURCE_CONFLICT' ? 'Retire as edições atuais do blog antes de publicar este original.'
-          : 'A revisão mudou. Confira e reconheça os apontamentos atuais antes de publicar.');
+        setMessage(result.code === 'REVIEW_ACTIVE' ? 'activeReview'
+          : result.code === 'PUBLICATION_STALE' ? 'publicationStale'
+          : result.code === 'PUBLICATION_SOURCE_CONFLICT' ? 'sourceConflict'
+          : 'staleReview');
         await onFindingsChange();
       } else {
-        setMessage(result.code === 'STALE' ? 'O rascunho salvo mudou. Seu texto local continua aqui; confira a versão atual antes de publicar.'
-          : 'Não foi possível publicar.');
+        setMessage(result.code === 'STALE' ? 'staleDraft'
+          : 'publishFailed');
       }
     } catch {
-      setMessage('Não foi possível confirmar a publicação. Atualize a prévia para conferir.');
+      setMessage('publishUncertain');
       await onFindingsChange();
     } finally {
       setOperation(null);
@@ -52,14 +55,14 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   }
 
   async function withdraw() {
-    if (!window.confirm('Retirar o original e todas as versões deste artigo do blog? Isso não desfaz publicações externas.')) return;
+    if (!window.confirm(labels.withdrawConfirmation)) return;
     setOperation('withdraw');
     try {
       const result = await unpublishAction({ articleId: preview.articleId, locale: preview.locale });
-      setMessage(result.ok ? 'Retirado do blog.' : 'Não foi possível retirar o artigo.');
+      setMessage(result.ok ? 'withdrawn' : 'withdrawFailed');
       if (result.ok) { await onFindingsChange(); onPublicationChange(); }
     } catch {
-      setMessage('Não foi possível retirar o artigo.');
+      setMessage('withdrawFailed');
     } finally {
       setOperation(null);
     }
@@ -69,18 +72,18 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   const changing = publishedRevision !== preview.id;
   return (
     <section className="studio-panel" aria-labelledby="publication-preview-title">
-      <h2 id="publication-preview-title">Publicação</h2>
+      <h2 id="publication-preview-title">{labels.publication}</h2>
       <details className="studio-inset studio-publication-preview">
-        <summary>Prévia exata da publicação</summary>
-        <p className="studio-meta">Idioma: {preview.locale.toUpperCase()} · URL: {articlePath}/{preview.slug}</p>
+        <summary>{labels.preview}</summary>
+        <p className="studio-meta">{labels.language} {preview.locale.toUpperCase()} · URL: {articlePath}/{preview.slug}</p>
         <h3 lang={preview.locale}>{preview.title}</h3>
-        <p>Tags: {preview.tags.length ? preview.tags.join(', ') : 'nenhuma'}</p>
+        <p>Tags: {preview.tags.length ? preview.tags.join(', ') : labels.noTags}</p>
         <pre className="studio-plain-preview" lang={preview.locale}>{preview.body}</pre>
       </details>
-      {changing && factualStatus !== 'completed' && <p className="studio-meta">A checagem factual desta revisão não foi concluída. Você pode publicar mesmo assim.</p>}
+      {changing && factualStatus !== 'completed' && <p className="studio-meta">{labels.unchecked}</p>}
       {changing && preview.findings.length > 0 && (
         <fieldset className="studio-checklist" disabled={operation !== null || reviewActive || publishDisabled}>
-          <legend>Reconheça os apontamentos antes de publicar</legend>
+          <legend>{labels.acknowledge}</legend>
           {preview.findings.map((finding) => <label key={finding.id} className="studio-check">
             <input type="checkbox" checked={acknowledged.includes(finding.id)} onChange={(event) => {
               const checked = event.target.checked;
@@ -89,27 +92,27 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
                 return { token, ids: checked ? [...ids, finding.id] : ids.filter(id => id !== finding.id) };
               });
             }} />
-            <span>{finding.sourceRevisionId ? 'Apontamento factual anterior' : finding.phase === 'editorial' ? 'Sugestão editorial' : finding.phase === 'factual' ? 'Apontamento factual' : 'Apontamento'}: {finding.quote}{finding.contextChanged && ' (o contexto mudou)'}</span>
+            <span>{finding.sourceRevisionId ? labels.priorFinding : finding.phase === 'editorial' ? labels.editorialFinding : finding.phase === 'factual' ? labels.factualFinding : labels.finding}: <span lang={preview.locale}>{finding.quote}</span>{finding.contextChanged && ' ' + labels.contextChanged}</span>
           </label>)}
         </fieldset>
       )}
       {publishedRevision && <p className="studio-meta">{!changing
-        ? `Publicado no blog · ${preview.locale.toUpperCase()}` : 'Uma revisão anterior está publicada no blog.'}</p>}
-      {preview.publicationSourceConflict && <p className="studio-feedback" role="status">As edições no blog não correspondem ao idioma do original atual. Retire o artigo e todas as versões publicadas antes de publicar o original deste editor.</p>}
+        ? labels.statusLive : labels.statusOlder}</p>}
+      {preview.publicationSourceConflict && <p className="studio-feedback" role="status">{labels.blocked}</p>}
       <div className="studio-actions studio-panel-divider">
         {changing && <button className="studio-button studio-button--primary" type="button"
           disabled={operation !== null || publishDisabled || Boolean(preview.publicationSourceConflict) || !allAcknowledged || reviewActive}
           onClick={() => void publish()}>
-          {operation === 'publish' ? 'Publicando…' : preview.wasPublished ? 'Publicar atualização' : 'Publicar'}
+          {operation === 'publish' ? labels.publishing : preview.wasPublished ? labels.publishUpdate : labels.publish}
         </button>}
-        {publishedRevision && preview.publishedSlug && <a className="studio-button" href={`${articlePath}/${preview.publishedSlug}`}>Ver artigo</a>}
+        {publishedRevision && preview.publishedSlug && <a className="studio-button" href={`${articlePath}/${preview.publishedSlug}`}>{labels.viewArticle}</a>}
         {hasLive && <button className="studio-button studio-button--danger" type="button" disabled={operation !== null || publishDisabled}
-          onClick={() => void withdraw()}>Retirar do blog</button>}
+          onClick={() => void withdraw()}>{labels.withdraw}</button>}
       </div>
       {(publishedRevision || preview.wasPublished || preview.hasHistoricalPublication) &&
         <ArticleDistributionPanel key={JSON.stringify([preview.articleId, preview.lifecycleToken])}
           articleId={preview.articleId} published={Boolean(publishedRevision)} />}
-      {message && <p className="studio-feedback" role="status">{message}</p>}
+      {message && <p className="studio-feedback" role="status">{labels[message]}</p>}
     </section>
   );
 }

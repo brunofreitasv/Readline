@@ -11,7 +11,8 @@ const state = {
 describe('curriculum editor presentation', () => {
   it('shows one original, four separate sections, and explicit publication without AI or review', () => {
     const html = renderToStaticMarkup(createElement(ResumeEditor, { initial: state }));
-    expect(html).toContain('Original · Português');
+    expect(html).toContain('<legend>Conteúdo</legend>');
+    expect(html).not.toContain('Original ·');
     expect(html).toMatch(/class="studio-button studio-button--primary"[^>]*>Publicar currículo/);
     expect(html.match(/class="studio-button studio-button--primary"/g)).toHaveLength(1);
     expect(html.match(/class="studio-edit-section"/g)).toHaveLength(4);
@@ -25,7 +26,8 @@ describe('curriculum editor presentation', () => {
     const html = renderToStaticMarkup(createElement(ResumeEditor, { initial: {
       ...state, content: { ...content, summary: '' }, sourceLocale: 'en',
     } }));
-    expect(html).toContain('Original · Inglês');
+    expect(html).toContain('<legend>Conteúdo</legend>');
+    expect(html).toContain('lang="en-US"');
     expect(html).not.toContain('Publicar currículo</button>');
     expect(html).not.toMatch(/<select|<option|Trocar idioma|Confirmar idioma/);
   });
@@ -47,4 +49,22 @@ describe('curriculum editor presentation', () => {
     expect(html).toContain('Resumo salvo');
     expect(html).not.toContain('Retirar publicação</button>');
   });
+});
+
+it('shows an English editor without translating the Portuguese résumé or changing its language', () => {
+  const html = renderToStaticMarkup(createElement(ResumeEditor, { initial: state, interfaceLocale: 'en' }));
+  expect(html).toContain('Professional summary');
+  expect(html).toContain('Publish résumé');
+  expect(html).toContain('lang="pt-BR"');
+  expect(html).toContain('Resumo salvo');
+  expect(html).not.toContain('Original ·');
+});
+
+it('localizes the publication timestamp without shifting its UTC day', () => {
+  const release = { revision: 2, publishedAt: '2026-12-17T00:30:00Z', withdrawnAt: null,
+    sourceLocale: 'pt' as const, canonicalOnly: true, content: { pt: content } };
+  const render = (interfaceLocale: 'pt' | 'en') =>
+    renderToStaticMarkup(createElement(ResumeEditor, { initial: { ...state, release }, interfaceLocale }));
+  expect(render('en')).toMatch(/Published on <time[^>]*>12\/17\/2026/);
+  expect(render('pt')).toMatch(/Publicado em <time[^>]*>17\/12\/2026/);
 });

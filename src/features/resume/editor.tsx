@@ -6,8 +6,9 @@ import { updateResume } from './actions';
 import { reconcileResumeWithdrawal } from './editor-state';
 import { localizedPublishSchema, resumeLimits, type LocalizedResume, type ResumeCommand } from './schema';
 import type { ResumeStudioState } from './service';
+import { interfaceLanguageTag, type InterfaceLocale } from '@/features/interface-language/locale';
+import { resumeCopy } from './studio-copy';
 
-const names = { pt: 'Português', en: 'Inglês' };
 const contentLanguages = { pt: 'pt-BR', en: 'en-US' };
 
 function TextField({ label, value, onChange, lang, maxLength = 160 }: {
@@ -17,18 +18,20 @@ function TextField({ label, value, onChange, lang, maxLength = 160 }: {
     maxLength={maxLength} lang={lang} onChange={(event) => onChange(event.target.value)} /></label>;
 }
 
-function Months({ start, end, onChange }: {
+function Months({ start, end, onChange, t }: {
+  t: ReturnType<typeof resumeCopy>;
   start?: string; end?: string; onChange: (patch: { start?: string; end?: string }) => void;
 }) {
   return <div className="studio-resume-pair">
-    <label className="studio-field">Início (AAAA-MM)<input className="studio-control" value={start ?? ''}
+    <label className="studio-field">{t("Início (AAAA-MM)")}<input className="studio-control" value={start ?? ''}
       maxLength={7} onChange={(event) => onChange({ start: event.target.value || undefined })} /></label>
-    <label className="studio-field">Fim (AAAA-MM)<input className="studio-control" value={end ?? ''}
+    <label className="studio-field">{t("Fim (AAAA-MM)")}<input className="studio-control" value={end ?? ''}
       maxLength={7} onChange={(event) => onChange({ end: event.target.value || undefined })} /></label>
   </div>;
 }
 
-function ResumeFields({ locale, value, onChange, disabled }: {
+function ResumeFields({ locale, value, onChange, disabled, t }: {
+  t: ReturnType<typeof resumeCopy>;
   locale: Locale; value: LocalizedResume; onChange: (value: LocalizedResume) => void; disabled: boolean;
 }) {
   const change = (patch: Partial<LocalizedResume>) => onChange({ ...value, ...patch });
@@ -37,69 +40,62 @@ function ResumeFields({ locale, value, onChange, disabled }: {
     change({ [key]: list });
   };
   return <fieldset disabled={disabled} className="studio-fieldset studio-edit-group studio-resume-fields">
-    <legend>Original · {names[locale]}</legend>
-    <section className="studio-edit-section"><h2>Resumo</h2>
-    <label className="studio-field">Resumo profissional<textarea className="studio-control" lang={contentLanguages[locale]}
+    <legend>{t("Conteúdo")}</legend>
+    <section className="studio-edit-section"><h2>{t("Resumo")}</h2>
+    <label className="studio-field">{t("Resumo profissional")}<textarea className="studio-control" lang={contentLanguages[locale]}
       rows={4} maxLength={1200} value={value.summary}
       onChange={(event) => change({ summary: event.target.value })} /></label>
 
     </section>
-    <section className="studio-edit-section"><h2>Experiência</h2>
+    <section className="studio-edit-section"><h2>{t("Experiência")}</h2>
     {value.experience.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
-      <legend>Experiência {index + 1}</legend>
+      <legend>{t("Experiência")} {index + 1}</legend>
       <div className="studio-resume-pair">
-        <TextField lang={contentLanguages[locale]} label="Cargo" value={entry.role} onChange={(role) => edit('experience', index, { role })} />
-        <TextField lang={contentLanguages[locale]} label="Organização" value={entry.organization} onChange={(organization) => edit('experience', index, { organization })} />
+        <TextField lang={contentLanguages[locale]} label={t("Cargo")} value={entry.role} onChange={(role) => edit('experience', index, { role })} />
+        <TextField lang={contentLanguages[locale]} label={t("Organização")} value={entry.organization} onChange={(organization) => edit('experience', index, { organization })} />
       </div>
-      <Months start={entry.start} end={entry.end} onChange={(patch) =>
+      <Months t={t} start={entry.start} end={entry.end} onChange={(patch) =>
         edit('experience', index, { ...patch, ...('start' in patch ? { start: patch.start ?? '' } : {}) })} />
-      <label className="studio-field">Destaques (um por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
+      <label className="studio-field">{t("Destaques (um por linha)")}<textarea className="studio-control" lang={contentLanguages[locale]}
         rows={3} value={entry.highlights.join('\n')}
         onChange={(event) => edit('experience', index, { highlights: event.target.value.split('\n') })} /></label>
       <button type="button" className="studio-button studio-edit-quiet" onClick={() =>
-        change({ experience: value.experience.filter((_, position) => index !== position) })}>Remover experiência {index + 1}</button>
+        change({ experience: value.experience.filter((_, position) => index !== position) })}>{t("Remover experiência")} {index + 1}</button>
     </fieldset>)}
     <button type="button" className="studio-button" disabled={value.experience.length >= resumeLimits.experience}
-      onClick={() => change({ experience: [...value.experience, { role: '', organization: '', start: '', highlights: [] }] })}>Adicionar experiência</button>
+      onClick={() => change({ experience: [...value.experience, { role: '', organization: '', start: '', highlights: [] }] })}>{t("Adicionar experiência")}</button>
 
     </section>
-    <section className="studio-edit-section"><h2>Formação</h2>
+    <section className="studio-edit-section"><h2>{t("Formação")}</h2>
     {value.education.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
-      <legend>Formação {index + 1}</legend>
+      <legend>{t("Formação")} {index + 1}</legend>
       <div className="studio-resume-pair">
-        <TextField lang={contentLanguages[locale]} label="Qualificação" value={entry.qualification} onChange={(qualification) => edit('education', index, { qualification })} />
-        <TextField lang={contentLanguages[locale]} label="Instituição" value={entry.institution} onChange={(institution) => edit('education', index, { institution })} />
+        <TextField lang={contentLanguages[locale]} label={t("Qualificação")} value={entry.qualification} onChange={(qualification) => edit('education', index, { qualification })} />
+        <TextField lang={contentLanguages[locale]} label={t("Instituição")} value={entry.institution} onChange={(institution) => edit('education', index, { institution })} />
       </div>
-      <Months start={entry.start} end={entry.end} onChange={(patch) => edit('education', index, patch)} />
+      <Months t={t} start={entry.start} end={entry.end} onChange={(patch) => edit('education', index, patch)} />
       <button type="button" className="studio-button studio-edit-quiet" onClick={() =>
-        change({ education: value.education.filter((_, position) => index !== position) })}>Remover formação {index + 1}</button>
+        change({ education: value.education.filter((_, position) => index !== position) })}>{t("Remover formação")} {index + 1}</button>
     </fieldset>)}
     <button type="button" className="studio-button" disabled={value.education.length >= resumeLimits.education}
-      onClick={() => change({ education: [...value.education, { qualification: '', institution: '' }] })}>Adicionar formação</button>
+      onClick={() => change({ education: [...value.education, { qualification: '', institution: '' }] })}>{t("Adicionar formação")}</button>
 
     </section>
-    <section className="studio-edit-section"><h2>Competências</h2>
+    <section className="studio-edit-section"><h2>{t("Competências")}</h2>
     {value.skills.map((entry, index) => <fieldset key={index} className="studio-fieldset studio-inset">
-      <legend>Grupo de competências {index + 1}</legend>
-      <TextField lang={contentLanguages[locale]} label="Nome do grupo" value={entry.label} onChange={(label) => edit('skills', index, { label })} />
-      <label className="studio-field">Competências (uma por linha)<textarea className="studio-control" lang={contentLanguages[locale]}
+      <legend>{t("Grupo de competências")} {index + 1}</legend>
+      <TextField lang={contentLanguages[locale]} label={t("Nome do grupo")} value={entry.label} onChange={(label) => edit('skills', index, { label })} />
+      <label className="studio-field">{t("Competências (uma por linha)")}<textarea className="studio-control" lang={contentLanguages[locale]}
         rows={3} value={entry.skills.join('\n')}
         onChange={(event) => edit('skills', index, { skills: event.target.value.split('\n') })} /></label>
       <button type="button" className="studio-button studio-edit-quiet" onClick={() =>
-        change({ skills: value.skills.filter((_, position) => index !== position) })}>Remover grupo {index + 1}</button>
+        change({ skills: value.skills.filter((_, position) => index !== position) })}>{t("Remover grupo")} {index + 1}</button>
     </fieldset>)}
     <button type="button" className="studio-button" disabled={value.skills.length >= resumeLimits.skills}
-      onClick={() => change({ skills: [...value.skills, { label: '', skills: [] }] })}>Adicionar grupo</button>
+      onClick={() => change({ skills: [...value.skills, { label: '', skills: [] }] })}>{t("Adicionar grupo")}</button>
     </section>
   </fieldset>;
 }
-
-const notices = {
-  save: 'Rascunho salvo.',
-  discard: 'Rascunho descartado.',
-  publish: 'Currículo publicado.',
-  withdraw: 'Currículo retirado.',
-};
 
 function cleanLines(lines: string[]) {
   return lines.map((line) => line.trim()).filter(Boolean);
@@ -119,7 +115,16 @@ function hasText(value: LocalizedResume) {
 
 type Confirmation = { action: 'discard' | 'withdraw' };
 
-export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
+export function ResumeEditor({ initial, interfaceLocale = 'pt' }: {
+  initial: ResumeStudioState; interfaceLocale?: InterfaceLocale;
+}) {
+  const t = resumeCopy(interfaceLocale);
+  const notices = {
+    save: t("Rascunho salvo."),
+    discard: t("Rascunho descartado."),
+    publish: t("Currículo publicado."),
+    withdraw: t("Currículo retirado."),
+  };
   const [state, setState] = useState(initial);
   const [draft, setDraft] = useState(initial.content);
   const [pending, startTransition] = useTransition();
@@ -141,7 +146,7 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
       const link = event.target.closest('a[href]') as HTMLAnchorElement | null;
       if (!link || link.target === '_blank' || link.href === window.location.href
         || (link.pathname === window.location.pathname && link.search === window.location.search && link.hash)) return;
-      if (!window.confirm('Sair e perder as alterações não salvas?')) { event.preventDefault(); event.stopPropagation(); }
+      if (!window.confirm(resumeCopy(interfaceLocale)("Sair e perder as alterações não salvas?"))) { event.preventDefault(); event.stopPropagation(); }
     };
     window.addEventListener('beforeunload', warn);
     document.addEventListener('click', guardNavigation, true);
@@ -149,7 +154,7 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
       window.removeEventListener('beforeunload', warn);
       document.removeEventListener('click', guardNavigation, true);
     };
-  }, [dirty]);
+  }, [dirty, interfaceLocale]);
 
   function run(command: Exclude<ResumeCommand, { action: 'status' }>) {
     setConfirmation(undefined);
@@ -165,7 +170,7 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
           setConflict(reconciled.conflict);
           if (reconciled.conflict) {
             setMessage({
-              text: 'Currículo retirado. Outra aba alterou o rascunho salvo. Copie suas alterações abaixo antes de recarregar esta página.',
+              text: t("Currículo retirado. Outra aba alterou o rascunho salvo. Copie suas alterações abaixo antes de recarregar esta página."),
               error: true, focus: true,
             });
             return;
@@ -176,7 +181,7 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
         }
         setMessage({ text: notices[command.action], error: false, focus: command.action !== 'save' });
       } catch {
-        setMessage({ text: 'Não foi possível atualizar o currículo. Tente novamente.', error: true, focus: true });
+        setMessage({ text: t("Não foi possível atualizar o currículo. Tente novamente."), error: true, focus: true });
       }
     });
   }
@@ -194,14 +199,14 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
   const blocked = pending || !!confirmation || conflict;
   const quiet = 'studio-button studio-edit-quiet';
   const confirmText = confirmation?.action === 'discard'
-    ? 'Descartar o rascunho atual? A versão publicada não muda.'
-    : 'Retirar o currículo do site? Seu rascunho não muda.';
+    ? t("Descartar o rascunho atual? A versão publicada não muda.")
+    : t("Retirar o currículo do site? Seu rascunho não muda.");
   return <div className="studio-panel studio-flow studio-edit-workspace">
     <div className="studio-edit-status">
-      {live ? <p className="studio-resume-status studio-feedback">Publicado em <time className="studio-meta" dateTime={live.publishedAt}>
-        {new Date(live.publishedAt).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}
-      </time>.</p> : <p className="studio-resume-status studio-feedback">{state.release ? 'Currículo retirado.' : 'Nenhuma versão publicada.'}</p>}
-      {dirty && <p>Há alterações ainda não salvas.</p>}
+      {live ? <p className="studio-resume-status studio-feedback">{t("Publicado em")} <time className="studio-meta" dateTime={live.publishedAt}>
+        {new Date(live.publishedAt).toLocaleDateString(interfaceLanguageTag(interfaceLocale), { timeZone: 'UTC' })}
+      </time>.</p> : <p className="studio-resume-status studio-feedback">{state.release ? t("Currículo retirado.") : t("Nenhuma versão publicada.")}</p>}
+      {dirty && <p>{t("Há alterações ainda não salvas.")}</p>}
       {message && <p className="studio-feedback" role={message.error ? 'alert' : 'status'} tabIndex={message.focus ? -1 : undefined}
         ref={focusFeedback}>{message.text}</p>}
     </div>
@@ -210,29 +215,29 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
       event.preventDefault();
       if (!blocked && needsSave) run({ action: 'save', revision: state.revision, content: cleanLocale(draft) });
     }}>
-      <ResumeFields locale={sourceLocale} value={draft} onChange={setDraft} disabled={pending || !!confirmation} />
+      <ResumeFields t={t} locale={sourceLocale} value={draft} onChange={setDraft} disabled={pending || !!confirmation} />
     </form>
     <div className="studio-edit-actions">
-      <p className="studio-feedback" id="resume-publishing">{pending ? 'Atualizando…'
-        : conflict ? 'A edição desta aba não pode mais ser salva. Copie o texto e recarregue.'
-        : dirty ? 'Salve as alterações antes de publicar.'
-        : !savedReady ? 'Preencha os campos obrigatórios do currículo para publicar.'
-        : withdrawnSame ? 'Salve um novo rascunho para publicar novamente.'
-        : canPublish ? 'A versão salva será publicada apenas no idioma original.'
-        : 'O rascunho salvo já está publicado.'}</p>
+      <p className="studio-feedback" id="resume-publishing">{pending ? t("Atualizando…")
+        : conflict ? t("A edição desta aba não pode mais ser salva. Copie o texto e recarregue.")
+        : dirty ? t("Salve as alterações antes de publicar.")
+        : !savedReady ? t("Preencha os campos obrigatórios do currículo para publicar.")
+        : withdrawnSame ? t("Salve um novo rascunho para publicar novamente.")
+        : canPublish ? t("A versão salva será publicada apenas no idioma original.")
+        : t("O rascunho salvo já está publicado.")}</p>
       {needsSave && <button type="submit" form="resume-source-editor" className="studio-button studio-button--primary"
-        id="resume-stage-action" aria-describedby="resume-publishing" disabled={blocked}>Salvar rascunho</button>}
+        id="resume-stage-action" aria-describedby="resume-publishing" disabled={blocked}>{t("Salvar rascunho")}</button>}
       {canPublish && <button type="button" className="studio-button studio-button--primary" id="resume-stage-action"
-        aria-describedby="resume-publishing" disabled={blocked} onClick={() => run({ action: 'publish', revision: state.revision })}>Publicar currículo</button>}
+        aria-describedby="resume-publishing" disabled={blocked} onClick={() => run({ action: 'publish', revision: state.revision })}>{t("Publicar currículo")}</button>}
     </div>
 
     <details className="studio-edit-details">
-      <summary>Mais opções</summary>
+      <summary>{t("Mais opções")}</summary>
       <div className="studio-actions">
         <button type="button" className={quiet + ' studio-button--danger'} disabled={blocked || (!dirty && !hasText(draft))}
-          onClick={(event) => ask({ action: 'discard' }, event.currentTarget)}>Descartar rascunho</button>
+          onClick={(event) => ask({ action: 'discard' }, event.currentTarget)}>{t("Descartar rascunho")}</button>
         {live && <button type="button" className={quiet + ' studio-button--danger'} disabled={blocked}
-          onClick={(event) => ask({ action: 'withdraw' }, event.currentTarget)}>Retirar publicação</button>}
+          onClick={(event) => ask({ action: 'withdraw' }, event.currentTarget)}>{t("Retirar publicação")}</button>}
       </div>
     </details>
     {confirmation && <div className="studio-inset studio-edit-confirmation" role="group" aria-labelledby="resume-confirmation">
@@ -241,12 +246,12 @@ export function ResumeEditor({ initial }: { initial: ResumeStudioState }) {
         <button type="button" className="studio-button" autoFocus onClick={() => {
           setConfirmation(undefined);
           window.requestAnimationFrame(() => confirmationTrigger.current?.focus());
-        }}>Cancelar</button>
+        }}>{t("Cancelar")}</button>
         <button type="button" className="studio-button studio-button--danger"
           onClick={() => {
             if (confirmation.action === 'discard') run({ action: 'discard', revision: state.revision });
             if (confirmation.action === 'withdraw' && live) run({ action: 'withdraw', revision: live.revision, publishedAt: live.publishedAt });
-          }}>{confirmation.action === 'discard' ? 'Confirmar descarte' : 'Confirmar retirada'}</button>
+          }}>{confirmation.action === 'discard' ? t("Confirmar descarte") : t("Confirmar retirada")}</button>
       </div>
     </div>}
 

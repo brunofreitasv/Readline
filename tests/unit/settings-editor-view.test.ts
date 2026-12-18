@@ -3,8 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { SettingsSectionForm } from '@/features/settings/section-form';
 import SettingsPage from '@/app/studio/settings/page';
+import { InterfaceLocaleProvider } from '@/features/interface-language/provider';
+import { InterfaceLanguageForm } from '@/features/interface-language/form';
 import { SettingsViews } from '@/features/settings/settings-views';
 import { settingsSaveSchema, type SettingsDraft } from '@/features/settings/draft-schema';
+vi.mock('@/features/interface-language/actions', () => ({ saveInterfaceLocale: vi.fn() }));
 vi.mock('@/features/distribution/actions', () => ({}));
 vi.mock('@/features/distribution/repository', () => ({ getBufferSettings: async () => null }));
 vi.mock('@/features/distribution/config', () => ({ readBufferConfig: () => null }));
@@ -44,7 +47,7 @@ describe('settings editor presentation', () => {
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*>Salvar e publicar<\/button>/);
     expect(html).not.toContain('Idioma do texto');
     expect(html).not.toContain('<select');
-    expect(html).toContain('Idioma do original: português');
+    expect(html).not.toContain('Idioma do original');
     expect(html).toContain('lang="pt-BR"');
     expect(html).toContain('Novo perfil');
     expect(html).not.toContain('Old text');
@@ -69,4 +72,21 @@ describe('settings editor presentation', () => {
     expect(html).not.toMatch(/Histórico somente para consulta|Registro legado|Textos publicados antes da versão única|Old public/);
     expect(mocks.getSettingsRecovery).not.toHaveBeenCalled();
   });
+});
+
+it('localizes the settings controls in English while preserving Portuguese user content', () => {
+  const settings = createElement(SettingsViews, {
+    profile: createElement(SettingsSectionForm, { initial }),
+    identity: null, usage: null, distribution: null,
+    language: createElement(InterfaceLanguageForm, { saved: 'en' }),
+  });
+  const context = { locale: 'en' as const, children: settings };
+  const html = renderToStaticMarkup(createElement(InterfaceLocaleProvider, context));
+  expect(html).toContain('Public profile');
+  expect(html).toContain('Interface language');
+  expect(html).toContain('Save and publish');
+  expect(html).toContain('Save language');
+  expect(html).toContain('<option value="en" lang="en-US" selected="">English</option>');
+  expect(html).toContain('Novo perfil');
+  expect(html).toContain('lang="pt-BR"');
 });

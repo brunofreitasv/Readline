@@ -11,7 +11,7 @@ const html = async (path) => {
   const response = await get(path);
   assert.equal(response.status, 200, path);
   const body = await response.text();
-  assert.doesNotMatch(body, /Private exact published Markdown|Retired private CV candidate|hreflang=/i);
+  assert.doesNotMatch(body, /Private exact published Markdown|Retired private CV candidate|Active private CV draft|hreflang=/i);
   return body;
 };
 const cv = (summary) => ({ summary, experience: [], education: [], skills: [] });

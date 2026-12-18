@@ -227,15 +227,15 @@ export async function startMockAuth({
         }
       }
       const realEditorialEndpoint = editorialDb && (
-        (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release'].includes(path)) ||
-        (method === 'POST' && ['/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
+        (method === 'GET' && ['/rest/v1/site_settings', '/rest/v1/resume_release', '/rest/v1/site_interface_language'].includes(path)) ||
+        (method === 'POST' && ['/rest/v1/rpc/set_site_interface_locale', '/rest/v1/rpc/read_settings_section_v4', '/rest/v1/rpc/read_settings_recovery_v4',
           '/rest/v1/rpc/save_settings_section_v4', '/rest/v1/rpc/read_settings_section_v5', '/rest/v1/rpc/save_settings_section_v5', '/rest/v1/rpc/change_resume_v4'].includes(path))
       );
       if (realEditorialEndpoint) {
         try {
           const args = method === 'POST' ? await readBody(request) : undefined;
           const result = await editorialEndpoint(editorialDb, role, method, path, args);
-          record(path.includes('/save_settings_') || (path.endsWith('/change_resume_v4') && args.p_action !== 'status') ? 'write' : 'read');
+          record(path.includes('/save_settings_') || path.endsWith('/set_site_interface_locale') || (path.endsWith('/change_resume_v4') && args.p_action !== 'status') ? 'write' : 'read');
           return json(response, 200, result);
         } catch (error) {
           return json(response, error.code === '42501' ? 403 : 400, { code: error.code, message: error.message });
@@ -274,7 +274,7 @@ export async function startMockAuth({
       if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v4'
         && (await readBody(request)).p_action === 'status') {
         record('read');
-        return json(response, 200, { content: resumeLocale, legacyDrafts: null,
+        return json(response, 200, { content: { ...resumeLocale, summary: 'Active private CV draft' }, legacyDrafts: null,
           revision: 0, release: null, sourceLocale: 'en', history: [] });
       }
       if (method === 'POST' && role === 'owner' && ['/rest/v1/rpc/read_settings_section_v4','/rest/v1/rpc/read_settings_section_v5'].includes(path)) {

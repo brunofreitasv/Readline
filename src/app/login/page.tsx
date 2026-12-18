@@ -2,9 +2,13 @@ import { ThemeToggle } from '@/features/editorial/theme-toggle';
 import { ReadlineWordmark } from '@/features/editorial/wordmark';
 import { createClient } from '@/lib/supabase/server';
 import Link from 'next/link';
+import { getInterfaceLocale } from '@/features/interface-language/service';
+import { studioCopy } from '@/features/interface-language/studio-copy';
+import { getPublicSiteProfile } from '@/features/settings/service';
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  const { error } = await searchParams;
+  const [{ error }, locale, { site_title }] = await Promise.all([searchParams, getInterfaceLocale(), getPublicSiteProfile()]);
+  const copy = studioCopy[locale];
   async function signIn() {
     'use server';
     const client = await createClient();
@@ -15,20 +19,20 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     redirect(data.url);
   }
   return <div className="studio-surface login-surface">
-    <a className="studio-skip" href="#login-content">Pular para o conteúdo</a>
+    <a className="studio-skip" href="#login-content">{copy.skip}</a>
     <div className="login-panel">
       <header className="login-panel-header">
-        <ReadlineWordmark href="/pt" />
-        <ThemeToggle locale="pt" />
+        <ReadlineWordmark href="/pt" title={site_title} />
+        <ThemeToggle locale={locale} />
       </header>
       <main className="login-content" id="login-content" tabIndex={-1}>
-        <h1>Acesso privado</h1>
+        <h1>{copy.signInTitle}</h1>
         {error === 'logout' ? <p className="login-alert" role="alert">
-          Não foi possível confirmar o encerramento da sessão. Volte ao estúdio e tente novamente.{' '}
-          <Link href="/studio">Ir para o estúdio</Link>
-        </p> : error && <p className="login-alert" role="alert">A conta não está autorizada.</p>}
+          {copy.logoutFailed}{' '}
+          <Link href="/studio">{copy.studioLink}</Link>
+        </p> : error && <p className="login-alert" role="alert">{copy.notAuthorized}</p>}
         <form action={signIn}>
-          <button className="studio-button studio-button--primary" type="submit">Entrar com Google</button>
+          <button className="studio-button studio-button--primary" type="submit">{copy.signIn}</button>
         </form>
       </main>
     </div>

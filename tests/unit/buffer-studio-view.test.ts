@@ -1,6 +1,7 @@
-import { createElement } from 'react';
+import { createElement, type ComponentProps, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
+import { InterfaceLocaleProvider } from '@/features/interface-language/provider';
 import { BufferSettingsPanel } from '@/features/distribution/settings-panel';
 import { ArticleDistributionStatus } from '@/features/distribution/article-panel';
 import type { ArticleDistribution, DistributionDestination, DistributionSettings } from '@/features/distribution/types';
@@ -93,4 +94,32 @@ it('offers retry only with current authoritative eligibility and matching server
   expect(article([{ ...failedEvent, canRetryPreview: true }])).toContain('Tentar gerar prévia novamente');
   expect(article([{ ...failedEvent, canRetryPreview: true, current: false }])).not.toContain('Tentar gerar prévia novamente');
   expect(article([{ ...failedEvent, canRetryPreview: true }], true, 'live')).not.toContain('Tentar gerar prévia novamente');
+});
+
+function renderEnglish(element: ReactElement) {
+  const properties = { locale: 'en' } as ComponentProps<typeof InterfaceLocaleProvider>;
+  return renderToStaticMarkup(createElement(InterfaceLocaleProvider, properties, element));
+}
+
+it('shows English distribution controls but preserves the exact preview text', () => {
+  const panel = renderEnglish(createElement(BufferSettingsPanel, {
+    initial: { observedAt: Date.parse(now), configured: true, runtimeMode: 'draft', settings },
+  }));
+  expect(panel).toContain('Buffer distribution');
+  expect(panel).toContain('Verify connection');
+  const articleHtml = renderEnglish(createElement(ArticleDistributionStatus, {
+    distribution: { articleId: 'article', events: [event] }, published: true, onApprove: () => {}, approving: null,
+  }));
+  expect(articleHtml).toContain('Approve this preview');
+  expect(articleHtml).toContain(destination.previewText);
+  expect(articleHtml).toContain('Pessoal');
+});
+
+it('keeps the unclear external outcome warning visible in English', () => {
+  const events = [{ ...event, destinations: [{ ...destination, status: 'uncertain' as const }] }];
+  const html = renderEnglish(createElement(ArticleDistributionStatus, {
+    distribution: { articleId: 'article', events }, published: true, onApprove: () => {}, approving: null,
+  }));
+  expect(html).toContain('Uncertain outcome. Check Buffer before publishing again.');
+  expect(html).not.toContain('Approve this preview');
 });

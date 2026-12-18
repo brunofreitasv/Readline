@@ -252,7 +252,9 @@ test.describe('owner Studio shell', () => {
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       }
     }
-    await expect(page.getByRole('group', { name: 'Original · Inglês' })).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Conteúdo', exact: true })).toHaveCount(1);
+    await expect(summary).toHaveAttribute('lang', 'en-US');
+    await expect(page.getByText(/Original · Inglês/)).toHaveCount(0);
     await expect(page.getByRole('tab')).toHaveCount(0);
     await expect(page.getByRole('combobox')).toHaveCount(0);
 

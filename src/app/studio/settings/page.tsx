@@ -10,23 +10,30 @@ import { BufferSettingsPanel } from '@/features/distribution/settings-panel';
 import { bufferSettingsView } from '@/features/distribution/settings-view-model';
 import { getBufferSettings } from '@/features/distribution/repository';
 
-const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
+import { readInterfaceLocale } from '@/features/interface-language/service';
+import { interfaceLanguageTag } from '@/features/interface-language/locale';
+import { InterfaceLanguageForm } from '@/features/interface-language/form';
+import { settingsCopy } from '@/features/settings/interface-copy';
 
 export default async function SettingsPage() {
   const owner = await requireOwner();
-  const [profile, identity, monthlyUsage, distribution] = await Promise.all([
+  const [profile, identity, monthlyUsage, distribution, language] = await Promise.all([
     getSettingsDraft('profile'), getSettingsDraft('identity'), getMonthlyUsage(),
-    getBufferSettings(owner).catch(() => null),
+    getBufferSettings(owner).catch(() => null), readInterfaceLocale(),
   ]);
+  const locale = language ?? 'pt';
+  const copy = settingsCopy[locale];
+  const usd = new Intl.NumberFormat(interfaceLanguageTag(locale), { style: 'currency', currency: 'USD', maximumFractionDigits: 4 });
   const config = readAiConfig();
   const buffer = bufferSettingsView(distribution);
   return <main className="studio-main studio-flow studio-edit-workspace" id="studio-content" tabIndex={-1}>
-    <div className="studio-edit-heading"><h1>Configurações</h1><p>Gerencie seu perfil, identidade, consumo de IA e distribuição.</p></div>
+    <div className="studio-edit-heading"><h1>{copy.title}</h1><p>{copy.description}</p></div>
     <SettingsViews profile={<ProfileForm draft={profile} />}
-      identity={<SiteIdentityForm draft={identity} />} usage={<section className="studio-panel" aria-labelledby="settings-ai">
-      <h2 id="settings-ai">Consumo de IA</h2>
-      <p>Este mês, em UTC, incluindo reservas pendentes: {usd.format(monthlyUsage / 1_000_000)}.</p>
-      <p className="studio-meta">{config ? `${config.model} · limite estimado ${usd.format(Number(config.monthly) / 1_000_000)}` : 'IA desativada'}</p>
+      identity={<SiteIdentityForm draft={identity} />} language={<InterfaceLanguageForm saved={language} />}
+      usage={<section className="studio-panel" aria-labelledby="settings-ai">
+      <h2 id="settings-ai">{copy.usage}</h2>
+      <p>{copy.month(usd.format(monthlyUsage / 1_000_000))}</p>
+      <p className="studio-meta">{config ? `${config.model} · ${copy.budget(usd.format(Number(config.monthly) / 1_000_000))}` : copy.disabled}</p>
     </section>} distribution={<BufferSettingsPanel initial={buffer} />} />
   </main>;
 }

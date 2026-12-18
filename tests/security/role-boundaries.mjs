@@ -33,6 +33,7 @@ export async function checkRoleBoundaries(app, ownerJar) {
     ['/studio/settings', 'src/features/settings/draft-actions.ts', 'saveSettingsSection',
       [{ section: 'profile', revision: 0, locale: 'pt', localized: { title: 'Dados sintéticos', bio: '' },
         shared: { github_url: '', linkedin_url: '' } }]],
+    ['/studio/settings', 'src/features/interface-language/actions.ts', 'saveInterfaceLocale', ['pt', 'en']],
     ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume', [{ action: 'publish', revision: 0 }]],
     ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume',
       [{ action: 'withdraw', revision: 0, publishedAt: '2026-01-01T00:00:00.000001Z' }]],
@@ -55,8 +56,11 @@ export async function checkRoleBoundaries(app, ownerJar) {
       assert.equal((body.match(/<textarea\b/g) ?? []).length, 1, 'only the original Markdown editor is rendered');
     }
     if (path === '/studio/resume') {
-      assert.match(body, /Retired private CV candidate/);
-      assert.match(body, /Original · (?:<!-- -->)?Inglês/);
+      assert.match(body, /Active private CV draft/);
+      assert.doesNotMatch(body, /Retired private CV candidate/);
+      assert.match(body, /<legend>Conteúdo<\/legend>/);
+      assert.match(body, /<textarea\b[^>]*lang="en-US"/);
+      assert.doesNotMatch(body, /Original · (?:<!-- -->)?Inglês/);
       assert.doesNotMatch(body, /Preparar publicação|Tradução e revisão/);
       assert.equal((body.match(/<textarea\b/g) ?? []).length, 1);
     }
@@ -106,8 +110,9 @@ export async function checkRoleBoundaries(app, ownerJar) {
     }
 
     const events = app.fixture.events().slice(before);
-    assert.ok(events.every(({ path }) => !path.startsWith('/rest/v1/') || path === '/rest/v1/owners'),
-      label + ' must not reach editorial data or mutation endpoints');
+    assert.ok(events.every(({ method, path }) => !path.startsWith('/rest/v1/') || path === '/rest/v1/owners'
+      || (method === 'GET' && ['/rest/v1/site_interface_language', '/rest/v1/site_settings'].includes(path))),
+      label + ' must not reach editorial data or mutation endpoints: ' + JSON.stringify(events));
     if (label !== 'anonymous') {
       const identity = label === 'non-owner' ? 'other' : 'anonymous';
       assert.ok(events.some((event) => event.operation === 'user' && event.identity === identity),

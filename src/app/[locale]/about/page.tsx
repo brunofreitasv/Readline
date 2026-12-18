@@ -1,3 +1,5 @@
+import { getInterfaceLocale } from '@/features/interface-language/service';
+import { publicCopy } from '@/features/blog/interface-copy';
 import { languageTag, sectionMetadata } from '@/features/blog/metadata';
 import { aboutOriginal } from '@/features/blog/section-language';
 import { PublicShell, SectionIntro, SocialLinks } from '@/features/blog/public-shell';
@@ -12,17 +14,16 @@ export async function generateMetadata({ params }: PublicSectionProps) {
 
 export default async function About({ params, searchParams }: PublicSectionProps) {
   requireCanonicalSection((await params).locale, 'about', await searchParams);
-  const profile = await getPublicSiteProfile();
+  const [profile, locale] = await Promise.all([getPublicSiteProfile(), getInterfaceLocale()]);
   const original = aboutOriginal(profile);
   const lang = languageTag(original.locale);
-  return <PublicShell section="about">
+  return <PublicShell section="about" locale={locale}>
     <div className="portfolio-reading">
-      <SectionIntro section="about" />
+      <SectionIntro section="about" locale={locale} />
       <h2 lang={lang}>{original.title}</h2>
-      <p className="profile-bio" lang={lang}>{original.bio.trim() ? original.bio : (original.locale === 'pt'
-        ? 'Ensaios e notas sobre software, inteligência artificial e o trabalho de criar.'
-        : 'Essays and notes on software, AI, and the work of building.')}</p>
-      <SocialLinks profile={profile} />
+      {original.bio.trim() ? <p className="profile-bio" lang={lang}>{original.bio}</p>
+        : <p className="profile-bio">{publicCopy[locale].aboutPlaceholder}</p>}
+      <SocialLinks profile={profile} locale={locale} />
     </div>
   </PublicShell>;
 }

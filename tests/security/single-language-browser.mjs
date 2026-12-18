@@ -106,7 +106,9 @@ await runWithFixtureApp(async (app) => {
     const cv = page.getByRole('textbox', { name: 'Resumo profissional' });
     await expect(cv).toHaveValue('Original English CV');
     await expect(page.getByRole('combobox')).toHaveCount(0);
-    await expect(page.getByRole('group', { name: 'Original · Inglês' })).toHaveCount(1);
+    await expect(page.getByRole('group', { name: 'Conteúdo', exact: true })).toHaveCount(1);
+    await expect(cv).toHaveAttribute('lang', 'en-US');
+    await expect(page.getByText(/Original · Inglês/)).toHaveCount(0);
     const summary = 'One canonical English résumé.';
     await cv.fill(summary);
     await page.getByRole('button', { name: 'Salvar rascunho' }).click();

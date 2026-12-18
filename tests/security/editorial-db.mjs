@@ -73,6 +73,9 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
 }
 
 export async function editorialEndpoint(db, role, method, path, args) {
+  if (method === 'GET' && path === '/rest/v1/site_interface_language') {
+    return db.query(role, 'select locale from public.site_interface_language where singleton');
+  }
   if (method === 'GET' && path === '/rest/v1/site_settings') {
     return db.query(role, 'select * from public.site_settings where singleton');
   }
@@ -81,6 +84,8 @@ export async function editorialEndpoint(db, role, method, path, args) {
   }
   if (method !== 'POST') return undefined;
   const contracts = {
+    '/rest/v1/rpc/set_site_interface_locale': ['select public.set_site_interface_locale($1,$2) as value',
+      [args?.p_expected, args?.p_locale]],
     '/rest/v1/rpc/read_settings_section_v5': ['select public.read_settings_section_v5($1) as value', [args?.p_section]],
     '/rest/v1/rpc/save_settings_section_v5': ['select public.save_settings_section_v5($1,$2,$3,$4) as value',
       [args?.p_section, args?.p_expected_revision, args?.p_content, args?.p_shared]],

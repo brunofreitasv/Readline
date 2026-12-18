@@ -1,3 +1,5 @@
+import { getInterfaceLocale } from '@/features/interface-language/service';
+import { publicCopy } from '@/features/blog/interface-copy';
 import { languageTag, sectionMetadata } from '@/features/blog/metadata';
 import { PublicShell, SectionIntro } from '@/features/blog/public-shell';
 import { resumeOriginal } from '@/features/blog/section-language';
@@ -14,12 +16,13 @@ export async function generateMetadata({ params }: PublicSectionProps) {
 
 export default async function Resume({ params, searchParams }: PublicSectionProps) {
   requireCanonicalSection((await params).locale, 'resume', await searchParams);
-  const original = resumeOriginal(await getPublicResumeRelease());
-  return <PublicShell section="resume">
+  const [release, locale] = await Promise.all([getPublicResumeRelease(), getInterfaceLocale()]);
+  const original = resumeOriginal(release);
+  return <PublicShell section="resume" locale={locale}>
     <div className="portfolio-reading">
-      <SectionIntro section="resume" />
-      {original ? <div lang={languageTag(original.locale)}><ResumeContent content={original.content} locale={original.locale} /></div>
-        : <p className="portfolio-muted">O currículo ainda não está disponível.</p>}
+      <SectionIntro section="resume" locale={locale} />
+      {original ? <div lang={languageTag(original.locale)}><ResumeContent content={original.content} locale={original.locale} interfaceLocale={locale} /></div>
+        : <p className="portfolio-muted">{publicCopy[locale].resume.unavailable}</p>}
     </div>
   </PublicShell>;
 }

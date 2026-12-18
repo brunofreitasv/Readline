@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { getInterfaceLocale } from '@/features/interface-language/service';
+import { publicCopy } from '@/features/blog/interface-copy';
 import { permanentRedirect, redirect } from 'next/navigation';
 import { getPublicSiteProfile } from '@/features/settings/service';
 import { legacyArchiveHref } from '@/features/blog/archive-params';
@@ -12,14 +14,6 @@ import { requireCanonicalSection, type PublicSectionProps } from '@/features/blo
 import type { Locale } from '@/features/articles/types';
 export const dynamic = 'force-dynamic';
 
-const labels = {
-  eyebrow: 'Engenharia de software / Inteligência artificial',
-  description: 'Como os sistemas inteligentes estão mudando a maneira de criar software.',
-  featured: 'Ensaio em destaque', read: 'Ler ensaio', duration: 'min de leitura',
-  latest: 'Publicações recentes', all: 'Todos os artigos',
-  failed: 'Artigos temporariamente indisponíveis.', empty: 'Ainda não há artigos publicados.',
-} as const;
-
 function featuredExcerpt(summary: string, locale: Locale) {
   const [first] = new Intl.Segmenter(locale, { granularity: 'sentence' }).segment(summary);
   const sentence = first?.segment.trim() ?? '';
@@ -31,7 +25,7 @@ function featuredExcerpt(summary: string, locale: Locale) {
 }
 
 export async function generateMetadata({ params }: PublicSectionProps) {
-  return (await params).locale === 'pt' ? { ...(await sectionMetadata('home')), description: labels.description } : {};
+  return (await params).locale === 'pt' ? sectionMetadata('home') : {};
 }
 
 export default async function Home({ params, searchParams }: PublicSectionProps) {
@@ -44,10 +38,12 @@ export default async function Home({ params, searchParams }: PublicSectionProps)
   }
   requireCanonicalSection(locale, 'home', { ...rest, tag });
 
-  const [profile, posts] = await Promise.all([
+  const [profile, posts, uiLocale] = await Promise.all([
     getPublicSiteProfile(),
     readBlogArchive('blog', { query: '', tag: '', page: 1 }, { limit: 5 }),
+    getInterfaceLocale(),
   ]);
+  const labels = publicCopy[uiLocale].home;
   const slogan = homepageOriginal(profile);
   const items = posts.ok ? posts.items : [];
   const candidate = items[0];
@@ -57,19 +53,19 @@ export default async function Home({ params, searchParams }: PublicSectionProps)
   const latest = featured ? items.slice(1) : items.slice(0, 4);
   const readingMinutes = essay ? Math.max(1, Math.ceil((essay.body.match(/[\p{L}\p{N}]+/gu)?.length ?? 0) / 220)) : 0;
 
-  return <PublicShell section="home">
+  return <PublicShell section="home" locale={uiLocale}>
     <section className="portfolio-hero">
       <p className="portfolio-label">{labels.eyebrow}</p>
       <h1 lang={languageTag(slogan.locale)}>{slogan.slogan}</h1>
       <p className="portfolio-hero-description">{labels.description}</p>
-      <SocialLinks profile={profile} includeRss />
+      <SocialLinks profile={profile} includeRss locale={uiLocale} />
     </section>
     {featured && <article className="portfolio-feature" aria-labelledby="featured-title">
       <p className="portfolio-label">{labels.featured}</p>
       <h2 id="featured-title" lang={languageTag(featured.locale)}>{featured.title}</h2>
       {description && <p className="portfolio-feature-summary" lang={languageTag(featured.locale)}>{description}</p>}
       <div className="portfolio-feature-meta">
-        <PublicationDate item={featured} />
+        <PublicationDate item={featured} locale={uiLocale} />
         <span aria-hidden="true">·</span>
         <span>{readingMinutes} {labels.duration}</span>
       </div>
@@ -85,7 +81,7 @@ export default async function Home({ params, searchParams }: PublicSectionProps)
         </Link>
       </div>
       {!posts.ok ? <p className="portfolio-muted">{labels.failed}</p>
-        : latest.length ? <ArchiveRows items={latest} />
+        : latest.length ? <ArchiveRows items={latest} locale={uiLocale} />
           : !featured && <p className="portfolio-muted">{labels.empty}</p>}
     </section>
   </PublicShell>;

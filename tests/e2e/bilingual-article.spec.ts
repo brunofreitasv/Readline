@@ -28,7 +28,8 @@ for (const locale of ['pt', 'en'] as const) {
       await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
       articleId = page.url().split('/').pop()!;
       await expect(language).toHaveCount(0);
-      await expect(page.getByText(`Idioma original: ${locale === 'pt' ? 'Português' : 'Inglês'}`)).toBeVisible();
+      await expect(page.getByText(/Idioma original:/)).toHaveCount(0);
+      await expect(markdown).toHaveAttribute('lang', locale);
       await expect(markdown).toHaveCount(1);
       await expect(page.getByRole('button', { name: /Preparar publicação|Confirmar revisão das duas versões|Usar este idioma como original/ })).toHaveCount(0);
       expect((await page.request.get(publicPath + slug)).status()).toBe(404);

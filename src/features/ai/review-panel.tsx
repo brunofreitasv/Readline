@@ -1,6 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useInterfaceLocale } from '@/features/interface-language/provider';
+import { interfaceLanguageTag } from '@/features/interface-language/locale';
+import { copy } from './review-copy';
 import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
@@ -18,32 +21,27 @@ type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
 type Snapshot = { state: ReviewState; publication: PublicationPreview } | 'loading' | 'error';
 
-const phaseLabels = { disabled: 'IA não configurada', unavailable: 'Busca de fontes indisponível',
-  not_started: 'Não solicitada', pending: 'Em andamento', completed: 'Concluída', failed: 'Não concluída: falha na revisão',
-  cancelled: 'Cancelada' };
-const categories = { clarity: 'Clareza', structure: 'Estrutura', grammar: 'Gramática', repetition: 'Repetição', argument: 'Argumento' };
-const outcomes = { supported: 'Trechos dão suporte', challenged: 'Trechos contradizem', mixed: 'Evidência mista ou com ressalvas',
-  insufficient: 'Evidência insuficiente', suggestion: 'Sugestão' };
-const relations = { supports: 'Apoio', challenges: 'Contraponto', qualifies: 'Ressalva' };
-
 function EvidenceList({ finding }: { finding: Finding }) {
+  const interfaceLocale = useInterfaceLocale();
+  const labels = copy[interfaceLocale];
   return finding.evidence.length > 0 && <ul className="studio-sources">{finding.evidence.map((source) => {
     const url = safeEvidenceUrl(source.url);
     return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-      <p className="studio-meta">{source.provenance === 'tavily_snippet' ? 'Trecho retornado pelo Tavily; página integral não verificada' : 'Fonte registrada no histórico'}
-        {' · '}<time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString('pt-BR')}</time>
-        {source.relation && ' · ' + relations[source.relation]}</p>
+      <p className="studio-meta">{source.provenance === 'tavily_snippet' ? labels.snippet : labels.historicalSource}
+        {' · '}<time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString(interfaceLanguageTag(interfaceLocale), { timeZone: 'UTC' })}</time>
+        {source.relation && ' · ' + labels[source.relation]}</p>
       {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
     </li>;
   })}</ul>;
 }
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange }: Props) {
+  const labels = copy[useInterfaceLocale()];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const state = typeof snapshot === 'object' ? snapshot.state : null;
   const publication = typeof snapshot === 'object' ? snapshot.publication : null;
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDiff, setShowDiff] = useState(false);
@@ -105,12 +103,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       await refresh();
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
-      setMessage(code === 'REVISION_RELOAD_FAILED' ? 'A revisão pode ter sido salva. Atualize a página para conferir.'
-        : code === 'INVALID_REVIEW_OPTIONS' ? 'Informe até três fontes, uma por linha: termo público ou link HTTPS sem parâmetros.'
-        : code === 'REVIEW_SEARCH_DISABLED' ? 'A busca de fontes não está configurada.'
-        : code === 'REVIEW_ACTIVE' ? 'Já existe uma revisão em andamento com outras opções. Aguarde ou cancele antes de tentar novamente.'
-        : code === 'STALE' || code === 'INVALID_SELECTION' ? 'O rascunho ou a revisão mudou. Confira a revisão atual antes de tentar novamente. Seu texto não foi substituído.'
-        : 'Não foi possível concluir a ação.');
+      setMessage(code === 'REVISION_RELOAD_FAILED' ? 'reloadFailed'
+        : code === 'INVALID_REVIEW_OPTIONS' ? 'invalidOptions'
+        : code === 'REVIEW_SEARCH_DISABLED' ? 'searchDisabled'
+        : code === 'REVIEW_ACTIVE' ? 'reviewActive'
+        : code === 'STALE' || code === 'INVALID_SELECTION' ? 'conflict'
+        : 'actionFailed');
       await refresh();
     } finally {
       setBusy(false);
@@ -120,16 +118,16 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   async function copyCorrection(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-      setMessage('Sugestão copiada. O rascunho não foi alterado.');
-    } catch { setMessage('Não foi possível copiar. Você pode selecionar o texto manualmente.'); }
+      setMessage('copied');
+    } catch { setMessage('copyFailed'); }
   }
 
   function correction(finding: Finding) {
     const text = finding.suggestion;
     if (!text || !finding.evidence.length || (finding.outcome !== 'challenged' && finding.outcome !== 'mixed')) return null;
     return <div className="studio-inset">
-      <p>Sugestão de correção para revisar:</p><blockquote>{text}</blockquote>
-      <button type="button" className="studio-button" onClick={() => void copyCorrection(text)}>Copiar sugestão</button>
+      <p>{labels.correction}</p><blockquote lang={revision.locale}>{text}</blockquote>
+      <button type="button" className="studio-button" onClick={() => void copyCorrection(text)}>{labels.copyCorrection}</button>
     </div>;
   }
 
@@ -149,19 +147,19 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
   return <>
     <section className="studio-panel" aria-labelledby="review-heading">
-      <h2 id="review-heading">Revisar artigo</h2>
-      <p className="studio-meta">Opcional. A revisão se refere ao rascunho salvo e não altera o texto automaticamente.</p>
+      <h2 id="review-heading">{labels.heading}</h2>
+      <p className="studio-meta">{labels.intro}</p>
       {state?.searchEnabled && <details className="studio-inset">
-        <summary>Opções de checagem factual</summary>
-        <p className="studio-meta">Até três fontes opcionais, uma por linha: termo de pesquisa público ou link HTTPS sem parâmetros. Esses dados podem ser enviados ao Gemini e ao Tavily. Não inclua informações privadas.</p>
-        <label>Fontes para a próxima checagem
+        <summary>{labels.factualOptions}</summary>
+        <p className="studio-meta">{labels.sourceHelp}</p>
+        <label>{labels.sources}
           <textarea value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
             disabled={busy || active || editorBusy || refreshing} />
         </label>
         <label className="studio-check">
           <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
             disabled={busy || active || editorBusy || refreshing} />
-          <span>Rechecar também fatos já avaliados</span>
+          <span>{labels.recheck}</span>
         </label>
       </details>}
       <div className="studio-actions">
@@ -173,23 +171,23 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
             setShowDiff(false);
             setSourceHints('');
             setRecheck(false);
-          })}>Solicitar revisão</button>
+          })}>{labels.request}</button>
         {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
-          onClick={() => void perform(() => cancelReviewAction(activeJobId))}>Cancelar revisão</button>}
+          onClick={() => void perform(() => cancelReviewAction(activeJobId))}>{labels.cancel}</button>}
       </div>
-      {active && <p className="studio-feedback" role="status">Aguarde ou cancele a revisão para poder publicar.</p>}
-      {message && <p className="studio-feedback" role="status">{message}</p>}
+      {active && <p className="studio-feedback" role="status">{labels.ongoing}</p>}
+      {message && <p className="studio-feedback" role="status">{labels[message]}</p>}
 
       <div className="studio-stack studio-panel-divider">
-        <h3>Revisão editorial</h3>
-        <p className="studio-meta" role="status">{state ? phaseLabels[state.editorialStatus] : 'Estado da revisão não disponível'}
-          {state?.editorialStatus === 'completed' && !editorial.length ? ' · Nenhuma sugestão nesta revisão' : ''}</p>
+        <h3>{labels.editorialReview}</h3>
+        <p className="studio-meta" role="status">{state ? labels[state.editorialStatus] : labels.reviewUnavailable}
+          {state?.editorialStatus === 'completed' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
         {editorial.length > 0 && <ol className="studio-findings">{editorial.map(finding => <li key={finding.id}>
-          <p>{finding.editorialCategory ? categories[finding.editorialCategory] : 'Sugestão'}</p>
-          <blockquote>{finding.quote}</blockquote>
-          <p>{finding.explanation}</p>
-          <p>{finding.suggestion === '' ? 'Sugestão: remover o trecho.' : 'Sugestão: ' + finding.suggestion}</p>
-          {finding.decision === 'accepted' ? <p className="studio-meta">Aplicada</p>
+          <p>{finding.editorialCategory ? labels[finding.editorialCategory] : labels.suggestion}</p>
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote>
+          <p lang={revision.locale}>{finding.explanation}</p>
+          <p>{finding.suggestion === '' ? labels.removeSuggestion : <>{labels.suggestion}: <span lang={revision.locale}>{finding.suggestion}</span></>}</p>
+          {finding.decision === 'accepted' ? <p className="studio-meta">{labels.applied}</p>
             : finding.decision === null && <label className="studio-check">
               <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active || refreshing}
                 onChange={(event) => {
@@ -200,65 +198,65 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
                     return next;
                   });
                   setShowDiff(false);
-                }} /> <span>Selecionar: {finding.quote}</span>
+                }} /> <span>{labels.select} <span lang={revision.locale}>{finding.quote}</span></span>
             </label>}
         </li>)}</ol>}
         {edits.length > 0 && <button type="button" className="studio-button" disabled={editorBusy || busy || active || refreshing}
-          aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>Prévia das alterações ({edits.length})</button>}
+          aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>{labels.previewChanges} ({edits.length})</button>}
         {showDiff && edits.length > 0 && <div className="studio-inset studio-review-diff" id="review-diff">
-          <h4>Prévia das alterações selecionadas</h4>
-          {invalidPreview ? <p role="status">Esses trechos não podem ser aplicados juntos. Ajuste a seleção.</p>
+          <h4>{labels.previewSelection}</h4>
+          {invalidPreview ? <p role="status">{labels.invalidSelection}</p>
             : <><ol className="studio-findings">{edits.map(edit => <li key={edit.id}>
-              <p>Antes:</p><pre className="studio-plain-preview"><del>{edit.quote}</del></pre>
-              <p>Depois:</p><pre className="studio-plain-preview">{edit.suggestion === '' ? 'Trecho removido' : <ins>{edit.suggestion}</ins>}</pre>
+              <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{edit.quote}</del></pre>
+              <p>{labels.after}</p><pre className="studio-plain-preview">{edit.suggestion === '' ? labels.removed : <ins lang={revision.locale}>{edit.suggestion}</ins>}</pre>
             </li>)}</ol>
             <button className="studio-button studio-button--primary" type="button" disabled={editorBusy || busy || active || refreshing}
-              onClick={() => void apply()}>Aplicar e salvar nova revisão</button></>}
+              onClick={() => void apply()}>{labels.apply}</button></>}
         </div>}
       </div>
 
       <div className="studio-stack studio-panel-divider">
-        <h3>Checagem factual</h3>
-        <p className="studio-meta" role="status">{!state ? 'Estado da checagem não disponível'
-          : state.factualStatus !== 'completed' ? phaseLabels[state.factualStatus]
-          : !factual.length && !prior.length ? 'Checagem concluída · Nenhuma afirmação verificável identificada'
-          : 'Checagem concluída · Não equivale à verificação integral do artigo'}</p>
+        <h3>{labels.factCheck}</h3>
+        <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
+          : state.factualStatus !== 'completed' ? labels[state.factualStatus]
+          : !factual.length && !prior.length ? labels.noClaims
+          : labels.limitedCoverage}</p>
         {factual.length > 0 && <ol className="studio-findings">{factual.map(finding => <li key={finding.id}>
-          <p>{finding.outcome ? outcomes[finding.outcome] : 'Resultado inconclusivo'}</p>
-          <blockquote>{finding.quote}</blockquote>
-          <p>{finding.explanation}</p>
+          <p>{finding.outcome ? labels[finding.outcome] : labels.inconclusive}</p>
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote>
+          <p lang={revision.locale}>{finding.explanation}</p>
           <EvidenceList finding={finding} />
           {correction(finding)}
         </li>)}</ol>}
         {prior.length > 0 && <details className="studio-inset" open={prior.some(f => f.outcome !== 'supported') || undefined}>
-          <summary>Resultados de checagens anteriores ({prior.length})</summary>
-          <p className="studio-meta">Não foram verificados novamente nesta revisão. Se o contexto mudou, releia antes de publicar.</p>
+          <summary>{labels.priorResults} ({prior.length})</summary>
+          <p className="studio-meta">{labels.priorNotice}</p>
           <ol className="studio-findings">{prior.map(finding => <li key={finding.id}>
-            <p>{outcomes[finding.outcome]}{finding.contextChanged && ' · Contexto alterado'}</p>
-            <blockquote>{finding.quote}</blockquote><p>{finding.explanation}</p>
+            <p>{labels[finding.outcome]}{finding.contextChanged && ' · ' + labels.contextChanged}</p>
+            <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p>
             <EvidenceList finding={finding} />
             {!finding.contextChanged && correction(finding)}
           </li>)}</ol>
         </details>}
       </div>
       {legacy.length > 0 && <div className="studio-stack studio-panel-divider">
-        <h3>Apontamentos desta revisão (formato antigo)</h3>
+        <h3>{labels.legacy}</h3>
         <ul className="studio-findings">{legacy.map(finding => <li key={finding.id}>
-          <blockquote>{finding.quote}</blockquote><p>{finding.explanation}</p><EvidenceList finding={finding} />
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p><EvidenceList finding={finding} />
         </li>)}</ul>
       </div>}
       {historical.length > 0 && <details className="studio-panel-divider">
-        <summary>Apontamentos anteriores deste rascunho</summary>
+        <summary>{labels.older}</summary>
         <ul className="studio-findings">{historical.map(finding => <li key={finding.id}>
-          <blockquote>{finding.quote}</blockquote><p>{finding.explanation}</p><EvidenceList finding={finding} />
+          <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p><EvidenceList finding={finding} />
         </li>)}</ul>
       </details>}
     </section>
     {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
       reviewActive={active} factualStatus={state?.factualStatus} onPublicationChange={onPublicationChange} onFindingsChange={refresh} />}
-    {snapshot === 'loading' && <p className="studio-meta" role="status">Carregando publicação…</p>}
-    {snapshot === 'error' && <div className="studio-feedback"><p role="status">Não foi possível sincronizar a revisão e a publicação.</p>
-      <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>Atualizar revisão e prévia</button>
+    {snapshot === 'loading' && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
+    {snapshot === 'error' && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>
+      <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
     </div>}
   </>;
 }

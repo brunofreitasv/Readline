@@ -1,4 +1,7 @@
 import type { Metadata } from 'next';
+import { getInterfaceLocale } from '@/features/interface-language/service';
+import type { InterfaceLocale } from '@/features/interface-language/locale';
+import { publicCopy } from './interface-copy';
 import type { Locale } from '@/features/articles/types';
 import { isHistoricalEdition, type PublishedArticle } from './edition';
 import { getPublicResumeRelease } from '@/features/resume/service';
@@ -32,14 +35,13 @@ export function localePath(locale: Locale, slug: string): string {
 
 export const publicSections = ['home', 'blog', 'projects', 'about', 'resume'] as const;
 export type PublicSection = typeof publicSections[number];
-const sectionLabels: Record<PublicSection, string> = { home: 'Início', blog: 'Artigos', projects: 'Projetos', about: 'Sobre', resume: 'Currículo' };
 
 export function languageTag(locale: Locale): 'pt-BR' | 'en-US' {
   return locale === 'pt' ? 'pt-BR' : 'en-US';
 }
 
-export function sectionLabel(section: PublicSection): string {
-  return sectionLabels[section];
+export function sectionLabel(section: PublicSection, locale: InterfaceLocale = 'pt'): string {
+  return publicCopy[locale].sections[section];
 }
 
 export function publicSectionPath(section: PublicSection): string {
@@ -47,9 +49,10 @@ export function publicSectionPath(section: PublicSection): string {
 }
 
 export async function sectionMetadata(section: PublicSection): Promise<Metadata> {
-  const profile = await getPublicSiteProfile();
+  const [profile, locale] = await Promise.all([getPublicSiteProfile(), getInterfaceLocale()]);
   return {
-    title: { absolute: `${sectionLabel(section)} · ${profile.browser_title}` },
+    title: { absolute: `${sectionLabel(section, locale)} · ${profile.browser_title}` },
+    ...(section === 'home' ? { description: publicCopy[locale].home.description } : {}),
     ...(section === 'resume' && !await getPublicResumeRelease() ? { robots: { index: false } } : {}),
     alternates: publicAlternates(siteUrl() + publicSectionPath(section)),
   };
