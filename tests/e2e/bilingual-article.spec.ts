@@ -24,7 +24,7 @@ for (const locale of ['pt', 'en'] as const) {
       await page.getByRole('textbox', { name: 'Slug', exact: true }).fill(slug);
       const markdown = page.getByRole('textbox', { name: 'Markdown', exact: true });
       await markdown.fill(liveBody);
-      await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+      await page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }).click();
       await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
       articleId = page.url().split('/').pop()!;
       await expect(language).toHaveCount(0);

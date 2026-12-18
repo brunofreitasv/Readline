@@ -147,7 +147,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
   return <>
     <section className="studio-panel" aria-labelledby="review-heading">
-      <h2 id="review-heading">{labels.heading}</h2>
+      <h2 id="review-heading" tabIndex={-1}>{labels.heading}</h2>
       <p className="studio-meta">{labels.intro}</p>
       {state?.searchEnabled && <details className="studio-inset">
         <summary>{labels.factualOptions}</summary>

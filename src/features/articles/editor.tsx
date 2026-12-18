@@ -7,9 +7,15 @@ import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './editor-copy';
 import type { Revision, RevisionInput } from './types';
-import { deleteDraftAction, renderMarkdownAction, saveRevisionAction } from './actions';
+import { deleteDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 
-type Props = { initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode };
+type Props = {
+  initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode;
+  workingToken?: string | null; recoveredConflict?: boolean;
+};
+const AUTOSAVE_IDLE_MS = 3000;
+const CHECKPOINT_INTERVAL_MS = 300000;
+const MAX_UNSAVED_MS = 15000;
 
 function HistoryRevisionContent({ revision, archived }: { revision: Revision; archived: boolean }) {
   const labels = copy[useInterfaceLocale()];
@@ -59,7 +65,7 @@ function HistoryRevisionDetails({ revision, archived }: { revision: Revision; ar
   </details>;
 }
 
-export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions }: Props) {
+export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, workingToken = null, recoveredConflict = false }: Props) {
   const interfaceLocale = useInterfaceLocale();
   const labels = copy[interfaceLocale];
   const revisionTime = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
@@ -73,42 +79,101 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const history = [...new Map([...initialHistory, ...localHistory].map((item) => [item.id, item])).values()]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const refreshPublication = useCallback(() => router.refresh(), [router]);
-  const [status, setStatus] = useState<keyof typeof labels>('saved');
+  const [status, setStatus] = useState<keyof typeof labels>(recoveredConflict ? 'recoveredConflict' : workingToken ? 'draftSaved' : 'saved');
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
+  const [openReview, setOpenReview] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [applyingReview, setApplyingReview] = useState(false);
+  const [draftToken, setDraftToken] = useState(workingToken);
+  const [needsReconciliation, setNeedsReconciliation] = useState(recoveredConflict);
+  const checkpointWindowStarted = useRef<number | null>(null);
+  const unsavedSince = useRef<number | null>(null);
+  const newArticleId = useRef<string | null>(null);
+  const saving = useRef(false);
+  const conflicting = useRef(false);
   const dirty = useRef(false);
   const editVersion = useRef(0);
   const failedVersion = useRef<number | null>(null);
-  const save = useCallback(async () => {
-    if (!dirty.current || busy) return;
+  const validCheckpoint = Boolean(draft.title.trim());
+  const needsCheckpoint = hasUnsavedChanges || draftToken !== null;
+  const save = useCallback(async (checkpoint: boolean) => {
+    if (saving.current || busy || applyingReview || conflicting.current ||
+      (!checkpoint && !dirty.current) || (checkpoint && !validCheckpoint)) return false;
     const version = editVersion.current;
+    const articleId = draft.articleId || (newArticleId.current ??= crypto.randomUUID());
+    saving.current = true;
     setBusy(true); setStatus('saving');
     try {
-      const revision = await saveRevisionAction(draft, head?.id ?? null);
-      setHead(revision);
-      setDraft((value) => ({ ...value, articleId: revision.articleId, slug: version === editVersion.current ? revision.slug : value.slug,
-        tags: version === editVersion.current ? revision.tags : value.tags }));
-      setHistory((items) => [revision, ...items]);
+      const result = await saveWorkingArticleAction({ ...draft, articleId }, head?.id ?? null, draftToken, checkpoint);
+      if (!result.ok) {
+        failedVersion.current = version;
+        conflicting.current = result.code === 'CONFLICT';
+        setStatus(conflicting.current ? 'saveConflict' : 'saveFailed');
+        return false;
+      }
+      setDraftToken(result.token);
+      if (result.revision) {
+        const revision = result.revision;
+        setHead(revision);
+        setHistory((items) => [revision, ...items]);
+      }
+      if (checkpoint) setNeedsReconciliation(false);
+      setDraft((value) => ({ ...value, articleId, slug: result.revision && version === editVersion.current ? result.revision.slug : value.slug }));
       dirty.current = version !== editVersion.current;
+      unsavedSince.current = dirty.current ? Date.now() : null;
+      if (checkpoint || result.token === null) checkpointWindowStarted.current = dirty.current ? Date.now() : null;
       setHasUnsavedChanges(dirty.current);
       failedVersion.current = null;
-      setStatus(dirty.current ? 'unsaved' : 'saved');
-      if (!draft.articleId) window.history.replaceState(null, '', `/studio/articles/${revision.articleId}`);
-    } catch (error) {
+      setStatus(dirty.current ? 'unsaved' : result.token ? 'draftSaved' : 'saved');
+      if (!draft.articleId) window.history.replaceState(null, '', `/studio/articles/${articleId}`);
+      return !dirty.current;
+    } catch {
       failedVersion.current = version;
-      const message = error instanceof Error ? error.message : '';
-      setStatus(message.includes('CONFLICT') ? 'saveConflict'
-        : 'saveFailed');
-    } finally { setBusy(false); }
-  }, [busy, draft, head]);
+      setStatus('saveFailed');
+      return false;
+    } finally { saving.current = false; setBusy(false); }
+  }, [applyingReview, busy, draft, head, draftToken, validCheckpoint]);
 
   useEffect(() => {
-    if (!dirty.current || failedVersion.current === editVersion.current) return;
-    const timer = window.setTimeout(() => void save(), 1000);
+    if (!hasUnsavedChanges || busy || needsReconciliation || conflicting.current || failedVersion.current === editVersion.current) return;
+    const since = (unsavedSince.current ??= Date.now());
+    const delay = Math.min(AUTOSAVE_IDLE_MS, Math.max(0, MAX_UNSAVED_MS - (Date.now() - since)));
+    const timer = window.setTimeout(() => void save(false), delay);
     return () => window.clearTimeout(timer);
-  }, [draft, save]);
+  }, [busy, hasUnsavedChanges, needsReconciliation, save]);
+
+  useEffect(() => {
+    if (!needsCheckpoint || busy || applyingReview || !validCheckpoint || needsReconciliation ||
+      conflicting.current || failedVersion.current === editVersion.current) return;
+    const since = (checkpointWindowStarted.current ??= Date.now());
+    const timer = window.setTimeout(() => void save(true), Math.max(0, CHECKPOINT_INTERVAL_MS - (Date.now() - since)));
+    return () => window.clearTimeout(timer);
+  }, [applyingReview, busy, needsCheckpoint, needsReconciliation, save, validCheckpoint]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (document.visibilityState === 'hidden' && !needsReconciliation && failedVersion.current !== editVersion.current) void save(false);
+    };
+    document.addEventListener('visibilitychange', flush);
+    return () => document.removeEventListener('visibilitychange', flush);
+  }, [needsReconciliation, save]);
+
+  useEffect(() => {
+    // Next links stay inside the SPA, so beforeunload cannot protect them.
+    const confirmLeave = (event: MouseEvent) => {
+      if (!dirty.current || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = (event.target instanceof Element ? event.target.closest('a[href]') : null) as HTMLAnchorElement | null;
+      if (!link || link.target === '_blank' || link.hasAttribute('download') || link.pathname === location.pathname) return;
+      if (!window.confirm(labels.confirmLeave)) { event.preventDefault(); event.stopPropagation(); }
+    };
+    document.addEventListener('click', confirmLeave, true);
+    return () => document.removeEventListener('click', confirmLeave, true);
+  }, [labels.confirmLeave]);
+  useEffect(() => {
+    if (openReview && head) document.getElementById('review-heading')?.focus();
+  }, [openReview, head]);
+
   useEffect(() => {
     let current = true;
     void renderMarkdownAction(draft.body).then((html) => { if (current) setPreview(html); })
@@ -124,7 +189,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   function markDirty() {
     editVersion.current += 1;
     setHasUnsavedChanges(true);
-    dirty.current = true; setStatus('unsaved');
+    dirty.current = true; setStatus(conflicting.current ? 'saveConflict' : 'unsaved');
   }
   function change(key: 'title' | 'slug' | 'body', value: string) {
     markDirty();
@@ -141,7 +206,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
 
   function restore(revision: Revision) {
     if (busy || applyingReview || isArchived(revision)) return;
-    if (dirty.current && !window.confirm(labels.confirmRestore)) return;
+    if (needsCheckpoint && !window.confirm(labels.confirmRestore)) return;
     markDirty();
     setTagText(revision.tags.join(', '));
     setDraft({ ...revision, sourceRevisionId: null });
@@ -149,11 +214,12 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }
 
   function applyReviewedRevision(revision: Revision) {
-    if (dirty.current) {
+    if (dirty.current || draftToken !== null) {
       setStatus('reviewAppliedDirty');
       return;
     }
     setHead(revision);
+    checkpointWindowStarted.current = null;
     setDraft((current) => ({ ...current, body: revision.body }));
     setHistory((items) => [revision, ...items]);
     setStatus('reviewApplied');
@@ -184,7 +250,10 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         </label>
         {!draft.articleId && <label className="studio-field">{labels.originalLanguage}
             <select className="studio-control" disabled={busy} value={draft.locale}
-              onChange={(event) => setDraft((old) => ({ ...old, locale: event.target.value === 'en' ? 'en' : 'pt' }))}>
+              onChange={(event) => {
+                if (dirty.current) markDirty();
+                setDraft((old) => ({ ...old, locale: event.target.value === 'en' ? 'en' : 'pt' }));
+              }}>
               <option value="pt">{labels.portuguese}</option>
               <option value="en">{labels.english}</option>
             </select>
@@ -198,7 +267,11 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       </div>
       <div className="studio-actions studio-panel-divider">
         <p className="studio-save-status" role="status">{labels[status]}</p>
-        <button className={hasUnsavedChanges ? "studio-button studio-button--primary" : "studio-button"} type="button" disabled={applyingReview || busy || !hasUnsavedChanges} onClick={() => void save()}>{labels.save}</button>
+        <button className={needsCheckpoint ? "studio-button studio-button--primary" : "studio-button"} type="button" disabled={applyingReview || busy || !needsCheckpoint || !validCheckpoint || status === 'saveConflict'}
+          onClick={async () => {
+            setOpenReview(false);
+            if (await save(true)) setOpenReview(true);
+          }}>{labels.save}</button>
         {draft.articleId && <button className="studio-button studio-button--danger" type="button" disabled={applyingReview || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>{labels.remove}</button>}
       </div>
     </div>
@@ -206,7 +279,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       <h2 id="article-preview-title">{labels.preview}</h2>
       <article className="markdown studio-article-preview" lang={draft.locale} dangerouslySetInnerHTML={{ __html: preview }} />
     </section>
-    {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || hasUnsavedChanges}
+    {needsCheckpoint && <p className="studio-feedback">{labels.reviewCheckpointHint}</p>}
+    {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} />}
     {archivedEditions}

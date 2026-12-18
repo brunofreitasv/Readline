@@ -123,7 +123,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(page.getByRole('link', { name: 'Ver artigo' })).toHaveAttribute('href', '/pt/artigos/fixture-private');
 
   await editor.fill('Primeira edição atualizada.');
-  await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }).click();
   const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });
   await expect(update).toBeEnabled();
   // The preview was approved against a live original. A concurrent

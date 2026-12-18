@@ -25,7 +25,7 @@ export async function checkRoleBoundaries(app, ownerJar) {
   const retiredActions = new Set([
     'readPublishedTranslationAction', 'requestPublishedTranslationAction', 'changePublishedTranslationAction',
     'requestAdaptationAction', 'recordManualPublicationAction', 'editChannelDraftAction',
-    'disconnectLinkedInAction', 'approveLinkedInAction', 'confirmLinkedInAction', 'decideFindingAction',
+    'saveRevisionAction', 'disconnectLinkedInAction', 'approveLinkedInAction', 'confirmLinkedInAction', 'decideFindingAction',
   ]);
   assert.ok(Object.values(manifest.node).every(({ exportedName }) => !retiredActions.has(exportedName)),
     'a cached owner client cannot invoke a retired Server Action');
@@ -34,6 +34,9 @@ export async function checkRoleBoundaries(app, ownerJar) {
       [{ section: 'profile', revision: 0, locale: 'pt', localized: { title: 'Dados sintéticos', bio: '' },
         shared: { github_url: '', linkedin_url: '' } }]],
     ['/studio/settings', 'src/features/interface-language/actions.ts', 'saveInterfaceLocale', ['pt', 'en']],
+    ['/studio/articles/' + articleId, 'src/features/articles/actions.ts', 'saveWorkingArticleAction',
+      [{ articleId, locale: 'pt', title: 'Dados sintéticos', slug: '', body: 'Rascunho', tags: [], sourceRevisionId: null },
+        null, null, false]],
     ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume', [{ action: 'publish', revision: 0 }]],
     ['/studio/resume', 'src/features/resume/actions.ts', 'updateResume',
       [{ action: 'withdraw', revision: 0, publishedAt: '2026-01-01T00:00:00.000001Z' }]],

@@ -364,7 +364,7 @@ test.describe('owner Studio shell', () => {
     const title = `Rascunho de teste ${randomUUID()}`;
     await page.goto('/studio/articles/new');
     const main = page.getByRole('main');
-    const save = main.getByRole('button', { name: 'Salvar', exact: true });
+    const save = main.getByRole('button', { name: 'Salvar versão e revisar', exact: true });
     const status = main.getByRole('status').filter({ hasText: /^(Salvo|Alterações pendentes|Salvando…)$/ });
     await expect(save).toBeDisabled();
     await expect(status).toHaveText('Salvo');
@@ -382,7 +382,7 @@ test.describe('owner Studio shell', () => {
       await expect(main.getByRole('region', { name: 'Prévia', exact: true })).toContainText('Um rascunho para verificar Markdown.');
       await expect(save).not.toHaveClass(/studio-button--primary/);
       await expect(main.getByRole('button', { name: 'Remover artigo' })).toHaveClass(/studio-button--danger/);
-      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
+      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
       await expect(main.getByRole('textbox', { name: 'Markdown' })).toHaveCSS('font-family', /JetBrains Mono/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } finally {

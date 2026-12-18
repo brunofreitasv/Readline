@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyReviewSuggestionsAction } from '@/features/ai/review-actions';
-import { saveRevisionAction } from '@/features/articles/actions';
+import { saveWorkingArticleAction } from '@/features/articles/actions';
 
 const m = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }));
+vi.mock('@/lib/security/same-origin', () => ({ isSameOriginRequest: async () => true }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => m }));
 vi.mock('@/features/auth/owner', () => ({ requireOwner: async () => ({ id: 'owner' }) }));
 
@@ -10,7 +11,7 @@ const findingId = '5364423b-068e-4caf-9109-73ec33aec1b1';
 const original = { id: '5364423b-068e-4caf-9109-73ec33aec1bf', article_id: 'article', locale: 'en', slug: 'original-url', tags: ['shared'],
   title: 'Guide', body: 'Count 42.', hash: 'a'.repeat(64), source_revision_id: null, created_at: '' };
 const alternate = { ...original, id: '5364423b-068e-4caf-9109-73ec33aec1b2', locale: 'pt', source_revision_id: original.id };
-const input = { articleId: 'article', locale: 'en' as const, slug: 'New URL!', tags: ['shared'],
+const input = { articleId: '5364423b-068e-4caf-9109-73ec33aec1b3', locale: 'en' as const, slug: 'New URL!', tags: ['shared'],
   title: 'Guide', body: original.body, sourceRevisionId: null };
 
 function setup(findingLocale: 'pt' | 'en' = 'en') {
@@ -32,19 +33,28 @@ function setup(findingLocale: 'pt' | 'en' = 'en') {
 describe('original article edits', () => {
   beforeEach(() => vi.resetAllMocks());
 
-  it('rejects linked or unlinked target writes at the authoring action', async () => {
+  it('rejects linked translations before calling the draft RPC', async () => {
     setup();
-    await expect(saveRevisionAction({ ...input, locale: 'pt', sourceRevisionId: original.id }, null)).rejects.toThrow('ORIGINAL_ONLY');
-    await expect(saveRevisionAction({ ...input, locale: 'pt' }, null)).rejects.toThrow('ORIGINAL_ONLY');
+    expect(await saveWorkingArticleAction({ ...input, locale: 'pt', sourceRevisionId: original.id }, null, null, true)).toEqual({ ok: false, code: 'FAILED' });
     expect(m.rpc).not.toHaveBeenCalled();
   });
 
   it('preserves an explicit source URL edit and the expected head', async () => {
     setup();
-    await saveRevisionAction(input, original.id);
+    m.rpc.mockResolvedValue({ data: { revisionId: original.id, token: null }, error: null });
+    expect((await saveWorkingArticleAction(input, original.id, null, true)).ok).toBe(true);
     expect(m.rpc).toHaveBeenCalledOnce();
-    expect(m.rpc).toHaveBeenCalledWith('save_article_revision_v2', expect.objectContaining({
-      p_slug: 'new-url', p_locale: 'en', p_source_revision_id: null, p_expected_head_id: original.id,
+    expect(m.rpc).toHaveBeenCalledWith('save_working_article', expect.objectContaining({
+      p_slug: 'new-url', p_locale: 'en', p_expected_head_id: original.id, p_checkpoint: true,
+    }));
+  });
+
+  it('does not normalize a partially typed slug until a checkpoint', async () => {
+    setup();
+    m.rpc.mockResolvedValue({ data: { revisionId: null, token: original.id }, error: null });
+    expect((await saveWorkingArticleAction(input, original.id, null, false)).ok).toBe(true);
+    expect(m.rpc).toHaveBeenCalledWith('save_working_article', expect.objectContaining({
+      p_slug: input.slug, p_expected_head_id: original.id, p_checkpoint: false,
     }));
   });
 

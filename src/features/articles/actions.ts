@@ -1,13 +1,30 @@
 'use server';
 
 import { requireOwner } from '@/features/auth/owner';
-import { saveRevision, softDeleteArticle } from './repository';
+import { ArticleError, saveWorkingArticle, softDeleteArticle } from './repository';
 import type { RevisionInput } from './types';
 import { renderMarkdown } from '@/lib/markdown';
+import { isSameOriginRequest } from '@/lib/security/same-origin';
+import { z } from 'zod';
 
-export async function saveRevisionAction(input: RevisionInput, expectedHeadId: string | null) {
-  const owner = await requireOwner();
-  return saveRevision(owner, input, expectedHeadId);
+const workingInput = z.object({
+  articleId: z.uuid(), locale: z.enum(['pt', 'en']), title: z.string().max(1000), slug: z.string().max(200),
+  body: z.string().max(100000), tags: z.array(z.string().max(200)).max(100), sourceRevisionId: z.null(),
+});
+
+export async function saveWorkingArticleAction(input: RevisionInput, expectedHeadId: string | null,
+  expectedToken: string | null, checkpoint: boolean) {
+  if (!(await isSameOriginRequest())) return { ok: false, code: 'FAILED' } as const;
+  await requireOwner();
+  const parsed = workingInput.safeParse(input);
+  const uuid = z.uuid().nullable();
+  if (!parsed.success || !uuid.safeParse(expectedHeadId).success || !uuid.safeParse(expectedToken).success
+    || typeof checkpoint !== 'boolean') return { ok: false, code: 'FAILED' } as const;
+  try {
+    return { ok: true, ...await saveWorkingArticle(parsed.data, expectedHeadId, expectedToken, checkpoint) } as const;
+  } catch (error) {
+    return { ok: false, code: error instanceof ArticleError && error.code === 'CONFLICT' ? 'CONFLICT' : 'FAILED' } as const;
+  }
 }
 
 export async function deleteDraftAction(articleId: string) {

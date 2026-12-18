@@ -1,3 +1,4 @@
+import { checkWorkingDraft } from './article-working-draft.mjs';
 import { checkInterfaceLanguage } from './interface-language.mjs';
 import { checkFactualReviewContinuity } from './factual-review-continuity.mjs';
 import { checkFooterSettings } from './footer-settings.mjs';
@@ -65,7 +66,7 @@ async function applyMigrations(db, files) {
   for (const file of files) {
     try {
       const sql = readFileSync('supabase/migrations/' + file, 'utf8');
-      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql', '0029_buffer_distribution.sql', '0030_configurable_footer.sql', '0031_factual_review_continuity.sql', '0032_factual_review_corrections.sql', '0033_site_interface_language.sql'].includes(file)) {
+      if (['0020_single_language_resume.sql', '0026_editorial_review.sql', '0027_publication_outbox.sql', '0029_buffer_distribution.sql', '0030_configurable_footer.sql', '0031_factual_review_continuity.sql', '0032_factual_review_corrections.sql', '0033_site_interface_language.sql', '0034_article_working_draft.sql'].includes(file)) {
         for (const statement of splitResumeMigration(sql)) await db.exec(statement);
       } else {
         await db.exec(sql);
@@ -300,6 +301,7 @@ try {
   await checkUnifiedPublicArchive(finalDb);
   await checkFactualReviewContinuity(finalDb, { owner, other });
   await checkInterfaceLanguage(finalDb);
+  await checkWorkingDraft(finalDb);
   console.log(`PASS: unified public archive on all ${allMigrations.length} migrations`);
 } finally {
   await finalDb.close();

@@ -108,11 +108,17 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
   const params = url.searchParams;
   const eq = field => params.get(field)?.replace(/^eq\./, '') ?? null;
   if (method === 'GET') {
+    if (path === '/rest/v1/article_working_drafts') return db.query(role, 'select * from public.article_working_drafts where article_id=$1', [eq('article_id')]);
     if (path === '/rest/v1/article_revisions') {
       return eq('id') ? db.query(role, 'select * from public.article_revisions where id=$1', [eq('id')])
         : db.query(role, 'select * from public.article_revisions where article_id=$1 order by created_at desc', [eq('article_id')]);
     }
     if (path === '/rest/v1/articles' && eq('id')) return db.query(role, 'select * from public.articles where id=$1', [eq('id')]);
+    if (path === '/rest/v1/articles') return db.query(role, `select a.*,
+      coalesce((select jsonb_agg(jsonb_build_object('locale', h.locale, 'article_revisions', jsonb_build_object('title',r.title)))
+        from public.article_heads h join public.article_revisions r on r.id=h.revision_id where h.article_id=a.id), '[]'::jsonb) as article_heads,
+      (select jsonb_build_object('title', w.title) from public.article_working_drafts w where w.article_id=a.id) as article_working_drafts
+      from public.articles a where a.deleted_at is null order by a.updated_at desc`);
     if (path === '/rest/v1/article_heads') return db.query(role, `select h.*,to_jsonb(r) as revision from public.article_heads h
       join public.article_revisions r on r.id=h.revision_id where h.article_id=$1 and h.locale=$2`, [eq('article_id'),eq('locale')]);
     if (path === '/rest/v1/publications') return db.query(role, `select * from public.publications where
@@ -139,6 +145,8 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
       ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
+    save_working_article: ['select public.save_working_article($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
+      ['article_id','locale','title','slug','body','tags','hash','expected_head_id','expected_token','checkpoint']],
     save_article_revision_v2: ['select public.save_article_revision_v2($1,$2,$3,$4,$5,$6,$7,$8,$9) as value',
       ['article_id','locale','title','slug','body','tags','hash','source_revision_id','expected_head_id']],
   };

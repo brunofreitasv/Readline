@@ -27,6 +27,32 @@ function normalizeSlug(value: string): string {
     .replace(/[^a-z0-9]+/g, '-').slice(0, 200).replace(/^-+|-+$/g, '');
 }
 
+export async function saveWorkingArticle(input: RevisionInput, expectedHeadId: string | null,
+  expectedToken: string | null, checkpoint: boolean) {
+  if (input.sourceRevisionId !== null) throw new ArticleError('ORIGINAL_ONLY');
+  const slug = checkpoint ? normalizeSlug(input.slug.trim() || input.title) : input.slug;
+  if (checkpoint && !slug) throw new ArticleError('INVALID_SLUG');
+  const client = await createClient();
+  const { data, error } = await client.rpc('save_working_article', {
+    p_article_id: input.articleId, p_locale: input.locale, p_title: input.title, p_slug: slug,
+    p_body: input.body, p_tags: input.tags, p_hash: revisionHash({ ...input, slug }),
+    p_expected_head_id: expectedHeadId, p_expected_token: expectedToken, p_checkpoint: checkpoint,
+  });
+  if (error) throw new ArticleError(error.message);
+  const result = data as { token: string | null; revisionId: string | null } | null;
+  if (!result) throw new ArticleError('SAVE_FAILED');
+  const revision = result.revisionId ? await readSavedRevision(client, result.revisionId) : null;
+  return { token: result.token, revision };
+}
+
+export async function getWorkingArticle(articleId: string) {
+  const client = await createClient();
+  const { data, error } = await client.from('article_working_drafts')
+    .select('token,base_revision_id,title,slug,body,tags').eq('article_id', articleId).maybeSingle();
+  if (error) throw new ArticleError('DRAFT_READ_FAILED');
+  return data as { token: string; base_revision_id: string | null; title: string; slug: string; body: string; tags: string[] } | null;
+}
+
 export async function saveRevision(owner: Owner, input: RevisionInput, expectedHeadId: string | null): Promise<Revision> {
   if (!input.title.trim() || input.title.length > 1000 || input.slug.length > 200 || input.body.length > 100000 || input.tags.length > 100) throw new ArticleError('INPUT_TOO_LARGE');
   if (input.sourceRevisionId !== null) throw new ArticleError('ORIGINAL_ONLY');
