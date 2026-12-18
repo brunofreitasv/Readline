@@ -228,7 +228,7 @@ export async function startMockAuth({
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb, role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {

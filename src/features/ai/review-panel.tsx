@@ -9,8 +9,9 @@ import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
-import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction } from './review-actions';
+import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction } from './review-actions';
 import { applyEditorialEdits, safeEvidenceUrl } from './review';
+import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
 
@@ -24,7 +25,7 @@ type Props = {
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
-type Snapshot = { state: ReviewState; publication: PublicationPreview } | 'loading' | 'error';
+type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
 
 function EvidenceList({ finding }: { finding: Finding }) {
   const interfaceLocale = useInterfaceLocale();
@@ -33,7 +34,7 @@ function EvidenceList({ finding }: { finding: Finding }) {
     const url = safeEvidenceUrl(source.url);
     return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>
       <p className="studio-meta">{source.provenance === 'tavily_snippet' ? labels.snippet : labels.historicalSource}
-        {' · '}<time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString(interfaceLanguageTag(interfaceLocale), { timeZone: 'UTC' })}</time>
+        {' · '}<time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString(interfaceLanguageTag(interfaceLocale), { timeZone: 'America/Sao_Paulo' })}</time>
         {source.relation && ' · ' + labels[source.relation]}</p>
       {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
     </li>;
@@ -74,7 +75,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       setShowDiff(false);
     }
     previousKey.current = nextKey;
-    setSnapshot(ready ? { state: details, publication: candidate } : 'error');
+    setSnapshot(details ? { state: details, publication: ready ? candidate : null } : 'error');
     if (ready) onPublicationVersion?.(candidate.publishedRevisionId);
     setRefreshing(false);
   }, [revision.id, revision.hash, onPublicationVersion]);
@@ -89,12 +90,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     return () => window.clearInterval(timer);
   }, [active, refresh]);
 
-  const current = state?.findings.filter(({ jobId }) => jobId === state.job?.id) ?? [];
+  const current = state?.findings.filter(finding => isCurrentReviewFinding(finding, state.results)) ?? [];
   const editorial = current.filter(({ phase }) => phase === 'editorial');
   const factual = current.filter(({ phase }) => phase === 'factual');
   const prior = state?.continuity ?? [];
   const legacy = current.filter(({ phase }) => phase === null);
-  const historical = state?.findings.filter((finding) => finding.jobId !== state.job?.id) ?? [];
+  const historical = state?.findings.filter(finding => !isCurrentReviewFinding(finding, state.results)) ?? [];
   const edits = editorial.filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
     .sort((a, b) => revision.body.indexOf(a.quote) - revision.body.indexOf(b.quote));
   let invalidPreview = false;
@@ -121,6 +122,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     } finally {
       setBusy(false);
     }
+  }
+
+  function phaseStatus(phase: ReviewPhase) {
+    const status = state?.phases[phase]?.status;
+    if (status === 'queued' || status === 'running') return status;
+    return (phase === 'editorial' ? state?.editorialStatus : state?.factualStatus) ?? 'not_started';
+  }
+
+  function retryButton(phase: ReviewPhase) {
+    const ref = state?.phases[phase];
+    if (!ref || !ref.generation || !state.enabled || (phase === 'factual' && !state.searchEnabled)
+      || ref.status === 'not_started' || ref.status === 'queued' || ref.status === 'running') return null;
+    return <button type="button" className="studio-button" disabled={busy || editorBusy || active || refreshing || dirty || conflict}
+      onClick={() => void perform(async () => { await retryPhaseAction(revision.id, phase, ref.generation); })}>
+      {phase === 'editorial' ? labels.retryEditorial : labels.retryFactual}
+    </button>;
   }
 
   async function copyCorrection(text: string) {
@@ -199,8 +216,9 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
       <div className="studio-stack studio-panel-divider">
         <h3>{labels.editorialReview}</h3>
-        <p className="studio-meta" role="status">{state ? labels[state.editorialStatus] : labels.reviewUnavailable}
+        <p className="studio-meta" role="status">{state ? labels[phaseStatus('editorial')] : labels.reviewUnavailable}
           {state?.editorialStatus === 'completed' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
+        {retryButton('editorial')}
         {editorial.length > 0 && <ol className="studio-findings">{editorial.map(finding => <li key={finding.id}>
           <p>{finding.editorialCategory ? labels[finding.editorialCategory] : labels.suggestion}</p>
           <blockquote lang={revision.locale}>{finding.quote}</blockquote>
@@ -237,9 +255,11 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       <div className="studio-stack studio-panel-divider">
         <h3>{labels.factCheck}</h3>
         <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
-          : state.factualStatus !== 'completed' ? labels[state.factualStatus]
+          : state.factualStatus !== 'completed' ? labels[phaseStatus('factual')]
           : !factual.length && !prior.length ? labels.noClaims
           : labels.limitedCoverage}</p>
+        {state?.observedSearch && <p className="studio-meta">{labels.searchObserved}</p>}
+        {retryButton('factual')}
         {factual.length > 0 && <ol className="studio-findings">{factual.map(finding => <li key={finding.id}>
           <p>{finding.outcome ? labels[finding.outcome] : labels.inconclusive}</p>
           <blockquote lang={revision.locale}>{finding.quote}</blockquote>
@@ -274,7 +294,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     {publication && <div hidden={step !== 'publish'}><ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
       reviewActive={active} dirty={dirty} conflict={conflict} factualStatus={state?.factualStatus} onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
     {snapshot === 'loading' && <p className="studio-meta" role="status" hidden={step !== 'publish'}>{labels.loadingPublication}</p>}
-    {snapshot === 'error' && <div className="studio-feedback" hidden={step !== 'publish'}><p role="status">{labels.syncFailed}</p>
+    {snapshot !== 'loading' && !publication && <div className="studio-feedback" hidden={step !== 'publish'}><p role="status">{labels.syncFailed}</p>
       <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
     </div>}
   </>;

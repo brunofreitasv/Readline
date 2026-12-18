@@ -216,3 +216,15 @@ it('finishes a replaced source revision without starting editorial AI', async ()
   expect(m.reserve).not.toHaveBeenCalled();
   expect(m.extractEditorial).not.toHaveBeenCalled();
 });
+it('runs only factual extraction for a factual retry', async () => {
+  vi.stubEnv('TAVILY_API_KEY', 'test');
+  const editorialProvider = m.extractEditorial;
+  const retry = { ...job, reviewScope: 'factual' };
+  m.claimJob.mockResolvedValue(retry);
+  m.extractFactualClaims.mockResolvedValue({ findings: [], usage });
+  await runNext();
+  expect(editorialProvider).not.toHaveBeenCalled();
+  expect(m.finishJobStep).toHaveBeenCalledWith(retry, expect.objectContaining({
+    status: 'succeeded', checkpoint: expect.objectContaining({ factualStatus: 'completed' }),
+  }));
+});

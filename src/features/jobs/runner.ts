@@ -60,9 +60,11 @@ function statusOf(error: unknown): number | undefined {
 async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   // A pre-upgrade in-flight checkpoint restarts from its immutable source. Its
   // past reservations stay in the usage ledger; do not reinterpret old findings.
+  const scope = job.reviewScope ?? 'full';
   const checkpoint: ReviewCheckpointV2 = job.checkpoint.version === 2
     ? job.checkpoint as ReviewCheckpointV2
-    : { version: 2, nextPhase: 'editorial', editorialStatus: 'pending', factualStatus: 'pending',
+    : { version: 2, nextPhase: scope === 'factual' ? 'claims' : 'editorial',
+      editorialStatus: scope === 'factual' ? 'not_started' : 'pending', factualStatus: scope === 'editorial' ? 'not_started' : 'pending',
       claims: [], cursor: 0, calls: [] };
   const phase = checkpoint.nextPhase;
   const config = readAiConfig();
@@ -99,7 +101,8 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     status: 'failed', errorCode, retry,
     checkpoint: !retry ? { ...checkpoint, nextPhase: 'done', claims: [],
       editorialStatus: phase === 'editorial' ? (errorCode === 'AI_DISABLED' ? 'disabled' : 'failed') : checkpoint.editorialStatus,
-      factualStatus: errorCode === 'AI_DISABLED' ? 'disabled' : (searchKey ? 'failed' : 'unavailable') } : checkpoint,
+      factualStatus: scope === 'editorial' ? checkpoint.factualStatus
+        : errorCode === 'AI_DISABLED' ? 'disabled' : (searchKey ? 'failed' : 'unavailable') } : checkpoint,
   });
 
   if (!config) return reject('AI_DISABLED');
@@ -115,7 +118,7 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   if (phase === 'done' || (phase === 'assessment' && !claim)) return reject('INVALID_REVIEW_CHECKPOINT');
 
   const reusable = new Set<string>();
-  if (phase === 'claims') {
+  if (phase === 'claims' && scope !== 'factual') {
     let data;
     try {
       data = await boundary('review.prior_claims', async () => {
@@ -191,8 +194,8 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   }
   if (phase === 'editorial') {
     checkpoint.editorialStatus = 'completed';
-    checkpoint.factualStatus = searchKey ? 'pending' : 'unavailable';
-    checkpoint.nextPhase = searchKey ? 'claims' : 'done';
+    if (scope === 'full') checkpoint.factualStatus = searchKey ? 'pending' : 'unavailable';
+    checkpoint.nextPhase = scope === 'full' && searchKey ? 'claims' : 'done';
   } else if (phase === 'claims') {
     checkpoint.claims = result.findings.filter(finding => finding.phase === 'factual').filter(finding => !reusable.has(finding.quote));
     checkpoint.cursor = 0;

@@ -1,11 +1,20 @@
 import type { PublicationPreview } from '@/features/publishing/service';
 import type { ReviewFinding } from './review-actions';
 import { isPriorWarning, type PriorFinding } from './review-continuity';
+import { isCurrentReviewFinding, type PhaseRefs, type PhaseResults } from './review-attempts';
 
-type Preview = Pick<PublicationPreview, 'review' | 'findings'>;
-type Details = { job: Preview['review']; findings: Pick<ReviewFinding, 'id' | 'jobId' | 'quote' | 'phase'>[];
+type Preview = Pick<PublicationPreview, 'review' | 'findings' | 'phases' | 'results'>;
+type Details = { phases?: PhaseRefs; results?: PhaseResults; job: Preview['review']; findings: Pick<ReviewFinding, 'id' | 'jobId' | 'quote' | 'phase'>[];
   continuity?: Pick<PriorFinding, 'id' | 'quote' | 'phase' | 'sourceRevisionId' | 'contextChanged' | 'outcome'>[];
 };
+
+function phaseKey(phases?: PhaseRefs, results?: PhaseResults) {
+  return JSON.stringify([
+    phases?.editorial?.jobId, phases?.editorial?.status, phases?.editorial?.generation,
+    phases?.factual?.jobId, phases?.factual?.status, phases?.factual?.generation,
+    results?.editorial, results?.factual, results?.legacy,
+  ]);
+}
 
 export function coherentReviewSnapshot(
   details: Details | null,
@@ -16,7 +25,11 @@ export function coherentReviewSnapshot(
   if (!details || !preview) return false;
   if (details.job?.id !== preview.review?.id || details.job?.status !== preview.review?.status) return false;
 
-  const current = details.job ? details.findings.filter(finding => finding.jobId === details.job?.id) : [];
+  if (phaseKey(details.phases, details.results) !== phaseKey(preview.phases, preview.results)) return false;
+
+  const current = details.findings.filter(finding => details.results
+    ? isCurrentReviewFinding(finding, details.results)
+    : details.job && finding.jobId === details.job.id);
   const expected: Preview['findings'] = [...current, ...(details.continuity ?? []).filter(isPriorWarning)];
   const findings = new Map(expected.map(finding => [finding.id, finding]));
   return findings.size === expected.length
@@ -30,5 +43,5 @@ export function coherentReviewSnapshot(
 }
 
 export function editorialSnapshotKey(preview: Preview): string {
-  return JSON.stringify([preview.review?.id, preview.review?.status, preview.findings.map(({ id, quote, phase, sourceRevisionId, contextChanged }) => [id, quote, phase, sourceRevisionId, contextChanged] as const).sort((a, b) => a[0].localeCompare(b[0]))]);
+  return JSON.stringify([preview.review?.id, preview.review?.status, phaseKey(preview.phases, preview.results), preview.findings.map(({ id, quote, phase, sourceRevisionId, contextChanged }) => [id, quote, phase, sourceRevisionId, contextChanged] as const).sort((a, b) => a[0].localeCompare(b[0]))]);
 }

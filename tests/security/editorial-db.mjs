@@ -154,10 +154,10 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
       and kind='review' order by review_generation desc limit 1`, [eq('revision_id')]);
     if (path === '/rest/v1/review_findings' && eq('revision_id')) return db.query(role, `select *,editorial_category as "editorialCategory",job_id as "jobId"
       from public.review_findings where revision_id=$1 and ($2::uuid is null or job_id=$2)
-      and ($3::uuid[] is null or id=any($3)) and ($4::uuid is null or job_id is distinct from $4)
+      and ($3::uuid[] is null or id=any($3)) and ($4::uuid[] is null or job_id is null or job_id<>all($4))
       order by created_at ${params.get('order')?.startsWith('created_at.desc') ? 'desc' : 'asc'},id limit $5`,
       [eq('revision_id'),eq('job_id'),params.get('id')?.slice(4,-1).split(',') ?? null,
-        /job_id\.neq\.([0-9a-f-]{36})/.exec(params.get('or') ?? '')?.[1] ?? null, params.get('limit') ?? null]);
+        /job_id\.(?:neq\.|not\.in\()([0-9a-f,-]+)\b/.exec(params.get('or') ?? '')?.[1]?.split(',') ?? null, params.get('limit') ?? null]);
   }
   if (method !== 'POST') return undefined;
   const contracts = {
@@ -165,6 +165,8 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     cancel_job: ['select public.cancel_job($1) as value',['job_id']],
     apply_editorial_suggestions: ['select public.apply_editorial_suggestions($1,$2,$3,$4,$5) as value',
       ['revision_id','expected_hash','finding_ids','new_body','new_hash']],
+    owner_review_attempts: ['select public.owner_review_attempts($1) as value',['revision_id']],
+    retry_review_phase: ['select public.retry_review_phase($1,$2,$3) as value',['revision_id','phase','expected_generation']],
     owner_review_continuity: ['select public.owner_review_continuity($1) as value',['revision_id']],
     owner_publication_lifecycle: ['select public.owner_publication_lifecycle($1) as value',['article_id']],
     approve_and_publish_review_v3: ['select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as value',

@@ -31,3 +31,11 @@ test('requires identical inherited acknowledgments even before a fresh job', () 
   expect(coherentReviewSnapshot(detail, { review: null, findings: [] })).toBe(false);
   expect(coherentReviewSnapshot(detail, { review: null, findings: [{...inherited,contextChanged:false}] })).toBe(false);
 });
+test('requires matching editorial and factual attempts even when their findings match', () => {
+  const editorial = { jobId: 'old', status: 'completed' as const, generation: 1 };
+  const factual = { jobId: 'latest', status: 'failed' as const, generation: 2 };
+  const phases = { editorial, factual };
+  const next = { ...preview, phases: { editorial, factual: { ...factual, generation: 3 } } };
+  expect(coherentReviewSnapshot({ ...detail, phases }, { ...preview, phases })).toBe(true);
+  expect(coherentReviewSnapshot({ ...detail, phases }, next)).toBe(false);
+});

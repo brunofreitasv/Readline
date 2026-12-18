@@ -14,6 +14,8 @@ type JobRow = {
   publication_event_id?: string | null;
   kind: JobKind;
   status: Job['status'];
+  review_scope?: Job['reviewScope'];
+  review_generation?: number;
   payload: Job['payload'];
   checkpoint: Job['checkpoint'];
   attempts: number;
@@ -39,7 +41,8 @@ export function mapJob(row: JobRow): Job {
     return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null, publicationEventId: row.publication_event_id };
   }
   if (row.publication_event_id) throw new Error('INVALID_JOB_SUBJECT');
-  return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null };
+  return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null,
+    ...(row.kind === 'review' ? { reviewScope: row.review_scope ?? 'full', reviewGeneration: row.review_generation } : {}) };
 }
 
 async function ownerClient(owner: Owner) {

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { applyReviewSuggestionsAction, loadReviewAction, requestReviewAction } from '@/features/ai/review-actions';
+import { applyReviewSuggestionsAction, loadReviewAction, requestReviewAction, retryPhaseAction } from '@/features/ai/review-actions';
 
 const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(), from: vi.fn(), rpc: vi.fn(),
@@ -102,4 +102,14 @@ it('does not silently attach to a concurrent review with different factual optio
   vi.stubEnv('TAVILY_API_KEY','');
   expect(await requestReviewAction(revisionId,{sources:'Git public history',recheck:true})).toEqual({ok:false,code:'REVIEW_SEARCH_DISABLED'});
   expect(mocks.rpc).not.toHaveBeenCalled();
+});
+
+it('passes the owner’s observed phase generation to the retry queue', async () => {
+  const revisionId = '5364423b-068e-4caf-9109-73ec33aec1bf';
+  const next = '5364423b-068e-4caf-9109-73ec33aec1b0';
+  mocks.rpc.mockResolvedValue({ data: next, error: null });
+  expect(await retryPhaseAction(revisionId, 'factual', 4)).toBe(next);
+  expect(mocks.rpc).toHaveBeenCalledWith('retry_review_phase', {
+    p_revision_id: revisionId, p_phase: 'factual', p_expected_generation: 4,
+  });
 });

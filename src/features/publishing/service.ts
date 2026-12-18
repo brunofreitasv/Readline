@@ -3,6 +3,7 @@ import 'server-only';
 import { createDiagnosticIds, type DiagnosticCode, type DiagnosticStage } from '@/features/observability/events';
 import { reportDiagnostic, withDiagnosticReports } from '@/features/observability/report';
 import { isPriorWarning, type PriorFinding } from '@/features/ai/review-continuity';
+import { isCurrentReviewFinding, resolveReviewAttempts, type PhaseRefs, type PhaseResults } from '@/features/ai/review-attempts';
 import type { Locale, Revision } from '@/features/articles/types';
 import { latestJob } from '@/features/jobs/queue';
 import { jobStatusLabels, type JobStatus } from '@/features/jobs/types';
@@ -16,6 +17,8 @@ export type PublicationReviewToken = { id: string; status: JobStatus } | null;
 
 export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 'title' | 'slug' | 'body' | 'tags' | 'hash' | 'sourceRevisionId'> & {
   review: PublicationReviewToken;
+  phases?: PhaseRefs;
+  results?: PhaseResults;
   lifecycleToken: string;
   findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null; sourceRevisionId?: string; contextChanged?: boolean }>;
   publishedRevisionId: string | null;
@@ -50,13 +53,17 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     .select('revision_id').eq('article_id', revision.article_id).eq('locale', revision.locale).single();
   if (headError || head?.revision_id !== revision.id) raise({ message: 'STALE' });
   const reviewJob = await latestJob(owner, 'review', revision.id);
-  let findings: PublicationPreview['findings'] = [];
-  if (reviewJob) {
+  const attempts = await resolveReviewAttempts(reviewJob, async () =>
+    supabase.rpc('owner_review_attempts', { p_revision_id: revision.id }));
+  const sources = [...new Set(Object.values(attempts.results).filter((id): id is string => Boolean(id)))];
+  const current = await Promise.all(sources.map(async jobId => {
     const { data, error } = await supabase.from('review_findings')
-      .select('id,quote,phase').eq('revision_id', revision.id).eq('job_id', reviewJob.id);
+      .select('id,quote,phase').eq('revision_id', revision.id).eq('job_id', jobId);
     if (error) raise(error);
-    findings = (data ?? []) as PublicationPreview['findings'];
-  }
+    return (data ?? []) as PublicationPreview['findings'];
+  }));
+  const findings = current.flatMap((rows, index) => rows.filter(row =>
+    isCurrentReviewFinding({ ...row, phase: row.phase ?? null, jobId: sources[index] }, attempts.results)));
   const { data: inherited, error: inheritedError } = await supabase.rpc('owner_review_continuity', { p_revision_id: revision.id });
   if (inheritedError || !Array.isArray(inherited)) raise(inheritedError ?? { message: 'PUBLICATION_FAILED' });
   findings.push(...(inherited as PriorFinding[]).filter(isPriorWarning).map(({ id, quote, phase, sourceRevisionId, contextChanged }) =>
@@ -80,6 +87,8 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     sourceRevisionId: revision.source_revision_id,
     review: reviewJob ? { id: reviewJob.id, status: reviewJob.status } : null,
     findings,
+    phases: attempts.phases,
+    results: attempts.results,
     lifecycleToken: lifecycle.lifecycleToken,
     publishedRevisionId: lifecycle.publishedRevisionId,
     publishedSlug: lifecycle.publishedSlug,

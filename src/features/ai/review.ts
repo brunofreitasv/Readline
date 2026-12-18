@@ -208,3 +208,22 @@ export function reviewPhaseStatuses(job: { status: string; checkpoint: Record<st
   return { active, editorialStatus: resolve(checkpoint?.editorialStatus, true),
     factualStatus: resolve(checkpoint?.factualStatus, searchEnabled) };
 }
+
+export function checkpointPhaseStatus(
+  job: { status: string; checkpoint: Record<string, unknown> },
+  phase: 'editorial' | 'factual',
+): ReviewPhaseStatus | 'queued' | 'running' {
+  const checkpoint = job.checkpoint?.version === 2 ? job.checkpoint as ReviewCheckpointV2 : null;
+  const recorded = phase === 'editorial' ? checkpoint?.editorialStatus : checkpoint?.factualStatus;
+  if (recorded && recorded !== 'pending' && recorded !== 'not_started') return recorded;
+  switch (job.status) {
+    case 'running':
+      return phase === 'factual' && (!checkpoint || checkpoint.nextPhase === 'editorial') ? 'queued' : 'running';
+    case 'queued': case 'cancelled': case 'failed':
+      return job.status;
+    case 'uncertain':
+      return 'failed';
+    default:
+      return 'not_started';
+  }
+}

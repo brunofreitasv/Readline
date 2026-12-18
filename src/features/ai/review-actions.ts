@@ -9,7 +9,8 @@ import { readAiConfig, readReviewSearchKey } from './budget';
 import { REVIEW_LIMITS, type EditorialCategory, type FactualOutcome, type Finding } from './contracts';
 import { reviewOptions } from './review-source-hints';
 import type { PriorFinding } from './review-continuity';
-import { applyEditorialEdits, reviewPhaseStatuses } from './review';
+import { applyEditorialEdits } from './review';
+import { resolveReviewAttempts, type PhaseRef, type ReviewPhase } from './review-attempts';
 
 export type ReviewFinding = Finding & {
   decision: 'accepted' | 'rejected' | null;
@@ -22,33 +23,45 @@ export type ReviewFinding = Finding & {
 export async function loadReviewAction(revisionId: string) {
   const owner = await requireOwner();
   const client = await createClient();
-  // A terminal phase is committed in the same transaction as its findings.
-  // Read the job first so a just-completed poll cannot report "completed"
-  // paired with an earlier missing result.
   const job = await latestJob(owner, 'review', revisionId);
+  const attempts = await resolveReviewAttempts(job, async () =>
+    client.rpc('owner_review_attempts', { p_revision_id: revisionId }));
+  const sources = [...new Set(Object.values(attempts.results).filter((id): id is string => Boolean(id)))];
   const selectFindings = () => client.from('review_findings')
     .select('id,quote,category,status,explanation,suggestion,evidence,decision,phase,editorialCategory:editorial_category,outcome,jobId:job_id')
     .eq('revision_id', revisionId);
   const history = selectFindings();
-  if (job) history.or(`job_id.is.null,job_id.neq.${job.id}`);
-  // A long review history may hit the API's row cap. Fetch the current,
-  // bounded job separately so older runs cannot hide its findings.
+  if (sources.length > 1) history.or('job_id.is.null,job_id.not.in.(' + sources.join(',') + ')');
+  else if (sources.length === 1) history.or('job_id.is.null,job_id.neq.' + sources[0]);
+  // Separate the current sources from the capped history query.
   const [current, previous, continuity] = await Promise.all([
-    job ? selectFindings().eq('job_id', job.id).order('created_at').order('id') : { data: [], error: null },
+    Promise.all(sources.map(id => selectFindings().eq('job_id', id).order('created_at').order('id'))),
     history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
     client.rpc('owner_review_continuity', { p_revision_id: revisionId }),
   ]);
-  if (current.error || previous.error || continuity.error || !Array.isArray(continuity.data)) throw new Error('REVIEW_READ_FAILED');
-  const calls = Array.isArray(job?.checkpoint.calls) ? job.checkpoint.calls : [];
+  if (current.some(result => result.error) || previous.error || continuity.error || !Array.isArray(continuity.data)) {
+    throw new Error('REVIEW_READ_FAILED');
+  }
+  const calls = Array.isArray(job?.checkpoint?.calls) ? job.checkpoint.calls : [];
   const config = readAiConfig();
   const enabled = config !== null;
+  const searchEnabled = Boolean(readReviewSearchKey(config));
+  const phaseDisplayStatus = (status: PhaseRef['status'] | undefined, available: boolean) => {
+    if (status === 'queued' || status === 'running') return 'pending' as const;
+    if (status && status !== 'not_started') return status;
+    if (!enabled) return 'disabled' as const;
+    return available ? 'not_started' as const : 'unavailable' as const;
+  };
   return {
+    ...attempts,
     enabled,
-    searchEnabled: Boolean(readReviewSearchKey(config)),
+    searchEnabled,
     continuity: continuity.data as PriorFinding[],
-    ...reviewPhaseStatuses(job, enabled, Boolean(readReviewSearchKey(config))),
+    active: job?.status === 'queued' || job?.status === 'running',
+    editorialStatus: phaseDisplayStatus(attempts.phases.editorial?.status, true),
+    factualStatus: phaseDisplayStatus(attempts.phases.factual?.status, searchEnabled),
     job: job && { id: job.id, status: job.status, errorCode: job.errorCode, steps: calls.length },
-    findings: [...(current.data ?? []), ...(previous.data ?? [])] as ReviewFinding[],
+    findings: [...current.flatMap(result => result.data ?? []), ...(previous.data ?? [])] as ReviewFinding[],
   };
 }
 
@@ -67,11 +80,23 @@ export async function requestReviewAction(revisionId: string, input?: unknown) {
     // The queue deduplicates per revision. Never present another tab's
     // already-running job as having accepted these settings.
     const queued = reviewOptions(job.payload?.reviewOptions);
-    if (JSON.stringify(queued) !== JSON.stringify(options)) return { ok: false as const, code: 'REVIEW_ACTIVE' };
+    if (job.reviewScope !== 'full' || JSON.stringify(queued) !== JSON.stringify(options)) return { ok: false as const, code: 'REVIEW_ACTIVE' };
     return { ok: true as const };
   } catch (error) {
     return { ok: false as const, code: error instanceof Error && error.message === 'STALE' ? 'STALE' : 'QUEUE_FAILED' };
   }
+}
+
+export async function retryPhaseAction(revisionId: string, phase: ReviewPhase, expectedGeneration: number): Promise<string> {
+  await requireOwner();
+  if (!z.uuid().safeParse(revisionId).success || (phase !== 'editorial' && phase !== 'factual')
+    || !Number.isSafeInteger(expectedGeneration) || expectedGeneration < 1) throw new Error('INVALID_REVIEW_PHASE');
+  const client = await createClient();
+  const { data, error } = await client.rpc('retry_review_phase', {
+    p_revision_id: revisionId, p_phase: phase, p_expected_generation: expectedGeneration,
+  });
+  if (error || typeof data !== 'string') throw new Error(error?.message ?? 'QUEUE_FAILED');
+  return data;
 }
 
 export async function cancelReviewAction(id: string) {

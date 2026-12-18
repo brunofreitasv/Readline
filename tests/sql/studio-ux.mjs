@@ -1,0 +1,114 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { PGlite } from '@electric-sql/pglite';
+
+const db = new PGlite();
+try {
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;
+    grant usage on schema auth to anon, authenticated, service_role;
+  `);
+  const migrations = 'supabase/migrations';
+  for (const name of readdirSync(migrations).filter(name => name.endsWith('.sql')).sort()) {
+    await db.exec(readFileSync(`${migrations}/${name}`, 'utf8'));
+  }
+
+  const [owner, article, revision] = Array.from({ length: 3 }, () => randomUUID());
+  await db.query('insert into public.owners(user_id) values ($1)', [owner]);
+  await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [article, owner]);
+  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Fixture','fixture','First. Second.',repeat('a',64))", [revision, article]);
+  await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [article, revision]);
+
+  const rpc = (role, statement, params = []) => db.transaction(async tx => {
+    await tx.exec('set local role ' + role);
+    if (role === 'authenticated') await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [owner]);
+    return (await tx.query(statement, params)).rows[0]?.result;
+  });
+  const asOwner = (...args) => rpc('authenticated', ...args);
+  const asWorker = (...args) => rpc('service_role', ...args);
+  const state = () => asOwner('select public.owner_review_attempts($1) as result', [revision]);
+  const enqueue = () => asOwner("select public.enqueue_job('review',$1,'{}') as result", [revision]);
+  const claim = () => asWorker('select public.claim_job() as result');
+  const finish = (job, status, checkpoint, findings = []) => asWorker(
+    'select public.finish_job_step($1,$2,$3,$4,null,false,$5) as result',
+    [job.id, job.lease_token, status, JSON.stringify(checkpoint), JSON.stringify(findings)]);
+  const retry = generation => asOwner("select public.retry_review_phase($1,'factual',$2) as result", [revision, generation]);
+
+  await enqueue();
+  const editorialLease = await claim();
+  const editorialFinding = { id: randomUUID(), quote: 'First.', category: 'opinion', status: 'inconclusive',
+    explanation: 'Clarity', suggestion: 'First sentence.', evidence: [], phase: 'editorial',
+    editorialCategory: 'clarity', outcome: 'suggestion' };
+  const checkpoint = { version: 2, editorialStatus: 'completed', factualStatus: 'pending', nextPhase: 'claims', calls: [] };
+  await finish(editorialLease, 'queued', checkpoint, [editorialFinding]);
+  const factualLease = await claim();
+  await finish(factualLease, 'failed', { ...checkpoint, factualStatus: 'failed', nextPhase: 'done' });
+
+  const before = await state();
+  const attempts = await Promise.allSettled([retry(1), retry(1)]);
+  assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(attempts.filter(result => result.status === 'rejected').length, 1);
+  const queuedJobs = (await db.query("select * from public.jobs where revision_id=$1 and status='queued'", [revision])).rows;
+  assert.equal(queuedJobs.length, 1);
+  assert.equal(queuedJobs[0].review_scope, 'factual');
+  const after = await state();
+  assert.deepEqual(after.editorial, before.editorial);
+  assert.equal(after.results.editorial, editorialLease.id);
+  assert.equal(after.factual.status, 'queued');
+
+  const staleCompletionAccepted = await finish(factualLease, 'succeeded', { ...checkpoint, factualStatus: 'completed' })
+    .then(() => true, error => {
+      assert.equal(error.message, 'STALE_LEASE');
+      return false;
+    });
+  assert.equal(staleCompletionAccepted, false);
+  assert.deepEqual(await state(), after);
+
+  const retryLease = await claim();
+  const factualFinding = { id: randomUUID(), quote: 'Second.', category: 'fact', status: 'contradicted',
+    explanation: 'The source contradicts this.', suggestion: null, evidence: [{ title: 'Fixture evidence' }],
+    phase: 'factual', editorialCategory: null, outcome: 'challenged' };
+  await finish(retryLease, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [factualFinding]);
+  const completed = await state();
+  assert.deepEqual(completed.editorial, before.editorial);
+  assert.equal(completed.results.factual, retryLease.id);
+  assert.equal(completed.observedSearch, false);
+
+  const editorialRetry = await asOwner("select public.retry_review_phase($1,'editorial',1) as result", [revision]);
+  await asOwner('select public.cancel_job($1) as result', [editorialRetry]);
+  const cancelled = await state();
+  assert.equal(cancelled.editorial.status, 'cancelled');
+  assert.deepEqual(cancelled.factual, completed.factual);
+  assert.deepEqual(cancelled.results, completed.results);
+  await assert.rejects(retry(1), { message: 'STALE' });
+  await assert.rejects(rpc('anon', 'select public.retry_review_phase($1,$2,$3)', [revision, 'factual', 2]), { code: '42501' });
+
+  await retry(2);
+  const insufficient = await claim();
+  await finish(insufficient, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done',
+    calls: [{ usage: { searchRequests: 1 } }] }, [{
+    ...factualFinding, id: randomUUID(), outcome: 'insufficient', evidence: [], status: 'inconclusive',
+  }]);
+  const retainedWarnings = await asOwner('select public.owner_review_continuity($1) as result', [revision]);
+  assert.deepEqual(retainedWarnings.map(finding => finding.id), [factualFinding.id]);
+  assert.equal((await state()).observedSearch, true);
+
+  const latest = await state();
+  const lifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
+  const release = ids => asOwner('select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as result',
+    [revision, 'a'.repeat(64), ids, insufficient.id, 'succeeded', lifecycle.lifecycleToken]);
+  const currentFactual = (await db.query('select id from public.review_findings where job_id=$1', [latest.results.factual])).rows[0].id;
+  await assert.rejects(release([currentFactual, factualFinding.id]), { message: 'FINDINGS_UNACKNOWLEDGED' });
+  assert.ok(await release([currentFactual, factualFinding.id, editorialFinding.id]));
+
+  console.log('Studio review attempt checks passed');
+} finally {
+  await db.close();
+}
