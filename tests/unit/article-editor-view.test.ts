@@ -45,7 +45,7 @@ describe('one editable original', () => {
     const markup = renderToStaticMarkup(createElement(ArticleEditor, props));
     expect(markup).toContain('Arquivo preservado');
     expect(markup).toContain('Revisar artigo');
-    expect(markup).not.toMatch(/Versão em|Cancelar tradução|Gerar versão|Em fila/);
+    expect(markup).not.toMatch(/Cancelar tradução|Gerar versão|Em fila/);
   });
 
   it('offers one enabled publication action for the saved original without pair review or AI', () => {
@@ -84,6 +84,15 @@ describe('one editable original', () => {
       }));
       expect(html).toMatch(/<button[^>]+disabled="">Publicar/);
     }
+  });
+
+  it('shows one blocking instruction while a review is active', () => {
+    const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, reviewActive: true,
+      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
+    }));
+    expect(html.match(/Aguarde ou cancele a revisão para publicar/g) ?? []).toHaveLength(1);
+    expect(html).not.toContain('Você pode publicar mesmo assim');
+    expect(html).toMatch(/<button[^>]+disabled="">Publicar/);
   });
 
 });

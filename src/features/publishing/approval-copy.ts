@@ -2,7 +2,9 @@ import type { InterfaceLocale } from '@/features/interface-language/locale';
 
 const pt = {
   published: "Publicado no blog.",
-  activeReview: "Aguarde ou cancele a revisão para poder publicar.",
+  activeReview: "Aguarde ou cancele a revisão para publicar",
+  saveBeforePublish: "Salve o texto e confira a versão antes de publicar.",
+  confirmFindings: "Reconheça os apontamentos antes de publicar.",
   publicationStale: "A publicação no blog mudou. Confira o estado atual antes de confirmar novamente.",
   sourceConflict: "Retire as edições atuais do blog antes de publicar este original.",
   staleReview: "A revisão mudou. Confira e reconheça os apontamentos atuais antes de publicar.",
@@ -35,7 +37,9 @@ const pt = {
 
 const en: typeof pt = {
   published: "Published on the blog.",
-  activeReview: "Wait or cancel the review before publishing.",
+  activeReview: "Wait or cancel the review before publishing",
+  saveBeforePublish: "Save the text and check the revision before publishing.",
+  confirmFindings: "Acknowledge the findings before publishing.",
   publicationStale: "The blog publication changed. Check the current state before confirming again.",
   sourceConflict: "Withdraw the current blog editions before publishing this original.",
   staleReview: "The review changed. Check and acknowledge the current findings before publishing.",

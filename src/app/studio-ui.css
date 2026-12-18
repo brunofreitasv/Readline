@@ -500,6 +500,26 @@
 .studio-history-details summary { cursor: pointer; }
 .studio-history-details[open] summary { margin-block-end: 12px; }
 
+.studio-editor-header {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: -32px 0 0;
+  padding: 12px 16px;
+  border-block-end: 1px solid var(--editorial-border);
+  background: var(--editorial-surface);
+}
+.studio-editor-header h1 { margin: 0; font-size: clamp(20px, 4vw, 28px); }
+.studio-editor-header p { margin: 2px 0 0; font-size: 12px; }
+.studio-editor-header > div { min-width: 0; overflow-wrap: anywhere; }
+.studio-step-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.studio-step-nav a[aria-current='step'] { border-color: var(--editorial-accent); color: var(--editorial-accent); font-weight: 650; }
+.studio-editor-header :focus { scroll-margin-block-start: 100px; }
+
 .studio-findings blockquote {
   margin: 4px 0;
   padding-inline-start: 12px;

@@ -24,7 +24,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page).toHaveURL('/studio');
     await expect(page.getByText(/Conectar LinkedIn/)).toHaveCount(0);
     expect((await page.goto('/studio/distribution/' + revisionId))?.status()).toBe(404);
-    await page.goto('/studio/articles/' + articleId);
+    await page.goto('/studio/articles/' + articleId + '?step=review');
     await expect(page.getByRole('heading', { name: 'Revisar artigo' })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Solicitar revisão' })).toHaveCount(1);
     await expect(page.getByRole('heading', { name: 'Revisão editorial' })).toBeVisible();
@@ -39,6 +39,21 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+test('studio steps preserve the draft when browser history restores the prior step', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/' + articleId + '?source=fixture');
+  const body = page.getByRole('textbox', { name: 'Markdown', exact: true });
+  const longDraft = 'Texto local longo ainda não salvo.\n\n'.repeat(80);
+  await body.fill(longDraft);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await expect(page).toHaveURL(/step=review/);
+  await page.goBack();
+  await expect(page.getByRole('link', { name: 'Escrever', exact: true })).toHaveAttribute('aria-current', 'step');
+  await expect(body).toHaveValue(longDraft);
+});
+
 test('cannot approve a preview whose full review is missing or failed; retries restore exact findings', async ({ page, request }) => {
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
   const setFault = async (mode: 'error' | 'missing' | null) => {
@@ -50,7 +65,7 @@ test('cannot approve a preview whose full review is missing or failed; retries r
   try {
     for (const mode of ['missing', 'error'] as const) {
       await setFault(mode);
-      await page.goto('/studio/articles/' + articleId);
+      await page.goto('/studio/articles/' + articleId + '?step=publish');
       await expect(page.getByText('Não foi possível sincronizar a revisão e a publicação.')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
       await expect(page.getByRole('group', { name: 'Reconheça os apontamentos antes de publicar' })).toHaveCount(0);
@@ -74,7 +89,7 @@ test('failed review links directly to the single article diagnostics panel', asy
   await expect(page).toHaveURL('/studio');
   try {
     await setFault('revision-failed');
-    await page.goto('/studio/articles/' + articleId);
+    await page.goto('/studio/articles/' + articleId + '?step=review');
     const panel = page.locator('#article-diagnostics');
     await expect(panel).toHaveJSProperty('open', false);
     await expect(page.getByText('Não foi possível carregar a revisão', { exact: false })).toBeVisible();
@@ -92,7 +107,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
-  await page.goto('/studio/articles/' + articleId);
+  await page.goto('/studio/articles/' + articleId + '?step=review');
   await expect(page.getByText('Evidência insuficiente', { exact: true })).toBeVisible();
   await expect(page.getByText(/Trecho retornado pelo Tavily; página integral não verificada/)).toBeVisible();
   const editor = page.getByRole('textbox', { name: 'Markdown', exact: true });
@@ -124,6 +139,8 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   // A second client changes the review token while the first has no review.
   const second = await context.newPage();
   await second.goto('/studio/articles/' + articleId);
+  await second.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   const publish = page.getByRole('button', { name: 'Publicar', exact: true });
   const inheritedWarning = page.getByRole('checkbox', { name: /Apontamento factual anterior: A informação/ });
   await expect(inheritedWarning).toBeVisible();
@@ -131,7 +148,9 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await inheritedWarning.check();
   await expect(publish).toBeEnabled();
   await second.getByRole('button', { name: 'Solicitar revisão' }).click();
-  await expect(second.getByText('Aguarde ou cancele a revisão para poder publicar.')).toBeVisible();
+  await second.getByRole('link', { name: 'Publicar', exact: true }).click();
+  await expect(second.getByText('Aguarde ou cancele a revisão para publicar', { exact: true })).toBeVisible();
+  await expect(second.getByText('Você pode publicar mesmo assim')).toHaveCount(0);
   await expect(second.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
   await second.getByRole('button', { name: 'Cancelar revisão' }).click();
   await expect(second.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
@@ -145,13 +164,16 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(page.getByText('Não há canais de distribuição para esta publicação.', { exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: 'Ver artigo' })).toHaveAttribute('href', '/pt/artigos/fixture-private');
 
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await editor.fill('Primeira edição atualizada.');
   await page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }).click();
+  await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });
   await expect(update).toBeEnabled();
   // The preview was approved against a live original. A concurrent
   // withdrawal must not be undone by submitting that earlier preview.
   await second.reload();
+  await second.getByRole('link', { name: 'Publicar', exact: true }).click();
   second.once('dialog', dialog => dialog.accept());
   await second.getByRole('button', { name: 'Retirar do blog', exact: true }).click();
   await expect(second.getByText('Retirado do blog.', { exact: true })).toBeVisible();

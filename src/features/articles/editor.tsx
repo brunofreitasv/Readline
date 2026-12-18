@@ -6,6 +6,7 @@ import { ReviewPanel } from '@/features/ai/review-panel';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './editor-copy';
+import { StudioSteps, useStudioStep, type EditorStep } from './studio-steps';
 import type { Revision, RevisionInput } from './types';
 import { deleteDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 
@@ -72,13 +73,17 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
   });
   const router = useRouter();
+  const { step, navigate } = useStudioStep();
+  const titleRef = useRef<HTMLHeadingElement>(null);
   const [draft, setDraft] = useState(initial);
   const [tagText, setTagText] = useState(initial.tags.join(', '));
   const [head, setHead] = useState(current);
+  const [publishedVersion, setPublishedVersion] = useState<string | null | undefined>(current ? undefined : null);
   const [localHistory, setHistory] = useState(initialHistory);
   const history = [...new Map([...initialHistory, ...localHistory].map((item) => [item.id, item])).values()]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const refreshPublication = useCallback(() => router.refresh(), [router]);
+  const updatePublishedVersion = useCallback((revisionId: string | null) => setPublishedVersion(revisionId), []);
   const [status, setStatus] = useState<keyof typeof labels>(recoveredConflict ? 'recoveredConflict' : workingToken ? 'draftSaved' : 'saved');
   const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
@@ -87,6 +92,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const [applyingReview, setApplyingReview] = useState(false);
   const [draftToken, setDraftToken] = useState(workingToken);
   const [needsReconciliation, setNeedsReconciliation] = useState(recoveredConflict);
+  useEffect(() => { setHead(current); }, [current]);
   const checkpointWindowStarted = useRef<number | null>(null);
   const unsavedSince = useRef<number | null>(null);
   const newArticleId = useRef<string | null>(null);
@@ -110,6 +116,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         failedVersion.current = version;
         conflicting.current = result.code === 'CONFLICT';
         setStatus(conflicting.current ? 'saveConflict' : 'saveFailed');
+        if (conflicting.current) router.refresh();
         return false;
       }
       setDraftToken(result.token);
@@ -126,14 +133,18 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       setHasUnsavedChanges(dirty.current);
       failedVersion.current = null;
       setStatus(dirty.current ? 'unsaved' : result.token ? 'draftSaved' : 'saved');
-      if (!draft.articleId) window.history.replaceState(null, '', `/studio/articles/${articleId}`);
+      if (!draft.articleId) {
+        const url = new URL(window.location.href);
+        url.pathname = `/studio/articles/${articleId}`;
+        window.history.replaceState(window.history.state, '', url);
+      }
       return !dirty.current;
     } catch {
       failedVersion.current = version;
       setStatus('saveFailed');
       return false;
     } finally { saving.current = false; setBusy(false); }
-  }, [applyingReview, busy, draft, head, draftToken, validCheckpoint]);
+  }, [applyingReview, busy, draft, head, draftToken, router, validCheckpoint]);
 
   useEffect(() => {
     if (!hasUnsavedChanges || busy || needsReconciliation || conflicting.current || failedVersion.current === editVersion.current) return;
@@ -173,6 +184,10 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   useEffect(() => {
     if (openReview && head) document.getElementById('review-heading')?.focus();
   }, [openReview, head]);
+  useEffect(() => {
+    titleRef.current?.focus({ preventScroll: true });
+    titleRef.current?.scrollIntoView({ block: 'start' });
+  }, [step]);
 
   useEffect(() => {
     let current = true;
@@ -238,8 +253,20 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     }
   }
 
+  const stepLabels: Record<EditorStep, string> = { write: labels.stepWrite, review: labels.stepReview, publish: labels.stepPublish };
+  const nextStep: Record<EditorStep, EditorStep> = { write: 'review', review: 'publish', publish: 'write' };
+  const nextAction: Record<EditorStep, string> = { write: labels.continueReview, review: labels.continuePublish, publish: labels.backToWriting };
   return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
-    <h1>{labels.heading}</h1>
+    <header className="studio-editor-header">
+      <div><h1 ref={titleRef} tabIndex={-1}>{labels.heading}</h1>
+        <p>{labels.editingVersion}: <span lang={draft.locale}>{head?.title || draft.title || labels.untitled}</span> · {head?.id ?? '—'}</p>
+        <p>{labels.publicVersion}: {publishedVersion === undefined ? labels.loadingVersion : publishedVersion ?? labels.noPublicVersion}</p>
+        <p className="studio-save-status" role="status">{labels[status]}</p>
+      </div>
+      <button className="studio-button studio-button--primary" type="button" onClick={() => navigate(nextStep[step])}>{nextAction[step]}</button>
+    </header>
+    <StudioSteps step={step} onChange={navigate} labels={stepLabels}>
+    <section hidden={step !== 'write'}>
     <div className="studio-panel">
       <div className="studio-editor-fields">
         <label className="studio-field studio-field--wide">{labels.title}
@@ -266,7 +293,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         </label>
       </div>
       <div className="studio-actions studio-panel-divider">
-        <p className="studio-save-status" role="status">{labels[status]}</p>
         <button className={needsCheckpoint ? "studio-button studio-button--primary" : "studio-button"} type="button" disabled={applyingReview || busy || !needsCheckpoint || !validCheckpoint || status === 'saveConflict'}
           onClick={async () => {
             setOpenReview(false);
@@ -279,10 +305,18 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       <h2 id="article-preview-title">{labels.preview}</h2>
       <article className="markdown studio-article-preview" lang={draft.locale} dangerouslySetInnerHTML={{ __html: preview }} />
     </section>
+    </section>
     {needsCheckpoint && <p className="studio-feedback">{labels.reviewCheckpointHint}</p>}
+    {(needsReconciliation || status === 'saveConflict') && <details className="studio-panel">
+      <summary>{labels.compareVersions}</summary>
+      <div className="studio-flow"><h2>{labels.localVersion}</h2><pre className="studio-plain-preview" lang={draft.locale}>{draft.body}</pre>
+        <h2>{labels.currentVersion}</h2>{head ? <pre className="studio-plain-preview" lang={head.locale}>{head.body}</pre> : <p>{labels.saved}</p>}</div>
+    </details>}
     {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
-      onPublicationChange={refreshPublication} />}
+      onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint}
+      conflict={needsReconciliation || status === 'saveConflict'} onPublicationVersion={updatePublishedVersion} />}
+    </StudioSteps>
     {archivedEditions}
     {history.length > 0 && <details className="studio-panel studio-history-details">
       <summary>{labels.history}</summary>

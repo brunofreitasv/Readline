@@ -34,6 +34,21 @@ const pt = {
   preview: "Prévia",
   history: "Histórico de revisões",
   restore: "Restaurar",
+  stepWrite: "Escrever",
+  stepReview: "Revisar",
+  stepPublish: "Publicar",
+  editing: "Em edição",
+  untitled: "Sem título",
+  editingVersion: "Versão em edição",
+  publicVersion: "Versão pública",
+  noPublicVersion: "Nenhuma",
+  loadingVersion: "Carregando…",
+  compareVersions: "Comparar com a versão atual",
+  localVersion: "Seu texto preservado",
+  currentVersion: "Versão atual salva",
+  continueReview: "Ir para revisão",
+  continuePublish: "Ir para publicação",
+  backToWriting: "Voltar a escrever",
 };
 
 const en: typeof pt = {
@@ -70,6 +85,21 @@ const en: typeof pt = {
   preview: "Preview",
   history: "Revision history",
   restore: "Restore",
+  stepWrite: "Write",
+  stepReview: "Review",
+  stepPublish: "Publish",
+  editing: "Editing",
+  untitled: "Untitled",
+  editingVersion: "Version in editing",
+  publicVersion: "Public version",
+  noPublicVersion: "None",
+  loadingVersion: "Loading…",
+  compareVersions: "Compare with the current version",
+  localVersion: "Your preserved text",
+  currentVersion: "Current saved version",
+  continueReview: "Go to review",
+  continuePublish: "Go to publishing",
+  backToWriting: "Back to writing",
 };
 
 export const copy: Record<InterfaceLocale, typeof pt> = { pt, en };

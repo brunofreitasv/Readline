@@ -12,11 +12,15 @@ import type { PublicationPreview } from '@/features/publishing/service';
 import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction } from './review-actions';
 import { applyEditorialEdits, safeEvidenceUrl } from './review';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
+import type { EditorStep } from '@/features/articles/studio-steps';
 
 type Props = {
   revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
   onApplyingChange: (applying: boolean) => void;
   onPublicationChange: () => void;
+  onPublicationVersion?: (revisionId: string | null) => void;
+  step?: EditorStep;
+  dirty?: boolean; conflict?: boolean;
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
@@ -36,7 +40,7 @@ function EvidenceList({ finding }: { finding: Finding }) {
   })}</ul>;
 }
 
-export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange }: Props) {
+export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, step = 'review', dirty = false, conflict = false }: Props) {
   const locale = useInterfaceLocale();
   const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
@@ -71,8 +75,9 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     }
     previousKey.current = nextKey;
     setSnapshot(ready ? { state: details, publication: candidate } : 'error');
+    if (ready) onPublicationVersion?.(candidate.publishedRevisionId);
     setRefreshing(false);
-  }, [revision.id, revision.hash]);
+  }, [revision.id, revision.hash, onPublicationVersion]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
@@ -149,7 +154,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   }
 
   return <>
-    <section className="studio-panel" aria-labelledby="review-heading">
+    <section className="studio-panel" aria-labelledby="review-heading" hidden={step !== 'review'}>
       <h2 id="review-heading" tabIndex={-1}>{labels.heading}</h2>
       <p className="studio-meta">{labels.intro}</p>
       {state?.searchEnabled && <details className="studio-inset">
@@ -266,10 +271,10 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         </li>)}</ul>
       </details>}
     </section>
-    {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
-      reviewActive={active} factualStatus={state?.factualStatus} onPublicationChange={onPublicationChange} onFindingsChange={refresh} />}
-    {snapshot === 'loading' && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
-    {snapshot === 'error' && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>
+    {publication && <div hidden={step !== 'publish'}><ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
+      reviewActive={active} dirty={dirty} conflict={conflict} factualStatus={state?.factualStatus} onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
+    {snapshot === 'loading' && <p className="studio-meta" role="status" hidden={step !== 'publish'}>{labels.loadingPublication}</p>}
+    {snapshot === 'error' && <div className="studio-feedback" hidden={step !== 'publish'}><p role="status">{labels.syncFailed}</p>
       <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
     </div>}
   </>;

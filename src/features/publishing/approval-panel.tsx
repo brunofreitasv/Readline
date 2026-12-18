@@ -8,9 +8,10 @@ import { editorialSnapshotKey } from '@/features/ai/editorial-snapshot';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
 import { ArticleDistributionPanel } from '@/features/distribution/article-panel';
 import type { PublicationPreview } from '@/features/publishing/service';
+import { publishGate } from './publish-gate';
 
-export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, factualStatus, onPublicationChange, onFindingsChange }: {
-  preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; factualStatus?: ReviewPhaseStatus;
+export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, dirty = false, conflict = false, factualStatus, onPublicationChange, onFindingsChange }: {
+  preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; dirty?: boolean; conflict?: boolean; factualStatus?: ReviewPhaseStatus;
   onPublicationChange: () => void; onFindingsChange: () => Promise<void>;
 }) {
   const labels = copy[useInterfaceLocale()];
@@ -20,8 +21,11 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
   const publishedRevision = preview.publishedRevisionId;
+  const changing = publishedRevision !== preview.id;
   const hasLive = publishedRevision || preview.hasHistoricalPublication || preview.publicationSourceConflict;
   const allAcknowledged = preview.findings.every((finding) => acknowledged.includes(finding.id));
+  const gate = publishGate({ conflict: conflict || Boolean(preview.publicationSourceConflict), dirty,
+    active: reviewActive, pending: changing && !allAcknowledged, live: publishedRevision === preview.id });
 
   async function publish() {
     setOperation('publish');
@@ -69,7 +73,6 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   }
 
   const articlePath = `/${preview.locale}/${preview.locale === 'pt' ? 'artigos' : 'articles'}`;
-  const changing = publishedRevision !== preview.id;
   return (
     <section className="studio-panel" aria-labelledby="publication-preview-title">
       <h2 id="publication-preview-title">{labels.publication}</h2>
@@ -80,7 +83,9 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
         <p>Tags: {preview.tags.length ? preview.tags.join(', ') : labels.noTags}</p>
         <pre className="studio-plain-preview" lang={preview.locale}>{preview.body}</pre>
       </details>
-      {changing && factualStatus !== 'completed' && <p className="studio-meta">{labels.unchecked}</p>}
+      {gate === 'wait' && <p className="studio-feedback" role="status">{labels.activeReview}</p>}
+      {gate === 'save' && <p className="studio-feedback" role="status">{labels.saveBeforePublish}</p>}
+      {gate === 'confirm' && <p className="studio-feedback" role="status">{labels.confirmFindings}</p>}
       {changing && preview.findings.length > 0 && (
         <fieldset className="studio-checklist" disabled={operation !== null || reviewActive || publishDisabled}>
           <legend>{labels.acknowledge}</legend>
@@ -101,7 +106,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
       {preview.publicationSourceConflict && <p className="studio-feedback" role="status">{labels.blocked}</p>}
       <div className="studio-actions studio-panel-divider">
         {changing && <button className="studio-button studio-button--primary" type="button"
-          disabled={operation !== null || publishDisabled || Boolean(preview.publicationSourceConflict) || !allAcknowledged || reviewActive}
+          disabled={operation !== null || publishDisabled || gate !== 'ready' || !allAcknowledged}
           onClick={() => void publish()}>
           {operation === 'publish' ? labels.publishing : preview.wasPublished ? labels.publishUpdate : labels.publish}
         </button>}

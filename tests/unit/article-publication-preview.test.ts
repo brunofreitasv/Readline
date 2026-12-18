@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { approveAndPublish, getPublicationPreview } from '@/features/publishing/service';
+import { publishGate } from '@/features/publishing/publish-gate';
 
 const fixture = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), persist: vi.fn().mockImplementation(() => ({
   abortSignal: async () => ({ data: true, error: null }),
@@ -90,4 +91,14 @@ it('correlates a release failure only after a bounded owner-scoped revision look
       diagnosticId: record.diagnosticId, revisionId: ownerRevision, code: 'REVIEW_STALE',
     }) });
   } finally { log.mockRestore(); }
+});
+
+it('gates publication in conflict, save, review, confirmation, live, then ready order', () => {
+  const ready = { conflict: false, dirty: false, active: false, pending: false, live: false };
+  expect(publishGate({ ...ready, active: true, pending: true })).toBe('wait');
+  expect(publishGate({ ...ready, pending: true })).toBe('confirm');
+  expect(publishGate({ ...ready, live: true })).toBe('live');
+  expect(publishGate({ ...ready, dirty: true, active: true, pending: true })).toBe('save');
+  expect(publishGate({ ...ready, conflict: true, dirty: true })).toBe('conflict');
+  expect(publishGate(ready)).toBe('ready');
 });
