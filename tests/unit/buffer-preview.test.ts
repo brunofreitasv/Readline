@@ -330,3 +330,35 @@ it('does not emit preview ready when the persisted lease is lost', async () => {
     expect(info.mock.calls.flat().join(' ')).not.toContain('PREVIEW_READY');
   } finally { info.mockRestore(); }
 });
+
+it('keeps the hook and concrete summary when only the optional takeaway exceeds the local X limit', async () => {
+  vi.stubEnv('SITE_URL', 'http://localhost:3000');
+  const summary = 'Testei o worker com uma revisão do artigo e comparei o estado registrado no Studio com o que apareceu no Buffer. O pedido só foi aceito depois de atualizar a conexão do canal.';
+  const hook = 'Rascunho não é post no ar.';
+  const takeaway = 'Confirme cada etapa antes de chamar uma publicação de concluída.';
+  fake.rpc.mockResolvedValueOnce({ data: { ...claimed, channels: [x], slug: 'dummy' }, error: null });
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([{ channelId: 'x', hook, summary, takeaway }]), usageMetadata });
+
+  await runNextDistributionPreview('draft');
+
+  expect(finish()).toMatchObject({ p_error_code: null, p_copies: [{ channelId: 'x',
+    text: hook + '\n\n' + summary + '\n\nVeja o post completo em:\nhttp://localhost:3000/pt/artigos/dummy' }] });
+});
+
+it('treats an empty optional takeaway as absent', () => {
+  expect(buildChannelCopy(event, x, 'Resumo concreto.', 'Gancho.', '  ').text)
+    .toBe(buildChannelCopy(event, x, 'Resumo concreto.', 'Gancho.').text);
+});
+
+it('logs the exact validation category without logging the model output', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const privateModelText = 'SEGREDO_DE_TESTE ' + 'conteudo '.repeat(35);
+  try {
+    fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], { ...goodCopy[1], summary: privateModelText }]), usageMetadata });
+    await runNextDistributionPreview('draft');
+    expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW' });
+    expect(log.mock.calls.some(([line]) => typeof line === 'string' && line.includes('"code":"INVALID_PREVIEW"')
+      && line.includes('"previewValidation":"copy_too_long"'))).toBe(true);
+    expect(JSON.stringify(log.mock.calls)).not.toContain('SEGREDO_DE_TESTE');
+  } finally { log.mockRestore(); }
+});

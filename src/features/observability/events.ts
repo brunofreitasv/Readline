@@ -25,6 +25,10 @@ const codes = [
   'PREVIEW_READY', 'PUBLICATION_STALE', 'STALE', 'FINDINGS_UNACKNOWLEDGED', 'REVIEW_ACTIVE',
   'ORIGINAL_ONLY', 'PUBLICATION_SOURCE_CONFLICT', 'INVALID_LOCALE',
 ] as const;
+const previewValidationReasons = ['invalid_json', 'invalid_shape', 'channel_mismatch', 'duplicate_copy',
+  'copy_field_invalid', 'prohibited_copy', 'hook_too_long', 'copy_too_long', 'unknown'] as const;
+export type PreviewValidationReason = (typeof previewValidationReasons)[number];
+
 const outcomes = ['ok', 'failed', 'retry', 'blocked'] as const;
 
 export type DiagnosticWorkflow = keyof typeof stages;
@@ -43,6 +47,7 @@ export type DiagnosticEvent = {
   attempt?: number;
   nextRetryAt?: string;
   httpStatus?: number;
+  previewValidation?: PreviewValidationReason;
   jobId?: string;
   revisionId?: string;
   eventId?: string;
@@ -82,7 +87,7 @@ function utcDate(value: unknown): value is string {
 /** Validate and project allowed scalars before sending to a log or diagnostic store. */
 export function sanitizeDiagnosticEvent(event: DiagnosticEvent): DiagnosticEvent | null {
   const { runId, diagnosticId, workflow, stage, outcome, code,
-    durationMs, attempt, nextRetryAt, httpStatus, jobId, revisionId, eventId, destinationId } = event;
+    durationMs, attempt, nextRetryAt, httpStatus, jobId, revisionId, eventId, destinationId, previewValidation } = event;
   if (!uuid(runId) || !uuid(diagnosticId)
     || typeof workflow !== 'string' || !Object.hasOwn(stages, workflow) || !(stages[workflow] as readonly string[]).includes(stage)
     || !outcomes.includes(outcome) || !codes.includes(code)) return null;
@@ -95,6 +100,8 @@ export function sanitizeDiagnosticEvent(event: DiagnosticEvent): DiagnosticEvent
   if (boundedInteger(attempt, 1, 2_147_483_647)) safe.attempt = attempt;
   if (utcDate(nextRetryAt)) safe.nextRetryAt = nextRetryAt;
   if (boundedInteger(httpStatus, 100, 599)) safe.httpStatus = httpStatus;
+  if (stage === 'distribution.preview' && code === 'INVALID_PREVIEW' && previewValidation
+    && previewValidationReasons.includes(previewValidation)) safe.previewValidation = previewValidation;
   if (uuid(jobId)) safe.jobId = jobId;
   if (uuid(revisionId)) safe.revisionId = revisionId;
   if (uuid(eventId)) safe.eventId = eventId;

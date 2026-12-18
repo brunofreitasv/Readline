@@ -7,7 +7,7 @@ import { REVIEW_LIMITS, type Evidence, type Finding, type FactualClaim, type Rev
 import { assessFactualClaim, parseEditorialSuggestions, parseFactualClaims, PUBLIC_RESEARCH_TOPICS } from './review';
 
 export class GeminiOutputError extends Error {
-  constructor(readonly usage: Usage, message: string) { super(message); }
+  constructor(readonly usage: Usage, message: string, options?: ErrorOptions) { super(message, options); }
 }
 
 export class ReviewOutputError extends GeminiOutputError {
@@ -134,9 +134,9 @@ export class GeminiProvider {
     }
     try {
       return { output: parse(JSON.parse(text)), usage };
-    } catch {
+    } catch (cause) {
       // The provider returned known usage even if the output is unusable.
-      throw options.preview ? new GeminiOutputError(usage, 'INVALID_PREVIEW') : new ReviewOutputError(usage);
+      throw options.preview ? new GeminiOutputError(usage, 'INVALID_PREVIEW', { cause }) : new ReviewOutputError(usage);
     }
   }
 
