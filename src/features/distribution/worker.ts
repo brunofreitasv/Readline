@@ -33,8 +33,8 @@ const isRateLimit = (error: unknown) => error instanceof BufferError && error.co
 const observedAt = (ownerId: string, expectedGeneration: number, clock: Clock) => ({
   ownerId, expectedGeneration, checkedAt: clock().toISOString(),
 });
-async function observeBufferHealth(target: HealthTarget, client: BufferWorkerClient, clock: Clock): Promise<BufferHealthObservation> {
-  const observation = observedAt(target.ownerId, target.generation, clock);
+async function observeBufferHealth(target: HealthTarget, client: BufferWorkerClient, checkedAt: string): Promise<BufferHealthObservation> {
+  const observation = { ownerId: target.ownerId, expectedGeneration: target.generation, checkedAt };
   try {
     const account = await client.discover();
     const lost = lostBufferBinding(target, account);
@@ -118,10 +118,10 @@ async function dispatchBufferDestination(
     return true;
   }
 
-  // Store a new provider observation after claim. DB rechecks current public
-  // release, exact preview, config generation, and health under its own locks.
+  // Discovery runs after claim. Use the exact DB lease timestamp as its lower bound
+  // so app-clock skew or Date's millisecond rounding cannot invalidate a fresh check.
   const healthStart = performance.now();
-  const observed = await observeBufferHealth(claimed, client, clock);
+  const observed = await observeBufferHealth(claimed, client, claimed.leaseStartedAt);
   let stored: boolean;
   try {
     stored = await gateway.storeBufferHealth(observed);
@@ -279,7 +279,7 @@ async function refreshHealth(
   const target = await gateway.nextBufferHealthCheck();
   if (!target?.enabled || target.mode !== config.mode) return false;
   const start = performance.now();
-  const observed = await observeBufferHealth(target, client, clock);
+  const observed = await observeBufferHealth(target, client, clock().toISOString());
   try {
     const stored = await gateway.storeBufferHealth(observed);
     const healthy = stored && observed.health === 'healthy';

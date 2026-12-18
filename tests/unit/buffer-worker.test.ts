@@ -69,6 +69,21 @@ describe('Buffer one-time dispatch', () => {
     }));
   });
 
+  it.each([-5_500, 6_000])('uses the database lease for dispatch health when the worker clock differs by %d ms', async (offset) => {
+    const { gateway, client } = setup();
+    // PostgreSQL precision matters: rounding this down to milliseconds also fails the fence.
+    const leaseStartedAt = '2026-12-16T12:00:00.000123+00:00';
+    const claimed = { ...destination, leaseStartedAt };
+    gateway.claimBufferDestination.mockResolvedValueOnce(claimed);
+    gateway.armBufferDestination.mockImplementationOnce(async () =>
+      gateway.storeBufferHealth.mock.lastCall?.[0].checkedAt === leaseStartedAt ? { ...arm, leaseStartedAt } : null);
+
+    await expect(dispatchNextBufferDestination(draft, gateway, client, () => new Date(now.valueOf() + offset))).resolves.toBe(true);
+    expect(gateway.storeBufferHealth).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ checkedAt: leaseStartedAt }));
+    expect(client.discover.mock.invocationCallOrder[0]).toBeLessThan(gateway.storeBufferHealth.mock.invocationCallOrder[0]);
+    expect(client.createPost).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'draft' }));
+  });
+
   it.each(['scheduled', 'sent'] as const)('persists true %s status on matching live intent', async (status) => {
     const { gateway, client, run } = setup();
     gateway.claimBufferDestination.mockResolvedValueOnce({ ...destination, mode: 'live' });

@@ -27,8 +27,9 @@ export function sqlBufferFixture(db, owner) {
     settings: () => value('select public.owner_buffer_settings() as v'),
     set: (generation, enabled, mode, ids = channels.map(c => c.channelId)) =>
       value('select public.owner_set_buffer_settings($1,$2,$3,$4,null) as v', [generation, enabled, mode, ids]),
-    discover: (generation, list = channels, account = 'fixture-account', org = 'fixture-org') =>
-      value("select public.store_buffer_health($1,$2,$3,$4,'healthy',clock_timestamp(),$5) as v", [owner, generation, account, org, JSON.stringify(list)]),
+    discover: (generation, list = channels, account = 'fixture-account', org = 'fixture-org', checkedAt = null) =>
+      value("select public.store_buffer_health($1,$2,$3,$4,'healthy',coalesce($6::timestamptz,clock_timestamp()),$5) as v",
+        [owner, generation, account, org, JSON.stringify(list), checkedAt]),
     distribution: (r) => value('select public.owner_article_distribution($1) as v', [r.articleId]),
     claimPreview: () => value('select public.claim_buffer_preview() as v'),
     approve: (event, channel, previewHash) => value('select public.owner_approve_buffer_preview($1,$2,$3) as v', [event, channel, previewHash]),
@@ -142,9 +143,9 @@ export async function checkBufferDistribution(db, { owner, other, legacy }) {
   await f.service();
   assert.deepEqual(await armV2(claim), { allowed: false, code: 'LEASE_LOST' });
   await db.exec("reset role");
-  await db.query("update public.buffer_destinations set lease_started_at=clock_timestamp(), lease_until=clock_timestamp()+interval '60 seconds' where event_id=$1 and channel_id=$2", [claim.eventId,claim.channelId]);
+  const currentLeaseStartedAt = await value("update public.buffer_destinations set lease_started_at=clock_timestamp(), lease_until=clock_timestamp()+interval '60 seconds' where event_id=$1 and channel_id=$2 returning to_jsonb(lease_started_at) as v", [claim.eventId,claim.channelId]);
   await f.service();
-  assert.equal(await f.discover(claim.generation), true);
+  assert.equal(await f.discover(claim.generation, undefined, undefined, undefined, currentLeaseStartedAt), true);
   assert.equal(await f.arm(claim, 'live'), null);
   assert.equal(await f.arm(claim, claim.mode, claim.generation + 1), null);
   assert.equal(await f.arm(claim, claim.mode, claim.generation, invalidHash), null);
