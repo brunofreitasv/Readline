@@ -182,6 +182,7 @@ test('failed review links directly to the single article diagnostics panel', asy
 });
 
 test('article index shows state separately from the original-language title', async ({ page }) => {
+  test.setTimeout(90_000);
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
@@ -189,12 +190,15 @@ test('article index shows state separately from the original-language title', as
   const setLocale = async (locale: 'pt' | 'en') => {
     await page.goto('/studio/settings');
     await page.getByRole('tab', { name: /Idioma da interface|Interface language/ }).click();
-    const select = page.getByLabel(/Idioma da interface|Interface language/);
+    const select = page.locator('#site-interface-language');
     const current = await select.inputValue();
     if (current !== locale) {
       await select.selectOption(locale);
       await page.getByRole('button', { name: /Salvar idioma|Save language/ }).click();
       await expect(page.getByRole('status').filter({ hasText: /Idioma salvo|Language saved/ })).toBeVisible();
+      await page.reload();
+      await page.getByRole('tab', { name: /Idioma da interface|Interface language/ }).click();
+      await expect(page.locator('#site-interface-language')).toHaveValue(locale);
     }
   };
   try {
