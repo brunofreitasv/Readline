@@ -6,7 +6,7 @@ import { ReviewPanel } from '@/features/ai/review-panel';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './editor-copy';
-import { StudioSteps, useStudioStep, type EditorStep } from './studio-steps';
+import { StudioStepNavigation, useStudioStep, type EditorStep } from './studio-steps';
 import type { Revision, RevisionInput } from './types';
 import { deleteDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 import { publishGate } from '@/features/publishing/publish-gate';
@@ -76,6 +76,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const router = useRouter();
   const { step, navigate } = useStudioStep();
   const titleRef = useRef<HTMLHeadingElement>(null);
+  const stickyHeaderRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(initial);
   const [tagText, setTagText] = useState(initial.tags.join(', '));
   const [head, setHead] = useState(current);
@@ -180,6 +181,15 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   useEffect(() => {
     titleRef.current?.focus({ preventScroll: true });
   }, [step]);
+  useEffect(() => {
+    const element = stickyHeaderRef.current;
+    if (!element) return;
+    const updateHeight = () => document.documentElement.style.setProperty('--studio-sticky-height', `${element.getBoundingClientRect().height}px`);
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(element);
+    return () => { observer.disconnect(); document.documentElement.style.removeProperty('--studio-sticky-height'); };
+  }, []);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (dirty.current) { event.preventDefault(); event.returnValue = ''; } };
@@ -272,9 +282,10 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     return index < 0 ? id.slice(0, 8) : labels.revisionNumber.replace('{number}', String(index + 1));
   };
   return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
+    <div className="studio-editor-sticky" ref={stickyHeaderRef}>
     <header className="studio-editor-header">
       <div><h1 ref={titleRef} tabIndex={-1}>{labels.heading}</h1>
-        <p>{labels.editingVersion}: <span lang={draft.locale}>{draft.title || labels.untitled}</span> · {versionLabel(head?.id ?? null)}</p>
+        <p>{labels.editingVersion}: <span className="studio-editing-title" title={draft.title || labels.untitled} lang={draft.locale}>{draft.title || labels.untitled}</span> · {versionLabel(head?.id ?? null)}</p>
         <p>{labels.publicVersion}: {publishedVersion === undefined ? labels.loadingVersion : versionLabel(publishedVersion)}</p>
         <p className="studio-save-status" role="status">{statusLabel}</p>
       </div>
@@ -284,7 +295,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         {saveBeforeContinue ? labels.saveVersionContinue : nextAction[step]}
       </button>
     </header>
-    <StudioSteps step={step} onChange={navigate} labels={stepLabels}>
+    <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
+    </div>
+    <>
     <section hidden={step !== 'write'}>
     <div className="studio-write-layout">
     <div className={`studio-panel studio-write-fields ${writingView === 'preview' ? 'studio-writing-hidden-mobile' : ''}`}>
@@ -347,7 +360,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint}
       conflict={needsReconciliation || status === 'saveConflict'} onPublicationVersion={updatePublishedVersion} />}
-    </StudioSteps>
+    </>
     {archivedEditions}
     {history.length > 0 && <details className="studio-panel studio-history-details">
       <summary>{labels.history}</summary>

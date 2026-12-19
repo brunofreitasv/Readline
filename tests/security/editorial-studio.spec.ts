@@ -69,25 +69,62 @@ test('studio steps preserve the draft when browser history restores the prior st
     .toEqual([12, 36]);
 });
 
-test('responsive writing keeps one rendered preview and restores the text selection', async ({ page }) => {
+test('responsive writing keeps one rendered preview, restores selection, and keeps the sticky header clear', async ({ page, browser }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
   await page.goto('/studio/articles/new?source=fixture');
+  await page.getByRole('textbox', { name: 'Título', exact: true }).fill('A very long article title '.repeat(30));
   const body = page.getByRole('textbox', { name: 'Markdown', exact: true });
-  await body.fill('**Git** renders correctly.\n\n' + 'long paragraph '.repeat(100));
+  await body.fill('**Git** renders correctly.\n\n```js\n' + 'const veryLongIdentifier = "wide code block";\n'.repeat(80) + '```');
   await body.evaluate(element => { const editor = element as HTMLTextAreaElement; editor.focus(); editor.setSelectionRange(3, 6); });
-  await page.getByRole('button', { name: 'Prévia', exact: true }).click();
+  await page.getByRole('button', { name: 'Prévia', exact: true }).focus();
+  await page.keyboard.press('Enter');
   await expect(page.locator('.studio-article-preview strong')).toHaveText('Git');
-  await page.getByRole('button', { name: 'Texto', exact: true }).click();
+  await page.getByRole('button', { name: 'Texto', exact: true }).focus();
+  await page.keyboard.press('Enter');
   await expect.poll(() => body.evaluate(element => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).selectionEnd])).toEqual([3, 6]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  let headerBox = await page.locator('.studio-editor-header').boundingBox();
+  let navigationBox = await page.locator('.studio-step-nav').boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(navigationBox).not.toBeNull();
+  expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(navigationBox!.y);
+  expect(navigationBox!.y).toBeGreaterThanOrEqual(0);
+  expect(navigationBox!.y + navigationBox!.height).toBeLessThanOrEqual(844);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const header = page.locator('.studio-editor-header');
+  const navigation = page.locator('.studio-step-nav');
+  headerBox = await header.boundingBox();
+  navigationBox = await navigation.boundingBox();
+  expect(headerBox).not.toBeNull();
+  expect(navigationBox).not.toBeNull();
+  expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(navigationBox!.y);
+  expect(navigationBox!.y).toBeGreaterThanOrEqual(0);
+  expect(navigationBox!.y + navigationBox!.height).toBeLessThanOrEqual(900);
+  await body.focus();
+  const focusedFieldTop = await body.evaluate(element => element.getBoundingClientRect().top);
+  const stickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
+  expect(focusedFieldTop).toBeGreaterThanOrEqual(stickyBottom);
   await expect(page.getByRole('button', { name: /Continuar para revisão|Salvar versão e continuar/ }).first()).toBeInViewport();
   await expect(page.getByRole('link', { name: 'Revisar', exact: true })).toBeInViewport();
   expect(await page.locator('.studio-article-preview').count()).toBe(1);
+
+  const touchContext = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  await touchContext.route('**/*', route => ['http://localhost:3039', 'http://127.0.0.1:54389'].includes(new URL(route.request().url()).origin)
+    ? route.continue() : route.abort());
+  const touchPage = await touchContext.newPage();
+  try {
+    await touchPage.goto('/login');
+    await touchPage.getByRole('button', { name: 'Entrar com Google' }).click();
+    await expect(touchPage).toHaveURL('/studio');
+    await touchPage.goto('/studio/articles/new?source=fixture');
+    await touchPage.getByRole('button', { name: 'Prévia', exact: true }).tap();
+    await expect(touchPage.locator('.studio-writing-preview')).toBeVisible();
+  } finally { await touchContext.close(); }
 });
 
 test('cannot approve a preview whose full review is missing or failed; retries restore exact findings', async ({ page, request }) => {

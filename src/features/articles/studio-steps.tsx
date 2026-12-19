@@ -48,16 +48,19 @@ export function useStudioStep() {
   return { step, navigate };
 }
 
+export function StudioStepNavigation({ step, onChange, labels }: {
+  step: EditorStep; onChange: (step: EditorStep) => void; labels: Record<EditorStep, string>;
+}) {
+  return <nav className="studio-step-nav" aria-label={labels.write + ', ' + labels.review + ', ' + labels.publish}>
+    {steps.map((item) => <a className="studio-button" key={item} href={`?step=${item}`}
+      aria-current={step === item ? 'step' : undefined}
+      onClick={(event) => { event.preventDefault(); onChange(item); }}>{labels[item]}</a>)}
+  </nav>;
+}
+
 export function StudioSteps({ step, onChange, labels, children }: {
   step: EditorStep; onChange: (step: EditorStep) => void;
   labels: Record<EditorStep, string>; children: ReactNode;
 }) {
-  return <>
-    <nav className="studio-step-nav" aria-label={labels.write + ', ' + labels.review + ', ' + labels.publish}>
-      {steps.map((item) => <a className="studio-button" key={item} href={`?step=${item}`}
-        aria-current={step === item ? 'step' : undefined}
-        onClick={(event) => { event.preventDefault(); onChange(item); }}>{labels[item]}</a>)}
-    </nav>
-    {children}
-  </>;
+  return <><StudioStepNavigation step={step} onChange={onChange} labels={labels} />{children}</>;
 }
