@@ -22,6 +22,16 @@ function units(value: string, service: ChannelService): number {
   return [...value.normalize('NFC')].reduce((total, char) => total + (char.charCodeAt(0) <= 0xff ? 1 : 2), 0);
 }
 
+function isLocalHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/u, '');
+  if (host === 'localhost' || host.endsWith('.localhost') || host === '[::1]') return true;
+  // WHATWG URL parsing canonicalizes supported IPv4 spellings first. Restrict
+  // this check to a dotted numeric address so a DNS name cannot match 127/8.
+  const octets = host.split('.');
+  return octets.length === 4 && octets.every(part => /^\d{1,3}$/u.test(part) && Number(part) <= 255)
+    && Number(octets[0]) === 127;
+}
+
 function cleanField(value: string): { text: string; reason: PreviewValidationReason | null } {
   if (typeof value !== 'string' || value.length > 2_000) return { text: '', reason: 'copy_field_invalid' };
   const text = value.trim();
@@ -51,7 +61,7 @@ export function validateCopy(fields: CopyFields, service: ChannelService, canoni
 
   let url: URL | null = null;
   try { url = new URL(canonicalUrl); } catch { reason ??= 'canonical_url_invalid'; }
-  const local = !!url && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]');
+  const local = !!url && isLocalHost(url.hostname);
   const blocks = [hook.text, summary.text];
   if (takeaway) blocks.push(labels[locale].takeaway + takeaway.text);
   blocks.push(labels[locale].link);

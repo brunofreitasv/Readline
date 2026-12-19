@@ -63,6 +63,24 @@ it('validates shared copy rules and weighted counts', () => {
   const overLimit = validateCopy({ hook: 'h', summary: 'a'.repeat(228) }, 'twitter', 'https://x.com', 'pt');
   expect(overLimit.reason).toBe('copy_too_long');
   expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'http://localhost:3000/path', 'pt').local).toBe(true);
+  for (const url of [
+    'http://127.0.0.2:3000/path', 'http://127.42.9.8/path', 'http://[0:0:0:0:0:0:0:1]:3000/path',
+    'http://preview.localhost:3000/path', 'http://a.preview.localhost/path',
+  ]) {
+    expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', url, 'pt').local).toBe(true);
+  }
+  const loopbackUnits = validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'http://127.0.0.2:3000/aaaaaa', 'pt').units;
+  const publicUnits = validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'https://example.org/path', 'pt').units;
+  expect(loopbackUnits).toBeGreaterThan(publicUnits);
+  const baseUrl = 'https://x.com/';
+  const baseText = validateCopy({ hook: 'h', summary: 's' }, 'twitter', baseUrl, 'pt').text;
+  const urlAt1500 = baseUrl + 'a'.repeat(1_500 - [...baseText].length);
+  const urlAt1501 = baseUrl + 'a'.repeat(1_501 - [...baseText].length);
+  const pointLimit = validateCopy({ hook: 'h', summary: 's' }, 'twitter', urlAt1500, 'pt');
+  expect([...pointLimit.text]).toHaveLength(1_500);
+  expect(pointLimit.units).toBeLessThan(280);
+  expect(pointLimit.reason).toBeNull();
+  expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', urlAt1501, 'pt').reason).toBe('copy_too_long');
   const english = validateCopy({ hook: 'one two three four five six seven eight nine ten', summary: '🧪' }, 'linkedin', 'https://x.com', 'en');
   expect(english.reason).toBeNull();
   expect(english.text).toContain('Read the full post:');
