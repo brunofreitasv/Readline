@@ -37,7 +37,7 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await page.getByRole('link', { name: 'Meu rascunho privado', exact: true }).click();
   await expect(page).toHaveURL(draftUrl);
   await page.reload();
-  await expect(markdown).toHaveValue('Texto mais novo durante a resposta lenta');
+  await expect(markdown).toHaveValue('Texto preservado após perda de conexão');
   await expect(saveStatus).toHaveText(savedStatus!);
   await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Salvar versão' }).evaluate(button => {
