@@ -69,6 +69,27 @@ test('studio steps preserve the draft when browser history restores the prior st
     .toEqual([12, 36]);
 });
 
+test('responsive writing keeps one rendered preview and restores the text selection', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/new?source=fixture');
+  const body = page.getByRole('textbox', { name: 'Markdown', exact: true });
+  await body.fill('**Git** renders correctly.\n\n' + 'long paragraph '.repeat(100));
+  await body.evaluate(element => { const editor = element as HTMLTextAreaElement; editor.focus(); editor.setSelectionRange(3, 6); });
+  await page.getByRole('button', { name: 'Prévia', exact: true }).click();
+  await expect(page.locator('.studio-article-preview strong')).toHaveText('Git');
+  await page.getByRole('button', { name: 'Texto', exact: true }).click();
+  await expect.poll(() => body.evaluate(element => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).selectionEnd])).toEqual([3, 6]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(page.getByRole('button', { name: /Continuar para revisão|Salvar versão e continuar/ }).first()).toBeInViewport();
+  await expect(page.getByRole('link', { name: 'Revisar', exact: true })).toBeInViewport();
+  expect(await page.locator('.studio-article-preview').count()).toBe(1);
+});
+
 test('cannot approve a preview whose full review is missing or failed; retries restore exact findings', async ({ page, request }) => {
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
   const setFault = async (mode: 'error' | 'missing' | null) => {

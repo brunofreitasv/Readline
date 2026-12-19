@@ -10,6 +10,7 @@ import { StudioSteps, useStudioStep, type EditorStep } from './studio-steps';
 import type { Revision, RevisionInput } from './types';
 import { deleteDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 import { publishGate } from '@/features/publishing/publish-gate';
+import { ArticlePreview } from './article-preview';
 
 type Props = {
   initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode; articleDiagnostics?: ReactNode;
@@ -85,12 +86,14 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const refreshPublication = useCallback(() => router.refresh(), [router]);
   const updatePublishedVersion = useCallback((revisionId: string | null) => setPublishedVersion(revisionId), []);
   const [status, setStatus] = useState<keyof typeof labels>(recoveredConflict ? 'recoveredConflict' : workingToken ? 'draftSaved' : 'noChanges');
-  const [preview, setPreview] = useState('');
   const [busy, setBusy] = useState(false);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [applyingReview, setApplyingReview] = useState(false);
   const [draftToken, setDraftToken] = useState(workingToken);
   const [savedAt, setSavedAt] = useState(initialSavedAt);
+  const [writingView, setWritingView] = useState<'text' | 'preview' | 'both'>('both');
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const selection = useRef<{ start: number; end: number; top: number } | null>(null);
   const [needsReconciliation, setNeedsReconciliation] = useState(recoveredConflict);
   const unsavedSince = useRef<number | null>(null);
   const newArticleId = useRef<string | null>(null);
@@ -179,12 +182,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }, [step]);
 
   useEffect(() => {
-    let current = true;
-    void renderMarkdownAction(draft.body).then((html) => { if (current) setPreview(html); })
-      .catch(() => { if (current) setPreview(''); });
-    return () => { current = false; };
-  }, [draft.body]);
-  useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (dirty.current) { event.preventDefault(); event.returnValue = ''; } };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
@@ -203,6 +200,15 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     markDirty();
     setTagText(value);
     setDraft((old) => ({ ...old, tags: value.split(',').map((tag) => tag.trim()).filter(Boolean) }));
+  }
+  function toggleWritingView(view: 'text' | 'preview') {
+    const editor = bodyRef.current;
+    if (editor && view === 'preview') selection.current = { start: editor.selectionStart, end: editor.selectionEnd, top: editor.scrollTop };
+    setWritingView(view);
+    if (view === 'text') requestAnimationFrame(() => {
+      const target = bodyRef.current;
+      if (target && selection.current) { target.scrollTop = selection.current.top; target.focus({ preventScroll: true }); target.setSelectionRange(selection.current.start, selection.current.end); }
+    });
   }
   function isArchived(revision: Revision) {
     return revision.locale !== draft.locale || revision.sourceRevisionId !== null;
@@ -280,13 +286,11 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     </header>
     <StudioSteps step={step} onChange={navigate} labels={stepLabels}>
     <section hidden={step !== 'write'}>
-    <div className="studio-panel">
+    <div className="studio-write-layout">
+    <div className={`studio-panel studio-write-fields ${writingView === 'preview' ? 'studio-writing-hidden-mobile' : ''}`}>
       <div className="studio-editor-fields">
         <label className="studio-field studio-field--wide">{labels.title}
           <input className="studio-control" disabled={applyingReview} value={draft.title} lang={draft.locale} maxLength={1000} onChange={(e) => change('title', e.target.value)} />
-        </label>
-        <label className="studio-field">Slug
-          <input className="studio-control" disabled={applyingReview} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} />
         </label>
         {!draft.articleId && <label className="studio-field">{labels.originalLanguage}
             <select className="studio-control" disabled={busy} value={draft.locale}
@@ -298,12 +302,16 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
               <option value="en">{labels.english}</option>
             </select>
           </label>}
-        <label className="studio-field studio-field--wide">Tags
-          <input className="studio-control" disabled={applyingReview} value={tagText} onChange={(e) => changeTags(e.target.value)} />
-        </label>
         <label className="studio-field studio-field--wide">Markdown
-          <textarea className="studio-control studio-control--code" disabled={applyingReview} value={draft.body} lang={draft.locale} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
+          <textarea ref={bodyRef} className="studio-control studio-control--code" disabled={applyingReview} value={draft.body} lang={draft.locale} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
         </label>
+        <details className="studio-field studio-field--wide"><summary>{labels.details}</summary>
+          <div className="studio-editor-fields studio-details-fields"><label className="studio-field">Slug
+            <input className="studio-control" disabled={applyingReview} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} />
+          </label><label className="studio-field">Tags
+            <input className="studio-control" disabled={applyingReview} value={tagText} onChange={(e) => changeTags(e.target.value)} />
+          </label></div>
+        </details>
       </div>
       <div className="studio-actions studio-panel-divider">
         <button className={needsCheckpoint ? "studio-button studio-button--primary" : "studio-button"} type="button" disabled={applyingReview || busy || !needsCheckpoint || !validCheckpoint || status === 'saveConflict'}
@@ -311,13 +319,18 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         {needsCheckpoint && !validCheckpoint && <p className="studio-feedback" role="status">{labels.noTitle}</p>}
         {status === 'saveFailed' && <button className="studio-button" type="button" disabled={busy || applyingReview}
           onClick={() => void save(retryCheckpoint.current)}>{labels.retrySave}</button>}
-        {draft.articleId && <button className="studio-button studio-button--danger" type="button" disabled={applyingReview || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>{labels.remove}</button>}
+        {draft.articleId && <details className="studio-secondary-menu"><summary>{labels.moreActions}</summary><button className="studio-button studio-button--danger" type="button" disabled={applyingReview || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>{labels.remove}</button></details>}
       </div>
     </div>
-    <section className="studio-panel" aria-labelledby="article-preview-title">
+    <section className={`studio-panel studio-writing-preview ${writingView === 'text' ? 'studio-writing-hidden-mobile studio-preview-hidden-desktop' : ''} ${writingView === 'preview' ? 'studio-writing-visible-mobile' : ''}`} aria-labelledby="article-preview-title">
       <h2 id="article-preview-title">{labels.preview}</h2>
-      <article className="markdown studio-article-preview" lang={draft.locale} dangerouslySetInnerHTML={{ __html: preview }} />
+      <ArticlePreview body={draft.body} source={labels.editingVersion} locale={draft.locale} />
     </section>
+    <div className="studio-writing-toggle" aria-label={labels.writingView}>
+      <button className="studio-button" type="button" aria-pressed={writingView === 'text'} onClick={() => toggleWritingView('text')}>{labels.textView}</button>
+      <button className="studio-button" type="button" aria-pressed={writingView === 'preview'} onClick={() => toggleWritingView('preview')}>{labels.preview}</button>
+    </div>
+    </div>
     </section>
     {needsCheckpoint && <p className="studio-feedback">{labels.reviewCheckpointHint}</p>}
     {(needsReconciliation || status === 'saveConflict') && <details className="studio-panel">

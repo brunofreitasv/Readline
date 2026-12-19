@@ -9,6 +9,7 @@ import { ArticleDistributionPanel } from '@/features/distribution/article-panel'
 import type { PublicationPreview } from '@/features/publishing/service';
 import { publishGate } from './publish-gate';
 import type { PublicationEffects } from './publication-effects';
+import { ArticlePreview } from '@/features/articles/article-preview';
 
 export function PublicationConsequences({ channels }: Pick<PublicationEffects, 'channels'>) {
   const labels = copy[useInterfaceLocale()];
@@ -126,14 +127,13 @@ export function ApprovalPanel({ preview, justPublished = false, publishDisabled 
   const basePath = articlePath(preview.locale);
   return (
     <section className="studio-panel" aria-labelledby="publication-preview-title">
-      <h2 id="publication-preview-title">{labels.publication}</h2>
-      <details className="studio-inset studio-publication-preview">
-        <summary>{labels.preview}</summary>
+      <h2 id="publication-preview-title">{labels.preview}</h2>
+      <div className="studio-inset studio-publication-preview">
         <p className="studio-meta">{labels.language} {preview.locale.toUpperCase()} · URL: {basePath}/{preview.slug}</p>
         <h3 lang={preview.locale}>{preview.title}</h3>
         <p>Tags: {preview.tags.length ? preview.tags.join(', ') : labels.noTags}</p>
-        <article className="markdown studio-article-preview" lang={preview.locale} dangerouslySetInnerHTML={{ __html: preview.renderedBody }} />
-      </details>
+        <ArticlePreview body={preview.body} source={labels.publication} locale={preview.locale} />
+      </div>
       {gate === 'wait' && <p className="studio-feedback" role="status">{labels.activeReview}</p>}
       {gate === 'save' && <p className="studio-feedback" role="status">{labels.saveBeforePublish}</p>}
       {gate === 'confirm' && <p className="studio-feedback" role="status">{labels.confirmFindings}</p>}

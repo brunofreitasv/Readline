@@ -43,6 +43,10 @@ describe('one editable original', () => {
     expect(html).toContain('Idioma original');
     expect(html).toContain('Nenhuma alteração');
     expect(html).toContain('Salvar versão');
+    expect(html).toContain('Detalhes');
+    expect(html).not.toContain('Remover artigo');
+    expect(html).toContain('data-preview-source="Versão em edição"');
+    expect(html).not.toContain('name="slug"');
     expect(html).not.toContain('Salvar versão e revisar');
     expect(html).toMatch(/<option value="pt" selected="">Português/);
     expect(html).toMatch(/<option value="en">Inglês/);
@@ -158,6 +162,7 @@ describe('article authoring interface language', () => {
       preview: { ...draft, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
     })));
     expect(html).toContain('Exact publication preview');
+    expect(html).not.toContain('<summary>Exact publication preview</summary>');
     expect(html).toContain('/pt/artigos/original');
     expect(html).toContain('<h3 lang="pt">Texto escrito em português</h3>');
     expect(html).toMatch(/>Publish<\/button>/);

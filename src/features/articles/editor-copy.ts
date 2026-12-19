@@ -62,6 +62,10 @@ const pt = {
   continueReview: "Ir para revisão",
   continuePublish: "Ir para publicação",
   backToWriting: "Voltar a escrever",
+  details: "Detalhes",
+  moreActions: "Mais ações",
+  writingView: "Visualização do texto",
+  textView: "Texto",
 };
 
 const en: typeof pt = {
@@ -126,6 +130,10 @@ const en: typeof pt = {
   continueReview: "Go to review",
   continuePublish: "Go to publishing",
   backToWriting: "Back to writing",
+  details: "Details",
+  moreActions: "More actions",
+  writingView: "Writing view",
+  textView: "Text",
 };
 
 export const copy: Record<InterfaceLocale, typeof pt> = { pt, en };
