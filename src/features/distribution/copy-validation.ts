@@ -1,0 +1,64 @@
+import type { PreviewValidationReason } from '@/features/observability/events';
+import type { ChannelService } from './types';
+
+export type CopyFields = { hook: string; summary: string; takeaway?: string };
+export type CopyValidation = {
+  text: string;
+  units: number;
+  limit: number;
+  reason: PreviewValidationReason | null;
+  local: boolean;
+};
+
+const limits: Record<ChannelService, number> = { twitter: 280, linkedin: 1_000, substack: 1_000 };
+const labels = {
+  pt: { takeaway: 'A lição que fica: ', link: 'Veja o post completo em:' },
+  en: { takeaway: 'The takeaway: ', link: 'Read the full post:' },
+} as const;
+const pointCount = (value: string) => [...value].length;
+
+function units(value: string, service: ChannelService): number {
+  if (service !== 'twitter') return pointCount(value);
+  return [...value.normalize('NFC')].reduce((total, char) => total + (char.charCodeAt(0) <= 0xff ? 1 : 2), 0);
+}
+
+function cleanField(value: string): { text: string; reason: PreviewValidationReason | null } {
+  if (typeof value !== 'string' || value.length > 2_000) return { text: '', reason: 'copy_field_invalid' };
+  const text = value.trim();
+  const probe = text.normalize('NFKC').replace(/[\u3002\uFF61]/gu, '.');
+  const urlLike = /(?:^|[^\p{L}\p{N}])(?:https?|hxxps?|ftp|mailto|file|data|javascript|tel|sms|ipfs|magnet):|(?:^|\s)(?:www\.)|(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:]+:[\da-f:]*\]/iu;
+  const domainLike = /[\p{L}\p{N}-]+\.(?:[\p{L}]{2,}|xn--[\p{L}\p{N}-]+)(?=$|[^\p{L}\p{N}-])/iu;
+  // These are common technical identifiers, not hosts, only when standing alone.
+  const domainProbe = probe.replace(/(?<![\p{L}\p{N}./:-])(?:Node\.js|ASP\.NET)(?![\p{L}\p{N}/:-]|\.(?=[\p{L}\p{N}]))/giu, '');
+  const markdown = /[*\x60]|~~|(?:^|\s)_[^_]+_(?=$|[\s.,!?])|^(?:>|[-+]\s)/u;
+  if (!text) return { text, reason: 'copy_field_invalid' };
+  if (/[@#]|[\p{Cc}\p{Cf}\p{Cs}]|\/\/|\]\(|<[^>]*>/u.test(probe)
+    || urlLike.test(probe) || domainLike.test(domainProbe) || markdown.test(probe)) {
+    return { text, reason: 'prohibited_copy' };
+  }
+  return { text, reason: null };
+}
+
+export function validateCopy(fields: CopyFields, service: ChannelService, canonicalUrl: string,
+  locale: 'pt' | 'en'): CopyValidation {
+  const limit = limits[service];
+  let reason: PreviewValidationReason | null = null;
+  const hook = cleanField(fields.hook);
+  const summary = cleanField(fields.summary);
+  const takeaway = fields.takeaway === undefined || /^ *$/u.test(fields.takeaway) ? null : cleanField(fields.takeaway);
+  reason = hook.reason ?? summary.reason ?? takeaway?.reason ?? null;
+  if (!reason && hook.text.split(/\s+/u).length > 10) reason = 'hook_too_long';
+
+  let url: URL | null = null;
+  try { url = new URL(canonicalUrl); } catch { reason ??= 'canonical_url_invalid'; }
+  const local = !!url && (url.hostname === 'localhost' || url.hostname === '127.0.0.1' || url.hostname === '[::1]');
+  const blocks = [hook.text, summary.text];
+  if (takeaway) blocks.push(labels[locale].takeaway + takeaway.text);
+  blocks.push(labels[locale].link);
+  const text = blocks.join('\n\n') + '\n' + canonicalUrl;
+  const rawLinkUnits = units(canonicalUrl, service);
+  const reservedLinkUnits = service === 'twitter' ? (local ? Math.max(23, rawLinkUnits) : 23) : rawLinkUnits;
+  const count = units(text, service) - rawLinkUnits + reservedLinkUnits;
+  if (pointCount(text) > 1_500 || count > limit) reason ??= 'copy_too_long';
+  return { text, units: count, limit, reason, local };
+}

@@ -12,6 +12,7 @@ import { parsePublicationEvent, publicationCanonicalUrl, type PublicationEvent }
 import { bufferPreviewIsCurrent, claimBufferPreview, finishBufferPreview,
   type ClaimedBufferPreview, type PreviewErrorCode } from './repository';
 import type { ChannelService, DistributionMode, SelectedChannel } from './types';
+import { validateCopy } from './copy-validation';
 
 export type ChannelCopy = { channelId: string; summary: string; hook: string; text: string; previewHash: string };
 const copyLimits = { twitter: 280, linkedin: 1_000, substack: 1_000 } as const satisfies Record<ChannelService, number>;
@@ -60,33 +61,21 @@ function previewValidationReason(cause: unknown): PreviewValidationReason {
 
 // Reject generated network links and redistribution syntax; only our canonical
 // link is appended. NFKC + dot normalization are for validation, not stored text.
-function copyField(value: string): string {
-  if (typeof value !== 'string' || value.length > 2_000) throw new PreviewValidationError('copy_field_invalid');
-  const text = value.trim();
-  const probe = text.normalize('NFKC').replace(/[\u3002\uFF61]/gu, '.');
-  const unsafe = /[@#]|[\p{Cc}\p{Cf}\p{Cs}]|\/\/|\]\(|<[^>]*>|(?:^|[^\p{L}\p{N}])(?:https?|hxxps?|ftp|mailto|file|data|javascript|tel|sms|ipfs|magnet):|[\p{L}\p{N}-]+\.(?:[\p{L}]{2,}|xn--[\p{L}\p{N}-]+)(?=$|[^\p{L}\p{N}-])|(?:\d{1,3}\.){3}\d{1,3}|\[[\da-f:]+:[\da-f:]*\]/iu;
-  const markdown = /[*\x60]|~~|(?:^|\s)_[^_]+_(?=$|[\s.,!?])|^(?:>|[-+]\s)/u;
-  if (!text) throw new PreviewValidationError('copy_field_invalid');
-  if (unsafe.test(probe) || markdown.test(probe)) throw new PreviewValidationError('prohibited_copy');
-  return text;
-}
-
 export function buildChannelCopy(
   event: PublicationEvent, channel: SelectedChannel, summary: string, hook: string, takeaway?: string,
 ): ChannelCopy {
-  const cleanSummary = copyField(summary);
-  const cleanHook = copyField(hook);
-  const cleanTakeaway = takeaway === undefined || /^ *$/u.test(takeaway) ? undefined : copyField(takeaway);
-  if (cleanHook.split(/\s+/u).length > 10) throw new PreviewValidationError('hook_too_long');
-  const reservedLink = linkUnits(event.canonicalUrl, channel.service);
-  const fits = (body: string) => copyUnits(body, channel.service) + reservedLink <= copyLimits[channel.service]
-    && pointCount(body + event.canonicalUrl) <= 1500;
-  let body = renderCopy(event, cleanHook, cleanSummary, cleanTakeaway);
-  // Preserve the specific insight in the summary. An optional ending should
-  // not invalidate an otherwise usable post, and we never truncate the URL.
-  if (cleanTakeaway !== undefined && !fits(body)) body = renderCopy(event, cleanHook, cleanSummary);
-  if (!fits(body)) throw new PreviewValidationError('copy_too_long');
-  const text = body + event.canonicalUrl;
+  let checked = validateCopy({ hook, summary, ...(takeaway === undefined ? {} : { takeaway }) },
+    channel.service, event.canonicalUrl, event.locale);
+  // Model-generated takeaways are optional; retain the substantive copy when
+  // that optional block alone prevents a valid post. Editors use validateCopy directly.
+  if (checked.reason === 'copy_too_long' && takeaway !== undefined) {
+    const withoutTakeaway = validateCopy({ hook, summary }, channel.service, event.canonicalUrl, event.locale);
+    if (!withoutTakeaway.reason) checked = withoutTakeaway;
+  }
+  if (checked.reason) throw new PreviewValidationError(checked.reason);
+  const cleanSummary = summary.trim();
+  const cleanHook = hook.trim();
+  const text = checked.text;
   const previewHash = createHash('sha256').update(JSON.stringify([
     'readline-buffer-v1', event.eventId, channel.accountId, channel.organizationId, channel.channelId,
     channel.service, String(channel.generation), channel.mode, text,

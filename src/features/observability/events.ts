@@ -26,7 +26,7 @@ const codes = [
   'ORIGINAL_ONLY', 'PUBLICATION_SOURCE_CONFLICT', 'INVALID_LOCALE',
 ] as const;
 const previewValidationReasons = ['invalid_json', 'invalid_shape', 'channel_mismatch', 'duplicate_copy',
-  'copy_field_invalid', 'prohibited_copy', 'hook_too_long', 'copy_too_long', 'unknown'] as const;
+  'copy_field_invalid', 'canonical_url_invalid', 'prohibited_copy', 'hook_too_long', 'copy_too_long', 'unknown'] as const;
 export type PreviewValidationReason = (typeof previewValidationReasons)[number];
 
 const outcomes = ['ok', 'failed', 'retry', 'blocked'] as const;

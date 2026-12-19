@@ -1,6 +1,7 @@
 import type { ChannelService } from './types';
 import type { InterfaceLocale } from '@/features/interface-language/locale';
 import { formatStudioTime } from '@/lib/studio-time';
+import type { PreviewValidationReason } from '@/features/observability/events';
 
 export const bufferDashboard = 'https://publish.buffer.com/';
 export const channelServiceLabels: Record<ChannelService, string> = {
@@ -81,6 +82,12 @@ const english = {
   "O gerador de prévias está indisponível. Confira a configuração de IA.": "Preview generation is unavailable. Check the AI settings.",
   "O limite de IA impediu a geração da prévia.": "The AI spending limit prevented preview generation.",
   "A prévia gerada não passou nas validações.": "The generated preview did not pass validation.",
+  "A abertura deve ter no máximo dez palavras.": "The opening must be ten words or fewer.",
+  "Remova links, menções, hashtags ou formatação deste campo.": "Remove links, mentions, hashtags, or formatting from this field.",
+  "Este campo precisa conter texto simples válido.": "This field must contain valid plain text.",
+  "A cópia excede o limite deste canal. Encurte o texto sem remover o fechamento.": "The copy exceeds this channel's limit. Shorten it without removing the closing text.",
+  "O link canônico não pôde ser validado.": "The canonical link could not be validated.",
+  "Link local: a publicação externa está desativada para este destino.": "Local link: external publishing is disabled for this destination.",
   "Não foi possível gerar uma prévia.": "Could not generate a preview.",
   "As tentativas antes do envio foram esgotadas.": "No attempts remain before sending.",
   "Confira a chave e o estado do canal nas configurações.": "Check the key and channel status in Settings.",
@@ -130,6 +137,27 @@ const english = {
 } as const;
 
 export type DistributionCopyKey = keyof typeof english;
+
+const validationMessages: Record<PreviewValidationReason, DistributionCopyKey> = {
+  invalid_json: 'A prévia gerada não passou nas validações.',
+  invalid_shape: 'A prévia gerada não passou nas validações.',
+  channel_mismatch: 'A prévia gerada não passou nas validações.',
+  duplicate_copy: 'A prévia gerada não passou nas validações.',
+  copy_field_invalid: 'Este campo precisa conter texto simples válido.',
+  canonical_url_invalid: 'O link canônico não pôde ser validado.',
+  prohibited_copy: 'Remova links, menções, hashtags ou formatação deste campo.',
+  hook_too_long: 'A abertura deve ter no máximo dez palavras.',
+  copy_too_long: 'A cópia excede o limite deste canal. Encurte o texto sem remover o fechamento.',
+  unknown: 'A prévia gerada não passou nas validações.',
+};
+
+export function distributionLocalCopy(locale: InterfaceLocale): string {
+  return distributionCopy(locale)('Link local: a publicação externa está desativada para este destino.');
+}
+
+export function distributionValidationCopy(reason: PreviewValidationReason, locale: InterfaceLocale): string {
+  return distributionCopy(locale)(validationMessages[reason]);
+}
 
 export function distributionCopy(locale: InterfaceLocale) {
   return (text: DistributionCopyKey): string => locale === 'en' ? english[text] : text;

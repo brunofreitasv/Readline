@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { ApiError } from '@google/genai';
 import { buildChannelCopy, runNextDistributionPreview } from '@/features/distribution/preview';
+import { validateCopy } from '@/features/distribution/copy-validation';
 import type { PublicationEvent } from '@/features/distribution/event-schema';
 import type { SelectedChannel } from '@/features/distribution/types';
 
@@ -47,6 +48,30 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
+it('validates shared copy rules and weighted counts', () => {
+  const validate = (summary: string, service: 'twitter' | 'linkedin' | 'substack' = 'twitter') =>
+    validateCopy({ hook: 'Node.js', summary }, service, event.canonicalUrl, 'pt');
+  expect(validate('Node.js e ASP.NET').reason).toBeNull();
+  expect(validate('Node.js.example.org').reason).not.toBeNull();
+  for (const technicalLookalike of ['foo.Node.js', 'Node.js/path', 'ASP.NET:8080', 'Node.js.com']) {
+    expect(validate(technicalLookalike).reason).not.toBeNull();
+  }
+  expect(validate('Use Node.js.').reason).toBeNull();
+  expect(validate('https://example.org').reason).toBe('prohibited_copy');
+  const atLimit = validateCopy({ hook: 'h', summary: 'a'.repeat(227) }, 'twitter', 'https://x.com', 'pt');
+  expect(atLimit.units).toBe(280);
+  const overLimit = validateCopy({ hook: 'h', summary: 'a'.repeat(228) }, 'twitter', 'https://x.com', 'pt');
+  expect(overLimit.reason).toBe('copy_too_long');
+  expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'http://localhost:3000/path', 'pt').local).toBe(true);
+  const english = validateCopy({ hook: 'one two three four five six seven eight nine ten', summary: '🧪' }, 'linkedin', 'https://x.com', 'en');
+  expect(english.reason).toBeNull();
+  expect(english.text).toContain('Read the full post:');
+  expect(validateCopy({ hook: 'one two three four five six seven eight nine ten eleven', summary: 'ok' }, 'linkedin', 'https://x.com', 'en').reason).toBe('hook_too_long');
+  for (const service of ['linkedin', 'substack'] as const) {
+    expect(validateCopy({ hook: 'h', summary: 'a'.repeat(962) }, service, 'https://x.com', 'en').units).toBe(1_000);
+    expect(validateCopy({ hook: 'h', summary: 'a'.repeat(963) }, service, 'https://x.com', 'en').reason).toBe('copy_too_long');
+  }
+});
 it('appends only one canonical URL and computes the PostgreSQL-compatible immutable hash', () => {
   const copy = buildChannelCopy(event, x, ' Um resumo é útil. ', ' Hook 🧪 ', ' Confira cada etapa. ');
   expect(copy.text).toBe('Hook 🧪\n\nUm resumo é útil.\n\nA lição que fica: Confira cada etapa.\n\nVeja o post completo em:\n' + event.canonicalUrl);
