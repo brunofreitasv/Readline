@@ -186,13 +186,42 @@ test('article index shows state separately from the original-language title', as
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
-  const article = page.getByRole('link', { name: 'Synthetic Studio article marker', exact: true });
-  await expect(article).toHaveAttribute('lang', 'pt');
-  await expect(page.getByText('Publicado', { exact: true })).toBeVisible();
-  await page.setViewportSize({ width: 390, height: 844 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-  await page.setViewportSize({ width: 1440, height: 900 });
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  const setLocale = async (locale: 'pt' | 'en') => {
+    await page.goto('/studio/settings');
+    await page.getByRole('tab', { name: /Idioma da interface|Interface language/ }).click();
+    const select = page.getByLabel(/Idioma da interface|Interface language/);
+    const current = await select.inputValue();
+    if (current !== locale) {
+      await select.selectOption(locale);
+      await page.getByRole('button', { name: /Salvar idioma|Save language/ }).click();
+      await expect(page.getByRole('status').filter({ hasText: /Idioma salvo|Language saved/ })).toBeVisible();
+    }
+  };
+  try {
+    for (const locale of ['pt', 'en'] as const) {
+      await setLocale(locale);
+      for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 900 }]) {
+        await page.setViewportSize(viewport);
+        await page.goto('/studio');
+        await expect(page.getByRole('heading', { name: locale === 'pt' ? 'Artigos' : 'Articles' })).toBeVisible();
+        const articleRow = page.locator('.studio-article-list > li').filter({
+          has: page.getByRole('link', { name: 'Synthetic Studio article marker', exact: true }),
+        });
+        await expect(articleRow.getByRole('link')).toHaveAttribute('lang', 'pt');
+        await expect(articleRow.getByText(locale === 'pt' ? 'Rascunho' : 'Draft', { exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+
+        await page.goto('/studio/articles/' + articleId + '?step=write');
+        const navigation = page.locator('.studio-step-nav');
+        await expect(navigation.getByRole('link', { name: locale === 'pt' ? 'Escrever' : 'Write', exact: true })).toBeVisible();
+        await expect(navigation.getByRole('link', { name: locale === 'pt' ? 'Revisar' : 'Review', exact: true })).toBeVisible();
+        await expect(navigation.getByRole('link', { name: locale === 'pt' ? 'Publicar' : 'Publish', exact: true })).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      }
+    }
+  } finally {
+    await setLocale('pt');
+  }
 });
 
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
@@ -213,6 +242,9 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
+  await page.goto('/studio');
+  let articleRow = page.locator('.studio-article-list > li').filter({ has: page.locator(`a[href="/studio/articles/${articleId}"]`) });
+  await expect(articleRow.getByText('Rascunho', { exact: true })).toBeVisible();
   await page.goto('/studio/articles/' + articleId + '?step=review');
   await expect(page.getByText('Evidência insuficiente', { exact: true })).toBeVisible();
   await expect(page.getByText(/Trecho retornado pelo Tavily; página integral não verificada/)).toBeVisible();
@@ -398,4 +430,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   expect(state.destinations).toHaveLength(1);
   expect(state.destinations[0]).toMatchObject({ status: 'ready', preview_version: 1,
     approved_at: expect.any(String), armed_at: null, provider_post_id: null });
+  await page.goto('/studio');
+  articleRow = page.locator('.studio-article-list > li').filter({ has: page.locator(`a[href="/studio/articles/${articleId}"]`) });
+  await expect(articleRow.getByText('Publicado', { exact: true })).toBeVisible();
 });
