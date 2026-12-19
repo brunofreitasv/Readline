@@ -29,6 +29,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await expect(page.getByRole('button', { name: 'Revisar com IA' })).toHaveCount(1);
     await expect(page.getByRole('heading', { name: 'Revisão editorial' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Checagem factual' })).toBeVisible();
+    const reviewHeading = page.locator('#review-heading');
+    await reviewHeading.evaluate(element => element.scrollIntoView({ behavior: 'instant', block: 'start' }));
+    const reviewHeadingTop = await reviewHeading.evaluate(element => element.getBoundingClientRect().top);
+    const reviewStickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
+    expect(reviewHeadingTop).toBeGreaterThanOrEqual(reviewStickyBottom);
     await expect(page.getByText(/Preparar LinkedIn e Substack/)).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
     if (process.env.READLINE_EDITORIAL_ARTICLE === '1') {
@@ -110,13 +115,6 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   const focusedFieldTop = await body.evaluate(element => element.getBoundingClientRect().top);
   const stickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
   expect(focusedFieldTop).toBeGreaterThanOrEqual(stickyBottom);
-  await page.evaluate(() => { history.pushState(null, '', '?source=fixture&step=review'); dispatchEvent(new PopStateEvent('popstate')); });
-  const reviewHeading = page.locator('#review-heading');
-  await expect(reviewHeading).toBeVisible();
-  await reviewHeading.evaluate(element => element.scrollIntoView({ behavior: 'instant', block: 'start' }));
-  const reviewHeadingTop = await reviewHeading.evaluate(element => element.getBoundingClientRect().top);
-  const reviewStickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
-  expect(reviewHeadingTop).toBeGreaterThanOrEqual(reviewStickyBottom);
   await expect(page.getByRole('button', { name: /Continuar para revisão|Salvar versão e continuar/ }).first()).toBeInViewport();
   await expect(page.getByRole('link', { name: 'Revisar', exact: true })).toBeInViewport();
   expect(await page.locator('.studio-article-preview').count()).toBe(1);
