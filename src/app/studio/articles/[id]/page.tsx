@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { ArticleEditionArchive } from '@/features/articles/edition-archive';
 import { ArticleEditor } from '@/features/articles/editor';
-import { ArticleDiagnostics } from '@/features/observability/diagnostic-timeline';
 import type { Locale } from '@/features/articles/types';
 import { getCurrentRevision, getHistory, getWorkingArticle } from '@/features/articles/repository';
 
@@ -36,5 +35,5 @@ export default async function ArticlePage({ params }: { params: Promise<{ id: st
   return <ArticleEditor initial={initial} workingToken={working?.token ?? null}
     recoveredConflict={!!working && working.base_revision_id !== (current?.id ?? null)} current={current} history={history}
     archivedEditions={id !== 'new' ? <ArticleEditionArchive articleId={id} /> : null}
-    articleDiagnostics={id !== 'new' ? <ArticleDiagnostics key={id} articleId={id} /> : null} />;
+    articleDiagnostics={null} />;
 }

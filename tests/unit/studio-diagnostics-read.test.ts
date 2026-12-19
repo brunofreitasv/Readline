@@ -35,6 +35,13 @@ it('never exposes a raw RPC failure and validates the client-supplied scope', as
   expect(rpc).not.toHaveBeenCalled();
 });
 
+it('passes the selected publication event through to the diagnostics query', async () => {
+  const eventId = '00000000-0000-4000-8000-000000000008';
+  rpc.mockResolvedValueOnce({ data: [], error: null });
+  await readStudioDiagnostics({ articleId, scope: 'distribution', eventId });
+  expect(rpc.mock.lastCall?.[1]).toMatchObject({ p_event_id: eventId, p_workflow: 'distribution' });
+});
+
 it('attaches channel display names and publication numbers only for the matching publication and channel', async () => {
   const eventId = '00000000-0000-4000-8000-000000000005';
   const previousEventId = '00000000-0000-4000-8000-000000000006';

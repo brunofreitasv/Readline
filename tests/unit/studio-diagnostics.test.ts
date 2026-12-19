@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { diagnosticCodeLabel } from '@/features/observability/studio-labels';
 import { formatDiagnosticRetry, normalizeDiagnosticPage, summarizeDiagnosticRun, timelineCopy } from '@/features/observability/studio-copy';
+import { formatStudioTime } from '@/lib/studio-time';
 
 describe('Studio diagnostics', () => {
   it('shows real retry timestamps and explicitly distinguishes absent retries in either locale', () => {
@@ -16,6 +17,10 @@ describe('Studio diagnostics', () => {
   it('distinguishes load errors from empty history', () => {
     expect(timelineCopy('en').error).not.toBe(timelineCopy('en').empty);
     expect(timelineCopy('pt').empty).toBe('Nenhum diagnóstico registrado nos últimos 30 dias.');
+  });
+  it('formats diagnostic timestamps in Brasília in both interface locales', () => {
+    expect(formatStudioTime('2026-12-19T01:05:00Z', 'pt')).toContain('22h05 (Brasília)');
+    expect(formatStudioTime('2026-12-19T01:05:00Z', 'en')).toContain('at 10:05 PM (Brasília)');
   });
 });
 
