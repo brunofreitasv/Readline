@@ -113,6 +113,20 @@ test('editorial fixture publishes without Buffer and reads distribution only as 
   assert.equal((await fixture.request('/rest/v1/editorial_fixture_delivery', { body: { outcome: 'accepted' } })).status, 405);
 });
 
+test('synthetic distribution snapshots are available only through editorial fixture control', async (t) => {
+  const { startMockAuth } = await load();
+  const fixture = await startMockAuth({ port: 0, articleFixture: true });
+  t.after(fixture.close);
+  const response = await fixture.request('/rest/v1/editorial_fixture_fault', {
+    method: 'POST', body: { mode: 'distribution-snapshot' },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    mode: 'distribution-snapshot', snapshot: { eventCount: 0, destinations: [] },
+  });
+  assert.equal((await fixture.request('/rest/v1/distribution_fixture_snapshot')).status, 404);
+});
+
 test('fixture shutdown escalates when a child ignores SIGTERM', { skip: process.platform === 'win32' }, async () => {
   const { spawn } = await import('node:child_process');
   const { once } = await import('node:events');

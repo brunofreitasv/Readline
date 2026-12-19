@@ -119,9 +119,17 @@ test('failed review links directly to the single article diagnostics panel', asy
 
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
   test.setTimeout(90_000);
+  type DistributionFixtureSnapshot = {
+    eventCount: number; destinations: Array<{ channel_id: string; status: string; error_code: string | null;
+      preview_version: number; preview_hash: string | null; approved_at: string | null; armed_at: string | null;
+      provider_post_id: string | null }>;
+  };
+  type FixtureControlResult = { mode: string; snapshot?: DistributionFixtureSnapshot };
   const setFixture = async (mode: 'distribution-draft' | 'distribution-live' | 'distribution-rejected'
     | 'distribution-preview-failed' | 'effects-read-failed' | null) => {
-    expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } })).ok()).toBe(true);
+    const response = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } });
+    expect(response.ok()).toBe(true);
+    return await response.json() as FixtureControlResult;
   };
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
   await page.goto('/login');
@@ -257,19 +265,20 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.goto('/pt');
   await expect(page.locator('a[href="https://www.linkedin.com/in/fixture/"]').first()).toBeVisible();
 
-  const snapshot = async () => {
-    const response = await request.get('http://127.0.0.1:54389/rest/v1/distribution_fixture_snapshot');
+  const snapshot = async (): Promise<DistributionFixtureSnapshot> => {
+    const response = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', {
+      data: { mode: 'distribution-snapshot' },
+    });
     expect(response.ok()).toBe(true);
-    return response.json() as Promise<{ eventCount: number; destinations: Array<{
-      channel_id: string; status: string; error_code: string | null; preview_version: number;
-      preview_hash: string | null; approved_at: string | null; armed_at: string | null; provider_post_id: string | null;
-    }> }>;
+    const result = await response.json() as FixtureControlResult;
+    if (!result.snapshot) throw new Error('Fixture snapshot missing.');
+    return result.snapshot;
   };
-  await setFixture('distribution-preview-failed');
+  const failedPreviewFixture = await setFixture('distribution-preview-failed');
   await page.goto('/studio/articles/' + articleId + '?step=publish');
   const currentDestination = page.locator('.studio-distribution-list').first().locator('li');
   await expect(currentDestination.getByText('Falha na distribuição', { exact: true })).toBeVisible();
-  const eventCount = (await snapshot()).eventCount;
+  const eventCount = failedPreviewFixture.snapshot!.eventCount;
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
     await expect(currentDestination.getByRole('button', { name: 'Editar prévia' })).toBeVisible();
