@@ -34,9 +34,17 @@ it('keeps a live historical translation in the withdrawal state, never as the ed
     };
     return query;
   });
-  fixture.rpc.mockImplementation(async (name: string) => name === 'owner_review_continuity' ? {data: [], error: null} : ({ data: { lifecycleToken: 'a'.repeat(64), publishedRevisionId: null, publishedSlug: null,
-    wasPublished: true, hasHistoricalPublication: true, publicationSourceConflict: true }, error: null }));
+  const reads: Record<string, unknown> = {
+    owner_review_coverage_input: [],
+    owner_review_coverage: { gap: true, checkedRevisionId: null, claimOnly: false },
+    owner_review_continuity: [],
+    owner_publication_requirements: { ids: [], gap: true, token: 'b'.repeat(64) },
+    owner_publication_lifecycle: { lifecycleToken: 'a'.repeat(64), publishedRevisionId: null, publishedSlug: null,
+      wasPublished: true, hasHistoricalPublication: true, publicationSourceConflict: true },
+  };
+  fixture.rpc.mockImplementation(async (name: string) => ({ data: reads[name], error: null }));
   const preview = await getPublicationPreview({ id: 'owner' }, 'draft');
+  expect(preview.requirements).toEqual({ ids: [], gap: true, token: 'b'.repeat(64) });
   expect(preview).toMatchObject({ id: 'draft', locale: 'en', body: 'Private draft',
     review: { id: 'latest', status: 'cancelled' }, wasPublished: true, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, hasHistoricalPublication: true, publicationSourceConflict: true });
 });
@@ -45,7 +53,7 @@ it('logs a release only after the atomic publication RPC acknowledges it', async
   const info = vi.spyOn(console, 'info').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    const release = () => approveAndPublish({ id: 'owner' }, 'draft', 'a'.repeat(64), [], null, 'b'.repeat(64));
+    const release = () => approveAndPublish({ id: 'owner' }, 'draft', 'a'.repeat(64), [], null, 'b'.repeat(64), false, 'c'.repeat(64));
     fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'REVIEW_STALE' } });
     await expect(release()).rejects.toThrow('REVIEW_STALE');
     expect(info.mock.calls.flat().join(' ')).not.toContain('publication.release');
@@ -62,7 +70,7 @@ it('does not attach a rejected form revision to another article’s diagnostics'
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'NOT_FOUND' } });
-    await expect(approveAndPublish({ id: 'owner' }, foreign, 'a'.repeat(64), [], null, 'b'.repeat(64))).rejects.toThrow('NOT_FOUND');
+    await expect(approveAndPublish({ id: 'owner' }, foreign, 'a'.repeat(64), [], null, 'b'.repeat(64), false, 'c'.repeat(64))).rejects.toThrow('NOT_FOUND');
     const record = log.mock.calls.map(call => JSON.parse(String(call[0]))).find(row => row.code === 'NOT_FOUND');
     expect(record).toBeDefined();
     expect(record).not.toHaveProperty('revisionId');
@@ -82,7 +90,7 @@ it('correlates a release failure only after a bounded owner-scoped revision look
   fixture.from.mockReturnValueOnce(query);
   try {
     fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'REVIEW_STALE' } });
-    await expect(approveAndPublish({ id: 'owner' }, ownerRevision, 'a'.repeat(64), [], null, 'b'.repeat(64))).rejects.toThrow('REVIEW_STALE');
+    await expect(approveAndPublish({ id: 'owner' }, ownerRevision, 'a'.repeat(64), [], null, 'b'.repeat(64), false, 'c'.repeat(64))).rejects.toThrow('REVIEW_STALE');
     expect(query.eq).toHaveBeenCalledWith('articles.owner_id', 'owner');
     expect(query.abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal));
     const record = log.mock.calls.map(call => JSON.parse(String(call[0]))).find(row => row.code === 'REVIEW_STALE');

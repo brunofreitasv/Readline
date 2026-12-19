@@ -1,10 +1,11 @@
 import type { PublicationPreview } from '@/features/publishing/service';
+import { isFactualRisk } from '@/features/publishing/requirements';
 import type { ReviewFinding } from './review-actions';
 import { isPriorWarning, withoutSupersededFindings, type PriorFinding } from './review-continuity';
 import { isCurrentReviewFinding, type PhaseRefs, type PhaseResults } from './review-attempts';
 
-type Preview = Pick<PublicationPreview, 'review' | 'findings' | 'phases' | 'results'>;
-type Details = { phases?: PhaseRefs; results?: PhaseResults; job: Preview['review']; findings: Pick<ReviewFinding, 'id' | 'jobId' | 'quote' | 'phase'>[];
+type Preview = Pick<PublicationPreview, 'review' | 'findings' | 'phases' | 'results' | 'requirements'>;
+type Details = { phases?: PhaseRefs; results?: PhaseResults; job: Preview['review']; findings: Pick<ReviewFinding, 'id' | 'jobId' | 'quote' | 'phase' | 'outcome'>[];
   continuity?: Pick<PriorFinding, 'id' | 'quote' | 'phase' | 'sourceRevisionId' | 'contextChanged' | 'outcome' | 'supersedesFindingId'>[];
 };
 
@@ -31,9 +32,12 @@ export function coherentReviewSnapshot(
     ? isCurrentReviewFinding(finding, details.results)
     : details.job && finding.jobId === details.job.id);
   const continuity = details.continuity ?? [];
-  const expected: Preview['findings'] = [...withoutSupersededFindings(current, continuity), ...continuity.filter(isPriorWarning)];
+  const expected: Array<Preview['findings'][number] & Pick<ReviewFinding, 'outcome'>> = [...withoutSupersededFindings(current, continuity), ...continuity.filter(isPriorWarning)];
   const findings = new Map(expected.map(finding => [finding.id, finding]));
-  return findings.size === expected.length
+  const risks = new Set(expected.filter(isFactualRisk).map(finding => finding.id));
+  return risks.size === preview.requirements.ids.length
+    && preview.requirements.ids.every(id => risks.has(id))
+    && findings.size === expected.length
     && new Set(preview.findings.map(finding => finding.id)).size === findings.size
     && preview.findings.length === findings.size
     && preview.findings.every(({ id, quote, phase, sourceRevisionId, contextChanged }) => {
@@ -44,5 +48,5 @@ export function coherentReviewSnapshot(
 }
 
 export function editorialSnapshotKey(preview: Preview): string {
-  return JSON.stringify([preview.review?.id, preview.review?.status, phaseKey(preview.phases, preview.results), preview.findings.map(({ id, quote, phase, sourceRevisionId, contextChanged }) => [id, quote, phase, sourceRevisionId, contextChanged] as const).sort((a, b) => a[0].localeCompare(b[0]))]);
+  return JSON.stringify([preview.requirements.token, preview.review?.id, preview.review?.status, phaseKey(preview.phases, preview.results), preview.findings.map(({ id, quote, phase, sourceRevisionId, contextChanged }) => [id, quote, phase, sourceRevisionId, contextChanged] as const).sort((a, b) => a[0].localeCompare(b[0]))]);
 }

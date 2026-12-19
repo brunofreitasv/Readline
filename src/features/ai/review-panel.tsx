@@ -337,7 +337,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       </details>}
     </section>
     {publication && <div hidden={step !== 'publish'}><ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
-      reviewActive={active} dirty={dirty} conflict={conflict} factualStatus={state?.factualStatus} onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
+      reviewActive={active} dirty={dirty} conflict={conflict} onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
     {snapshot === 'loading' && <p className="studio-meta" role="status" hidden={step !== 'publish'}>{labels.loadingPublication}</p>}
     {snapshot !== 'loading' && !publication && <div className="studio-feedback" hidden={step !== 'publish'}><p role="status">{labels.syncFailed}</p>
       <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>

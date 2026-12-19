@@ -24,10 +24,12 @@ test('short pauses recover a private draft without filling revision history', as
   await expect(markdown).toHaveValue('Segunda alteração');
   await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Salvar versão e revisar' }).click();
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Revisar artigo' })).toBeVisible();
   const history = page.locator('details').filter({ has: page.getByText('Histórico de revisões', { exact: true }) }).first();
   await history.locator('summary').first().click();
   await expect(history.locator('.studio-history > li')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(markdown).toHaveValue('Segunda alteração');
 
   // A long idle period before starting the next edit does not cause an immediate checkpoint.

@@ -2,8 +2,10 @@ import 'server-only';
 
 import { createDiagnosticIds, type DiagnosticCode, type DiagnosticStage } from '@/features/observability/events';
 import { reportDiagnostic, withDiagnosticReports } from '@/features/observability/report';
-import { isPriorWarning, type PriorFinding } from '@/features/ai/review-continuity';
+import { isPriorWarning, withoutSupersededFindings, type PriorFinding } from '@/features/ai/review-continuity';
 import { isCurrentReviewFinding, resolveReviewAttempts, type PhaseRefs, type PhaseResults } from '@/features/ai/review-attempts';
+import { loadReviewCoverage, type ReviewCoverage } from '@/features/ai/review-coverage';
+import { publicationRequirementsSchema, type PublicationRequirements } from './requirements';
 import type { Locale, Revision } from '@/features/articles/types';
 import { latestJob } from '@/features/jobs/queue';
 import { jobStatusLabels, type JobStatus } from '@/features/jobs/types';
@@ -20,6 +22,8 @@ export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 
   phases?: PhaseRefs;
   results?: PhaseResults;
   lifecycleToken: string;
+  requirements: PublicationRequirements;
+  coverage: ReviewCoverage;
   findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null; sourceRevisionId?: string; contextChanged?: boolean }>;
   publishedRevisionId: string | null;
   publishedSlug: string | null;
@@ -62,12 +66,15 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     if (error) raise(error);
     return (data ?? []) as PublicationPreview['findings'];
   }));
-  const findings = current.flatMap((rows, index) => rows.filter(row =>
+  const currentFindings = current.flatMap((rows, index) => rows.filter(row =>
     isCurrentReviewFinding({ ...row, phase: row.phase ?? null, jobId: sources[index] }, attempts.results)));
+  const coverage = await loadReviewCoverage(supabase, revision.id);
   const { data: inherited, error: inheritedError } = await supabase.rpc('owner_review_continuity', { p_revision_id: revision.id });
   if (inheritedError || !Array.isArray(inherited)) raise(inheritedError ?? { message: 'PUBLICATION_FAILED' });
-  findings.push(...(inherited as PriorFinding[]).filter(isPriorWarning).map(({ id, quote, phase, sourceRevisionId, contextChanged }) =>
-    ({ id, quote, phase, sourceRevisionId, contextChanged })));
+  const continuity = inherited as PriorFinding[];
+  const findings = [...withoutSupersededFindings(currentFindings, continuity),
+    ...continuity.filter(isPriorWarning).map(({ id, quote, phase, sourceRevisionId, contextChanged }) =>
+      ({ id, quote, phase, sourceRevisionId, contextChanged }))];
   const { data: lifecycle, error: lifecycleError } = await supabase.rpc('owner_publication_lifecycle', { p_article_id: revision.article_id });
   if (lifecycleError) raise(lifecycleError);
   if (typeof lifecycle?.lifecycleToken !== 'string' || !SHA256.test(lifecycle.lifecycleToken)
@@ -75,8 +82,17 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
     || !(lifecycle.publishedSlug === null || typeof lifecycle.publishedSlug === 'string')
     || typeof lifecycle.wasPublished !== 'boolean' || typeof lifecycle.hasHistoricalPublication !== 'boolean'
     || typeof lifecycle.publicationSourceConflict !== 'boolean') throw new PublicationError('PUBLICATION_FAILED');
+  const { data: required, error: requirementsError } = await supabase.rpc('owner_publication_requirements', { p_revision_id: revision.id });
+  if (requirementsError) raise(requirementsError);
+  const requirements = publicationRequirementsSchema.safeParse(required);
+  const visibleIds = new Set(findings.map(finding => finding.id));
+  if (!requirements.success || !requirements.data.ids.every(id => visibleIds.has(id))) {
+    throw new PublicationError('PUBLICATION_FAILED');
+  }
   return {
     id: revision.id,
+    requirements: requirements.data,
+    coverage,
     articleId: revision.article_id,
     locale: revision.locale as Locale,
     title: revision.title,
@@ -105,8 +121,10 @@ export function approveAndPublish(
   acknowledgedFindingIds: string[],
   review: PublicationReviewToken,
   lifecycleToken: string,
+  acknowledgedGap: boolean,
+  requirementsToken: string,
 ): Promise<{ publicationId: string }> {
-  return withDiagnosticReports(() => releasePublication(owner, revisionId, expectedHash, acknowledgedFindingIds, review, lifecycleToken));
+  return withDiagnosticReports(() => releasePublication(owner, revisionId, expectedHash, acknowledgedFindingIds, review, lifecycleToken, acknowledgedGap, requirementsToken));
 }
 
 async function verifyRevisionOwner(
@@ -142,6 +160,8 @@ async function releasePublication(
   acknowledgedFindingIds: string[],
   review: PublicationReviewToken,
   lifecycleToken: string,
+  acknowledgedGap: boolean,
+  requirementsToken: string,
 ): Promise<{ publicationId: string }> {
   const started = performance.now();
   const { runId } = createDiagnosticIds();
@@ -162,6 +182,10 @@ async function releasePublication(
   let supabase: Awaited<ReturnType<typeof createClient>>;
   try {
     if (typeof lifecycleToken !== 'string' || !SHA256.test(lifecycleToken)) throw new PublicationError('PUBLICATION_STALE');
+    if (typeof requirementsToken !== 'string' || !SHA256.test(requirementsToken)) throw new PublicationError('REVIEW_STALE');
+    if (typeof acknowledgedGap !== 'boolean' || !Array.isArray(acknowledgedFindingIds)) {
+      throw new PublicationError('FINDINGS_UNACKNOWLEDGED');
+    }
     if (!SHA256.test(expectedHash)) throw new PublicationError('STALE');
     ids = [...new Set(acknowledgedFindingIds)];
     if (ids.length !== acknowledgedFindingIds.length || ids.some((id) => !UUID.test(id))) {
@@ -180,13 +204,15 @@ async function releasePublication(
   const releaseStart = performance.now();
   const validationDuration = releaseStart - started;
   try {
-    const { data, error } = await supabase.rpc('approve_and_publish_review_v3', {
+    const { data, error } = await supabase.rpc('approve_and_publish_review_v4', {
       p_revision_id: revisionId,
       p_expected_hash: expectedHash,
       p_acknowledged_finding_ids: ids,
       p_expected_review_job_id: review?.id ?? null,
       p_expected_review_status: review?.status ?? null,
       p_expected_lifecycle_token: lifecycleToken,
+      p_acknowledged_gap: acknowledgedGap,
+      p_expected_requirements_token: requirementsToken,
     });
     if (error) raise(error);
     if (typeof data !== 'string') throw new PublicationError('PUBLICATION_FAILED');

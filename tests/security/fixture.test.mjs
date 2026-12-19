@@ -83,7 +83,9 @@ test('editorial fixture publishes without Buffer and reads distribution only as 
   const lifecycle = await value('owner_publication_lifecycle', { p_article_id: articleId });
   assert.deepEqual(await value('owner_review_continuity',{p_revision_id:revision}),[]);
   assert.equal((await rpc('owner_review_continuity',{p_revision_id:revision},fixture.issueSession('other'))).status,403);
-  await value('approve_and_publish_review_v3', {
+  const requirements = await value('owner_publication_requirements', { p_revision_id: revision });
+  await value('approve_and_publish_review_v4', {
+    p_acknowledged_gap: requirements.gap, p_expected_requirements_token: requirements.token,
     p_revision_id: revision, p_expected_hash: hash, p_acknowledged_finding_ids: [],
     p_expected_review_job_id: null, p_expected_review_status: null, p_expected_lifecycle_token: lifecycle.lifecycleToken,
   });

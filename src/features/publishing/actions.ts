@@ -26,12 +26,15 @@ export async function approveAndPublishAction(input: {
   acknowledgedFindingIds: string[];
   review: PublicationReviewToken;
   lifecycleToken: string;
+  acknowledgedGap: boolean;
+  requirementsToken: string;
 }) {
   try {
     await assertSameOrigin();
     const owner = await requireOwner();
     if (input.review === undefined) throw new PublicationError('REVIEW_STALE');
-    const result = await approveAndPublish(owner, input.revisionId, input.expectedHash, input.acknowledgedFindingIds, input.review, input.lifecycleToken);
+    const result = await approveAndPublish(owner, input.revisionId, input.expectedHash, input.acknowledgedFindingIds, input.review, input.lifecycleToken,
+      input.acknowledgedGap, input.requirementsToken);
     revalidatePath('/pt');
     revalidatePath('/en');
     revalidatePath('/');

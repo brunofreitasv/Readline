@@ -3,36 +3,38 @@
 import { useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { copy } from './approval-copy';
-import type { ReviewPhaseStatus } from '@/features/ai/contracts';
 import { editorialSnapshotKey } from '@/features/ai/editorial-snapshot';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
 import { ArticleDistributionPanel } from '@/features/distribution/article-panel';
 import type { PublicationPreview } from '@/features/publishing/service';
 import { publishGate } from './publish-gate';
 
-export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, dirty = false, conflict = false, factualStatus, onPublicationChange, onFindingsChange }: {
-  preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; dirty?: boolean; conflict?: boolean; factualStatus?: ReviewPhaseStatus;
+export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, dirty = false, conflict = false, onPublicationChange, onFindingsChange }: {
+  preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; dirty?: boolean; conflict?: boolean;
   onPublicationChange: () => void; onFindingsChange: () => Promise<void>;
 }) {
   const labels = copy[useInterfaceLocale()];
   const token = JSON.stringify([preview.lifecycleToken, editorialSnapshotKey(preview)]);
-  const [ack, setAck] = useState<{ token: string; ids: string[] }>({ token, ids: [] });
-  const acknowledged = ack.token === token ? ack.ids : [];
+  const [ack, setAck] = useState({ token, ids: new Set<string>(), gap: false });
+  if (ack.token !== token) setAck({ token, ids: new Set(), gap: false });
+  const required = preview.requirements;
+  const findings = preview.findings.filter(finding => required.ids.includes(finding.id));
   const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
   const publishedRevision = preview.publishedRevisionId;
   const changing = publishedRevision !== preview.id;
   const hasLive = publishedRevision || preview.hasHistoricalPublication || preview.publicationSourceConflict;
-  const allAcknowledged = preview.findings.every((finding) => acknowledged.includes(finding.id));
+  const allAcknowledged = ack.token === token && ack.ids.size === required.ids.length && (!required.gap || ack.gap);
   const gate = publishGate({ conflict: conflict || Boolean(preview.publicationSourceConflict), dirty,
     active: reviewActive, pending: changing && !allAcknowledged, live: publishedRevision === preview.id });
 
   async function publish() {
+    if (publishDisabled || operation || gate !== 'ready') return;
     setOperation('publish');
     setMessage('');
     try {
       const result = await approveAndPublishAction({ revisionId: preview.id, expectedHash: preview.hash, review: preview.review, lifecycleToken: preview.lifecycleToken,
-        acknowledgedFindingIds: preview.findings.filter(({ id }) => acknowledged.includes(id)).map(({ id }) => id) });
+        acknowledgedFindingIds: required.ids.filter(id => ack.ids.has(id)), acknowledgedGap: ack.gap, requirementsToken: required.token });
       if (result.ok) {
         setMessage('published');
         await onFindingsChange();
@@ -40,7 +42,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
         return;
       }
       if (['FINDINGS_UNACKNOWLEDGED', 'REVIEW_STALE', 'REVIEW_ACTIVE', 'PUBLICATION_STALE', 'PUBLICATION_SOURCE_CONFLICT'].includes(result.code)) {
-        setAck({ token, ids: [] });
+        setAck({ token, ids: new Set(), gap: false });
         setMessage(result.code === 'REVIEW_ACTIVE' ? 'activeReview'
           : result.code === 'PUBLICATION_STALE' ? 'publicationStale'
           : result.code === 'PUBLICATION_SOURCE_CONFLICT' ? 'sourceConflict'
@@ -86,19 +88,26 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
       {gate === 'wait' && <p className="studio-feedback" role="status">{labels.activeReview}</p>}
       {gate === 'save' && <p className="studio-feedback" role="status">{labels.saveBeforePublish}</p>}
       {gate === 'confirm' && <p className="studio-feedback" role="status">{labels.confirmFindings}</p>}
-      {changing && preview.findings.length > 0 && (
-        <fieldset className="studio-checklist" disabled={operation !== null || reviewActive || publishDisabled}>
+      {changing && gate === 'ready' && !required.gap && !preview.coverage.checkedRevisionId && !preview.coverage.claimOnly
+        && <p className="studio-meta">{labels.noFactualReview}</p>}
+      {changing && (gate === 'ready' || gate === 'confirm') && (findings.length > 0 || required.gap) && (
+        <fieldset className="studio-checklist" disabled={operation !== null || publishDisabled}>
           <legend>{labels.acknowledge}</legend>
-          {preview.findings.map((finding) => <label key={finding.id} className="studio-check">
-            <input type="checkbox" checked={acknowledged.includes(finding.id)} onChange={(event) => {
+          {findings.map((finding) => <label key={finding.id} className="studio-check">
+            <input type="checkbox" checked={ack.ids.has(finding.id)} onChange={(event) => {
               const checked = event.target.checked;
               setAck(current => {
-                const ids = current.token === token ? current.ids : [];
-                return { token, ids: checked ? [...ids, finding.id] : ids.filter(id => id !== finding.id) };
+                const ids = new Set(current.ids);
+                if (checked) ids.add(finding.id); else ids.delete(finding.id);
+                return { ...current, ids };
               });
             }} />
-            <span>{finding.sourceRevisionId ? labels.priorFinding : finding.phase === 'editorial' ? labels.editorialFinding : finding.phase === 'factual' ? labels.factualFinding : labels.finding}: <span lang={preview.locale}>{finding.quote}</span>{finding.contextChanged && ' ' + labels.contextChanged}</span>
+            <span>{finding.sourceRevisionId ? labels.priorFinding : labels.factualFinding}: <span lang={preview.locale}>{finding.quote}</span>{finding.contextChanged && ' ' + labels.contextChanged}</span>
           </label>)}
+          {required.gap && <label className="studio-check">
+            <input type="checkbox" checked={ack.gap} onChange={event => setAck({ ...ack, gap: event.target.checked })} />
+            <span>{labels.acknowledgeGap}</span>
+          </label>}
         </fieldset>
       )}
       {publishedRevision && <p className="studio-meta">{!changing

@@ -19,6 +19,11 @@ const original: Revision = {
   slug: 'original', tags: [], hash: 'a'.repeat(64), sourceRevisionId: null, createdAt: '2026-12-15T00:00:00Z',
 };
 
+const noRequirements = {
+  requirements: { ids: [], gap: false, token: 'b'.repeat(64) },
+  coverage: { gap: false, checkedRevisionId: null, claimOnly: false },
+};
+
 describe('one editable original', () => {
   it('defaults to Portuguese and offers English only on creation', () => {
     const html = renderToStaticMarkup(createElement(ArticleEditor, {
@@ -50,7 +55,7 @@ describe('one editable original', () => {
 
   it('offers one enabled publication action for the saved original without pair review or AI', () => {
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
-      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
+      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
     }));
     expect(html.match(/>Publicar<\/button>/g) ?? []).toHaveLength(1);
     expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
@@ -58,14 +63,14 @@ describe('one editable original', () => {
   });
 
   it('keeps article-level withdrawal for an older live edition without exposing an edition editor', () => {
-    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false, hasHistoricalPublication: true };
+    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false, hasHistoricalPublication: true };
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, preview }));
     expect(html).toContain('Retirar do blog');
     expect(html).not.toMatch(/Preparar LinkedIn|Retirar versão em|Gerar versão/);
   });
 
   it('explains a conflicting historical publication and enables deliberate withdrawal, not publication', () => {
-    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: true,
+    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: true,
       hasHistoricalPublication: true, publicationSourceConflict: true };
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, preview }));
     expect(html).toContain('Retire o artigo e todas as versões publicadas antes de publicar o original deste editor.');
@@ -80,7 +85,8 @@ describe('one editable original', () => {
     ]) {
       const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
         publishDisabled: props.publishDisabled,
-        preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: props.findings, publishedRevisionId: null, publishedSlug: null, wasPublished: false },
+        preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: props.findings,
+          requirements: { ...noRequirements.requirements, ids: props.findings.map(finding => finding.id) }, publishedRevisionId: null, publishedSlug: null, wasPublished: false },
       }));
       expect(html).toMatch(/<button[^>]+disabled="">Publicar/);
     }
@@ -88,7 +94,7 @@ describe('one editable original', () => {
 
   it('shows one blocking instruction while a review is active', () => {
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, reviewActive: true,
-      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
+      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
     }));
     expect(html.match(/Aguarde ou cancele a revisão para publicar/g) ?? []).toHaveLength(1);
     expect(html).not.toContain('Você pode publicar mesmo assim');
@@ -116,7 +122,7 @@ describe('article authoring interface language', () => {
   it('uses English publication controls with no edit to the original article URL or text', () => {
     const draft = { ...original, locale: 'pt' as const, title: 'Texto escrito em português' };
     const html = renderToStaticMarkup(createElement(Provider, { locale: 'en' }, createElement(ApprovalPanel, { ...callbacks,
-      preview: { ...draft, review: null, lifecycleToken: 'a'.repeat(64), findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
+      preview: { ...draft, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
     })));
     expect(html).toContain('Exact publication preview');
     expect(html).toContain('/pt/artigos/original');

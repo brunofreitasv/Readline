@@ -41,6 +41,25 @@ try {
     [job.id, job.lease_token, status, JSON.stringify(checkpoint), JSON.stringify(findings)]);
   const retry = generation => asOwner("select public.retry_review_phase($1,'factual',$2) as result", [revision, generation]);
 
+  const requirements = id => asOwner('select public.owner_publication_requirements($1) as result', [id]);
+  const noReview = await requirements(revision);
+  assert.deepEqual(noReview.ids, []);
+  assert.equal(noReview.gap, false);
+  const editorialOnly = Array.from({ length: 3 }, () => randomUUID());
+  await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [editorialOnly[0], owner]);
+  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Style','style','Text.',repeat('b',64))", [editorialOnly[1], editorialOnly[0]]);
+  await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", editorialOnly.slice(0, 2));
+  await db.query("insert into public.jobs(id,revision_id,owner_id,kind,status,review_scope,review_generation) values ($1,$2,$3,'review','failed','editorial',1)",
+    [editorialOnly[2], editorialOnly[1], owner]);
+  const styleFailure = await requirements(editorialOnly[1]);
+  assert.deepEqual(styleFailure.ids, []);
+  assert.equal(styleFailure.gap, false);
+  await assert.rejects(rpc('anon', 'select public.owner_publication_requirements($1) as result', [revision]), { code: '42501' });
+  const initialLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
+  const release = (req, ids, gap, job, status, lifecycle = initialLifecycle.lifecycleToken) =>
+    asOwner('select public.approve_and_publish_review_v4($1,$2,$3,$4,$5,$6,$7,$8) as result',
+      [revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token]);
+
   await enqueue();
   const editorialLease = await claim();
   const editorialFinding = { id: randomUUID(), quote: 'First.', category: 'opinion', status: 'inconclusive',
@@ -50,6 +69,12 @@ try {
   await finish(editorialLease, 'queued', checkpoint, [editorialFinding]);
   const factualLease = await claim();
   await finish(factualLease, 'failed', { ...checkpoint, factualStatus: 'failed', nextPhase: 'done' });
+
+  const failedWithoutFindings = await requirements(revision);
+  assert.deepEqual(failedWithoutFindings.ids, []);
+  assert.equal(failedWithoutFindings.gap, true);
+  await assert.rejects(release(failedWithoutFindings, [], false, factualLease.id, 'failed'),
+    { message: 'FINDINGS_UNACKNOWLEDGED' });
 
   const before = await state();
   // PGlite serializes transactions on this connection.
@@ -118,12 +143,32 @@ try {
   const reuse = (await db.query("select reuse_material from public.review_continuity_rows($1,$2,$3) where finding->>'id'=$4",
     [revision, owner, insufficient.id, partialWarning.id])).rows;
   assert.deepEqual(reuse, [{ reuse_material: false }]);
-  const lifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
-  const release = ids => asOwner('select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as result',
-    [revision, 'a'.repeat(64), ids, unavailableLease.id, 'succeeded', lifecycle.lifecycleToken]);
+  const req = await requirements(revision);
   const currentFactual = (await db.query('select id from public.review_findings where job_id=$1', [latest.results.factual])).rows[0].id;
-  await assert.rejects(release([currentFactual, factualFinding.id, partialWarning.id]), { message: 'FINDINGS_UNACKNOWLEDGED' });
-  assert.ok(await release([currentFactual, factualFinding.id, editorialFinding.id, partialWarning.id]));
+  const requiredIds = [currentFactual, factualFinding.id, partialWarning.id].sort();
+  assert.deepEqual(req.ids, requiredIds);
+  assert.equal(req.gap, true);
+  const staleApprovalAccepted = await release(failedWithoutFindings, requiredIds, true, unavailableLease.id, 'succeeded')
+    .then(() => true, error => {
+      assert.equal(error.message, 'REVIEW_STALE');
+      return false;
+    });
+  assert.equal(staleApprovalAccepted, false);
+  await assert.rejects(release(req, [...requiredIds, currentFactual], true, unavailableLease.id, 'succeeded'),
+    { message: 'FINDINGS_UNACKNOWLEDGED' });
+  await assert.rejects(release(req, [...requiredIds, editorialFinding.id], true, unavailableLease.id, 'succeeded'),
+    { message: 'FINDINGS_UNACKNOWLEDGED' });
+  await assert.rejects(asOwner('select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as result',
+    [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken]), { code: '42501' });
+  assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 0);
+  const published = await release(req, requiredIds, true, unavailableLease.id, 'succeeded');
+  assert.ok(published);
+  assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded'), published);
+  const liveLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
+  assert.equal(await release(await requirements(revision), requiredIds, true, unavailableLease.id, 'succeeded', liveLifecycle.lifecycleToken), published);
+  assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 1);
+  assert.deepEqual((await db.query('select acknowledged_finding_ids, acknowledged_gap from public.publication_approvals')).rows,
+    [{ acknowledged_finding_ids: requiredIds, acknowledged_gap: true }]);
 
   const correctable = { ...factualFinding, id: randomUUID(), quote: '**Second.**', suggestion: 'Updated second.',
     evidence: [{ relation: 'challenges', provenance: 'tavily_snippet', excerpt: 'The source provides a contradictory statement.',
@@ -218,6 +263,9 @@ try {
   assert.ok(afterSupersession.some(f => f.claimScoped && f.supersedesFindingId === duplicate.id));
   const superseded = (await db.query('select public.review_superseded_factual_findings($1,$2) id', [correctedAgain,owner])).rows;
   assert.deepEqual(superseded.map(f => f.id), [duplicate.id]);
+  const afterScoped = await requirements(correctedAgain);
+  assert.ok(!afterScoped.ids.includes(duplicate.id));
+  assert.ok(afterScoped.ids.includes(other.id));
   const repeatedSource = 'Item context.\n\nWrong claim.\n\nItem context.\n\nSame **claim.**\n\nOther context.\n\nOther assertion.\n\nOther context.\n\nOther **assertion.**';
   const repeatedCheckBody = repeatedSource.replace('Wrong claim.', 'Same claim.');
   const shiftedBody = 'Item context.\n\nSame **claim.**\n\nItem context.\n\nSame claim.\n\nOther context.\n\nOther **assertion.**\n\nOther context.\n\nOther assertion.';
