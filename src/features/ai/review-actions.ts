@@ -8,6 +8,7 @@ import { createClient } from '@/lib/supabase/server';
 import { readAiConfig, readReviewSearchKey } from './budget';
 import { REVIEW_LIMITS, type EditorialCategory, type FactualOutcome, type Finding } from './contracts';
 import { reviewOptions } from './review-source-hints';
+import { cacheReviewCoverage } from './review-coverage';
 import type { AppliedReviewEdit, PriorFinding } from './review-continuity';
 import { applyEditorialEdits } from './review';
 import { resolveReviewAttempts, type PhaseRef, type ReviewPhase } from './review-attempts';
@@ -37,7 +38,7 @@ export async function loadReviewAction(revisionId: string) {
   const [current, previous, continuity, provenance] = await Promise.all([
     Promise.all(sources.map(id => selectFindings().eq('job_id', id).order('created_at').order('id'))),
     history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
-    client.rpc('owner_review_continuity', { p_revision_id: revisionId }),
+    cacheReviewCoverage(client, revisionId).then(() => client.rpc('owner_review_continuity', { p_revision_id: revisionId })),
     client.rpc('owner_applied_review_edits', { p_revision_id: revisionId }),
   ]);
   if (current.some(result => result.error) || previous.error || continuity.error || provenance.error || !Array.isArray(continuity.data)) {

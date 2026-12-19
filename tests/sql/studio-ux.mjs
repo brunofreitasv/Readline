@@ -23,7 +23,7 @@ try {
   const [owner, article, revision] = Array.from({ length: 3 }, () => randomUUID());
   await db.query('insert into public.owners(user_id) values ($1)', [owner]);
   await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [article, owner]);
-  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Fixture','fixture','First. Second.',repeat('a',64))", [revision, article]);
+  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Fixture','fixture','First. **Second.**',repeat('a',64))", [revision, article]);
   await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [article, revision]);
 
   const rpc = (role, statement, params = []) => db.transaction(async tx => {
@@ -125,7 +125,7 @@ try {
   await assert.rejects(release([currentFactual, factualFinding.id, partialWarning.id]), { message: 'FINDINGS_UNACKNOWLEDGED' });
   assert.ok(await release([currentFactual, factualFinding.id, editorialFinding.id, partialWarning.id]));
 
-  const correctable = { ...factualFinding, id: randomUUID(), quote: 'Second.', suggestion: 'Updated second.',
+  const correctable = { ...factualFinding, id: randomUUID(), quote: '**Second.**', suggestion: 'Updated second.',
     evidence: [{ relation: 'challenges', provenance: 'tavily_snippet', excerpt: 'The source provides a contradictory statement.',
       url: 'https://example.com/source', supportId: 'fixture' }] };
   await enqueue();
@@ -151,35 +151,64 @@ try {
   await assert.rejects(finish(scopedLease, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' },
     [{ ...correctable, id: randomUUID(), quote: 'First.' }]), { message: 'INVALID_SELECTION' });
   await finish(scopedLease, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done', calls: [{ usage: { searchRequests: 1 } }] }, [
-    { ...correctable, id: randomUUID(), quote: 'Updated second.', outcome: 'supported', status: 'supported', suggestion: null },
+    { ...correctable, id: randomUUID(), quote: 'Updated second.', suggestion: null },
   ]);
+  const coverageInputs = await asOwner('select public.owner_review_coverage_input($1) as result', [next]);
+  const replacement = coverageInputs.find(input => input.replacement)?.replacement;
+  assert.deepEqual(replacement, { revisionId: next, findingId: correctable.id, quote: '**Second.**', suggestion: 'Updated second.' });
   await asWorker('select public.cache_review_visible_text($1) as result', [JSON.stringify([
     { id: revision, hash: 'a'.repeat(64), text: 'Fixture\n\nFirst. Second.' },
     { id: next, hash: hash(draft), text: 'Fixture\n\nFirst. Updated second.' },
+    { id: revision, hash: 'a'.repeat(64), replacement, text: 'Fixture\n\nFirst. Updated second.' },
   ])]);
   const singleClaimAfterCheck = await gap(next);
   assert.equal(singleClaimAfterCheck.gap, false);
   const retained = await asOwner('select public.owner_review_continuity($1) as result', [next]);
   assert.ok(retained.some(f => f.quote === 'First.' && f.outcome === 'mixed'));
-  assert.ok(retained.some(f => f.quote === 'Updated second.' && f.claimScoped && f.outcome === 'supported'));
+  assert.ok(retained.some(f => f.quote === 'Updated second.' && f.claimScoped && f.outcome === 'challenged'));
   assert.ok(!retained.some(f => f.id === correctable.id));
   const save = (base, body, tags) => asOwner("select public.save_article_revision_v2($1,'pt','Fixture','fixture',$2,$3,$4,null,$5) as result",
     [article, body, tags, hash({ ...draft, body, tags }), base]);
   const metadata = await save(next, draft.body, ['new']);
   const metadataOnly = await gap(metadata);
   assert.equal(metadataOnly.gap, false);
-  const formatted = await save(metadata, '**First.** Updated second.', ['new']);
+  const formatted = await save(metadata, 'Fi**rst.** Updated **second.**', ['new']);
   await assert.rejects(asOwner('select public.cache_review_visible_text($1) as result', ['[]']), { code: '42501' });
   await asWorker('select public.cache_review_visible_text($1) as result', [JSON.stringify([
-    { id: formatted, hash: hash({ ...draft, body: '**First.** Updated second.', tags: ['new'] }), text: 'Fixture\n\nFirst. Updated second.' },
+    { id: formatted, hash: hash({ ...draft, body: 'Fi**rst.** Updated **second.**', tags: ['new'] }), text: 'Fixture\n\nFirst. Updated second.' },
   ])]);
   assert.equal((await gap(formatted)).gap, false);
+  const afterFormatting = await asOwner('select public.owner_review_continuity($1) as result', [formatted]);
+  assert.ok(afterFormatting.some(f => f.id === retained.find(f => f.claimScoped).id
+    && f.claimScoped && f.outcome === 'challenged' && !f.contextChanged));
+  assert.ok(afterFormatting.some(f => f.quote === 'First.' && f.outcome === 'mixed'));
   const elsewhere = await save(formatted, 'Changed elsewhere. Updated second.', []);
   const otherEditAfterCheck = await gap(elsewhere);
   assert.equal(otherEditAfterCheck.gap, true);
   const style = await save(elsewhere, 'First first. Updated second.', []);
   const styleOnly = await gap(style);
   assert.equal(styleOnly.gap, true);
+  const current = await save(style, 'First. **Second.**', []);
+  await asOwner("select public.enqueue_job('review',$1,'{}') as result", [current]);
+  const originalCheck = await claim();
+  const secondCorrection = { ...correctable, id: randomUUID() };
+  await finish(originalCheck, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [secondCorrection]);
+  const correctedAgain = await asOwner('select public.apply_review_suggestions($1,$2,$3,$4,$5) as result',
+    [current, hash({ ...draft, body: 'First. **Second.**' }), [secondCorrection.id], draft.body, hash(draft)]);
+  await asOwner("select public.enqueue_job('review',$1,'{}') as result", [correctedAgain]);
+  const general = await claim();
+  const duplicate = { ...correctable, id: randomUUID(), quote: 'Updated second.', suggestion: null };
+  const other = { ...partialWarning, id: randomUUID(), quote: 'First.' };
+  await finish(general, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [duplicate, other]);
+  await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, secondCorrection.id]);
+  const scopedAgain = await claim();
+  await finish(scopedAgain, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [
+    { ...duplicate, id: randomUUID(), outcome: 'supported', status: 'supported' },
+  ]);
+  const afterSupersession = await asOwner('select public.owner_review_continuity($1) as result', [correctedAgain]);
+  assert.ok(afterSupersession.some(f => f.claimScoped && f.supersedesFindingId === duplicate.id));
+  const superseded = (await db.query('select public.review_superseded_factual_findings($1,$2) id', [correctedAgain,owner])).rows;
+  assert.deepEqual(superseded.map(f => f.id), [duplicate.id]);
   console.log('Studio review attempt checks passed');
 } finally {
   await db.close();

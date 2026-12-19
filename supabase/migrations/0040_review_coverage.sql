@@ -16,6 +16,51 @@ alter table public.jobs
     and ((review_scope = 'claim') = (review_finding_id is not null))
   );
 
+-- The application renderer supplies these values for immutable revisions.
+-- Owners can read renderer inputs through their RPC; only the server may fill
+-- this cache. A missing value cannot resolve a change in Markdown.
+create table public.review_visible_text (
+  revision_id uuid primary key references public.article_revisions(id) on delete cascade,
+  visible_text text not null
+);
+alter table public.review_visible_text enable row level security;
+revoke all on table public.review_visible_text from public,anon,authenticated,service_role;
+
+create table public.review_visible_replacements (
+  finding_id uuid primary key references public.review_findings(id) on delete cascade,
+  visible_text text not null
+);
+alter table public.review_visible_replacements enable row level security;
+revoke all on table public.review_visible_replacements from public,anon,authenticated,service_role;
+
+create function public.cache_review_visible_text(p_snapshots jsonb)
+returns void language sql security definer set search_path = '' as $$
+  insert into public.review_visible_text(revision_id,visible_text)
+  select r.id,x.text from jsonb_to_recordset(p_snapshots) as x(id uuid, hash text, text text, replacement jsonb)
+  join public.article_revisions r on r.id=x.id and r.hash=x.hash
+  where x.replacement is null
+  on conflict (revision_id) do nothing;
+
+  insert into public.review_visible_replacements(finding_id,visible_text)
+  select f.id,x.text from jsonb_to_recordset(p_snapshots) as x(id uuid, hash text, text text, replacement jsonb)
+  join public.article_revisions source on source.id=x.id and source.hash=x.hash
+  join public.review_findings f on f.revision_id=source.id and f.id=(x.replacement->>'findingId')::uuid
+    and f.accepted_revision_id=(x.replacement->>'revisionId')::uuid and f.decision='accepted'
+    and f.quote=x.replacement->>'quote' and f.suggestion=x.replacement->>'suggestion'
+  on conflict (finding_id) do nothing;
+$$;
+
+create function public.review_same_visible(p_left uuid,p_right uuid)
+returns boolean language sql stable set search_path = '' as $$
+  select coalesce((
+    select (l.title = r.title and l.body = r.body) or coalesce(vl.visible_text = vr.visible_text,false)
+    from public.article_revisions l cross join public.article_revisions r
+    left join public.review_visible_text vr on vr.revision_id=r.id
+    left join public.review_visible_text vl on vl.revision_id=p_left
+    where l.id=p_left and r.id=p_right
+  ),false);
+$$;
+
 -- A completed scoped result only describes its linked correction. Match
 -- immutable provenance and carry it forward only while its context matches.
 create function public.review_scoped_results(p_revision_id uuid, p_owner uuid)
@@ -27,7 +72,7 @@ returns setof public.review_findings language sql stable set search_path = '' as
   join public.review_findings f on f.job_id = j.id and f.revision_id = checked.id and f.phase = 'factual'
   where target.id = p_revision_id and j.status = 'succeeded' and public.review_phase_status(j,'factual') = 'completed'
     and checked.source_revision_id is null
-    and (checked.id = target.id or public.review_quote_context(checked.title,checked.body,f.quote)
+    and (public.review_same_visible(checked.id,target.id) or public.review_quote_context(checked.title,checked.body,f.quote)
       = public.review_quote_context(target.title,target.body,f.quote))
     and not exists (
       select 1 from public.review_findings general
@@ -36,6 +81,21 @@ returns setof public.review_findings language sql stable set search_path = '' as
         and (checked.id <> target.id or (select g.review_generation from public.jobs g where g.id=general.job_id) > j.review_generation)
     )
   order by j.review_finding_id, checked.created_at desc, j.review_generation desc;
+$$;
+
+-- A later scoped check supersedes only the same claim in the general
+-- result for this revision. IDs keep every unrelated finding and decision.
+create function public.review_superseded_factual_findings(p_revision_id uuid,p_owner uuid)
+returns setof uuid language sql stable set search_path = '' as $$
+  select f.id from public.review_findings f
+  join public.jobs general on general.id=f.job_id
+  where f.revision_id=p_revision_id and f.phase='factual'
+    and f.job_id=public.review_phase_origin(p_revision_id,'factual')
+    and exists (
+      select 1 from public.review_scoped_results(p_revision_id,p_owner) c
+      join public.jobs scoped on scoped.id=c.job_id
+      where c.revision_id=p_revision_id and c.quote=f.quote and scoped.review_generation>general.review_generation
+    );
 $$;
 
 create or replace function public.finish_job_step(
@@ -283,12 +343,14 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
       case when j.review_scope = 'full' then j.status not in ('queued','running')
         else j.status = 'succeeded' and public.review_phase_status(j,'factual') = 'completed'
       end as material_eligible,
-      coalesce(public.review_quote_context(old.title,old.body,f.quote) = public.review_quote_context(t.title,t.body,f.quote),false) as same_context,
+      public.review_same_visible(old.id,t.id)
+        or coalesce(public.review_quote_context(old.title,old.body,f.quote) = public.review_quote_context(t.title,t.body,f.quote),false) as same_context,
       f.outcome in ('supported','challenged','mixed') and f.evidence <> '[]'::jsonb as material
     from target t
     join public.article_revisions old on old.article_id = t.article_id and old.locale = t.locale and old.source_revision_id is null
     join public.review_findings f on f.revision_id = old.id and f.phase = 'factual'
     join public.jobs j on j.id = f.job_id and j.revision_id = old.id and j.owner_id = p_owner and j.kind = 'review'
+    left join public.review_visible_text target_text on target_text.revision_id=t.id
     where (old.id <> t.id or j.id is distinct from p_current_job)
       and (j.review_scope <> 'claim' or (j.status='succeeded' and public.review_phase_status(j,'factual')='completed'))
       and not exists (
@@ -298,7 +360,9 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
           and (old.id <> t.id or cj.review_generation > j.review_generation))
       )
       and f.quote <> '' and (strpos(t.body,f.quote)>0
-        or (f.accepted_revision_id is not null and f.suggestion is not null and strpos(t.body,f.suggestion)>0))
+        or strpos(target_text.visible_text,f.quote)>0 or public.review_same_visible(old.id,t.id)
+        or (f.accepted_revision_id is not null and f.suggestion is not null
+          and (strpos(t.body,f.suggestion)>0 or public.review_same_visible(f.accepted_revision_id,t.id))))
       and not exists (
         select 1 from public.review_findings now_f
         where now_f.revision_id = t.id and now_f.job_id = p_current_job and now_f.phase = 'factual'
@@ -329,41 +393,17 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
   select jsonb_build_object('id',r.id,'quote',r.quote,'category',r.category,'status',r.status,'explanation',r.explanation,
     'suggestion',r.suggestion,'evidence',r.evidence,'decision',r.decision,
     'phase',r.phase,'editorialCategory',r.editorial_category,'outcome',r.outcome,'jobId',r.job_id,
-    'sourceRevisionId',r.revision_id,'contextChanged',false,'claimScoped',true),
+    'sourceRevisionId',r.revision_id,'contextChanged',false,'claimScoped',true,
+    'supersedesFindingId',(
+      select f.id from public.review_superseded_factual_findings(p_revision_id,p_owner) s(id)
+      join public.review_findings f on f.id=s.id
+      where r.revision_id=p_revision_id and f.quote=r.quote order by f.id limit 1
+    )),
     r.outcome in ('supported','challenged','mixed') and r.evidence <> '[]'::jsonb
   from scoped r;
 $$;
 
 
-
--- The application renderer supplies these values for immutable revisions.
--- Owners can read renderer inputs through their RPC; only the server may fill
--- this cache. A missing value cannot resolve a change in Markdown.
-create table public.review_visible_text (
-  revision_id uuid primary key references public.article_revisions(id) on delete cascade,
-  visible_text text not null
-);
-alter table public.review_visible_text enable row level security;
-revoke all on table public.review_visible_text from public,anon,authenticated,service_role;
-
-create function public.cache_review_visible_text(p_snapshots jsonb)
-returns void language sql security definer set search_path = '' as $$
-  insert into public.review_visible_text(revision_id,visible_text)
-  select r.id,x.text from jsonb_to_recordset(p_snapshots) as x(id uuid, hash text, text text)
-  join public.article_revisions r on r.id=x.id and r.hash=x.hash
-  on conflict (revision_id) do nothing;
-$$;
-
-create function public.review_same_visible(p_left uuid,p_right uuid)
-returns boolean language sql stable set search_path = '' as $$
-  select coalesce((
-    select (l.title = r.title and l.body = r.body) or coalesce(vl.visible_text = vr.visible_text,false)
-    from public.article_revisions l cross join public.article_revisions r
-    left join public.review_visible_text vr on vr.revision_id=r.id
-    left join public.review_visible_text vl on vl.revision_id=p_left
-    where l.id=p_left and r.id=p_right
-  ),false);
-$$;
 
 create function public.review_coverage_jobs(p_revision_id uuid)
 returns table(general_id uuid, scoped_id uuid) language sql stable set search_path = '' as $$
@@ -398,16 +438,30 @@ begin
     where r.id=p_revision_id and a.owner_id=v_owner and a.deleted_at is null and r.source_revision_id is null) then
     raise exception using errcode='40001', message='STALE';
   end if;
-  return coalesce((
-    select jsonb_agg(jsonb_build_object('id',r.id,'hash',r.hash,'title',r.title,'body',r.body))
-    from public.review_coverage_jobs(p_revision_id) c
-    left join public.jobs general on general.id=c.general_id
-    left join public.jobs scoped on scoped.id=c.scoped_id
-    left join public.review_findings origin on origin.id=scoped.review_finding_id
-    join public.article_revisions r on r.id in (p_revision_id,general.revision_id,scoped.revision_id,origin.revision_id)
-    where general.id is not null
-      and not exists (select 1 from public.review_visible_text v where v.revision_id=r.id)
-  ),'[]'::jsonb);
+  return (
+    with coverage as (
+      select general.revision_id as general_revision_id, scoped.revision_id as scoped_revision_id,
+        origin.id as finding_id, origin.revision_id as origin_revision_id
+      from public.review_coverage_jobs(p_revision_id) c
+      join public.jobs general on general.id=c.general_id
+      left join public.jobs scoped on scoped.id=c.scoped_id
+      left join public.review_findings origin on origin.id=scoped.review_finding_id
+    ), inputs as (
+      select jsonb_build_object('id',r.id,'hash',r.hash,'title',r.title,'body',r.body) as input
+      from coverage c
+      join public.article_revisions r on r.id in (p_revision_id,c.general_revision_id,c.scoped_revision_id,c.origin_revision_id)
+      where not exists (select 1 from public.review_visible_text v where v.revision_id=r.id)
+      union all
+      select jsonb_build_object('id',r.id,'hash',r.hash,'title',r.title,'body',r.body,
+        'replacement',jsonb_build_object('revisionId',c.scoped_revision_id,
+          'findingId',f.id,'quote',f.quote,'suggestion',f.suggestion))
+      from coverage c
+      join public.article_revisions r on r.id=c.origin_revision_id
+      join public.review_findings f on f.id=c.finding_id
+      where not exists (select 1 from public.review_visible_replacements v where v.finding_id=f.id)
+    )
+    select coalesce(jsonb_agg(input),'[]'::jsonb) from inputs
+  );
 end;
 $$;
 
@@ -422,11 +476,7 @@ returns jsonb language sql stable set search_path = '' as $$
         else not coalesce(
           public.review_same_visible(p_revision_id,scoped.revision_id)
           and public.review_same_visible(general.revision_id,origin.revision_id)
-          and strpos(split_part(old_text.visible_text,E'\n\n',2),origin.quote)>0
-          and strpos(substring(split_part(old_text.visible_text,E'\n\n',2) from strpos(split_part(old_text.visible_text,E'\n\n',2),origin.quote)+1),origin.quote)=0
-          and overlay(split_part(old_text.visible_text,E'\n\n',2) placing origin.suggestion from strpos(split_part(old_text.visible_text,E'\n\n',2),origin.quote)
-            for length(origin.quote))=split_part(new_text.visible_text,E'\n\n',2)
-          and split_part(old_text.visible_text,E'\n\n',1)=split_part(new_text.visible_text,E'\n\n',1)
+          and replacement.visible_text=new_text.visible_text
           and exists (
             select 1 from jsonb_array_elements(coalesce(scoped.checkpoint->'calls','[]')) c
             where jsonb_typeof(c#>'{usage,searchRequests}')='number' and (c#>>'{usage,searchRequests}')::numeric>0
@@ -442,7 +492,7 @@ returns jsonb language sql stable set search_path = '' as $$
       left join public.jobs general on general.id=c.general_id
       left join public.jobs scoped on scoped.id=c.scoped_id
       left join public.review_findings origin on origin.id=scoped.review_finding_id
-      left join public.review_visible_text old_text on old_text.revision_id=origin.revision_id
+      left join public.review_visible_replacements replacement on replacement.finding_id=origin.id
       left join public.review_visible_text new_text on new_text.revision_id=scoped.revision_id
   ),'{"gap":false,"checkedRevisionId":null,"claimOnly":false}'::jsonb);
 $$;
@@ -455,7 +505,7 @@ begin
 end;
 $$;
 
-revoke all on function public.review_scoped_results(uuid,uuid),
+revoke all on function public.review_scoped_results(uuid,uuid), public.review_superseded_factual_findings(uuid,uuid),
   public.apply_review_edits(uuid,text,uuid[],text,text,boolean), public.apply_review_suggestions(uuid,text,uuid[],text,text),
   public.recheck_review_claim(uuid,uuid), public.owner_applied_review_edits(uuid), public.review_same_visible(uuid,uuid),
   public.cache_review_visible_text(jsonb), public.review_coverage_jobs(uuid), public.owner_review_coverage_input(uuid),

@@ -1,11 +1,11 @@
 import type { PublicationPreview } from '@/features/publishing/service';
 import type { ReviewFinding } from './review-actions';
-import { isPriorWarning, type PriorFinding } from './review-continuity';
+import { isPriorWarning, withoutSupersededFindings, type PriorFinding } from './review-continuity';
 import { isCurrentReviewFinding, type PhaseRefs, type PhaseResults } from './review-attempts';
 
 type Preview = Pick<PublicationPreview, 'review' | 'findings' | 'phases' | 'results'>;
 type Details = { phases?: PhaseRefs; results?: PhaseResults; job: Preview['review']; findings: Pick<ReviewFinding, 'id' | 'jobId' | 'quote' | 'phase'>[];
-  continuity?: Pick<PriorFinding, 'id' | 'quote' | 'phase' | 'sourceRevisionId' | 'contextChanged' | 'outcome'>[];
+  continuity?: Pick<PriorFinding, 'id' | 'quote' | 'phase' | 'sourceRevisionId' | 'contextChanged' | 'outcome' | 'supersedesFindingId'>[];
 };
 
 function phaseKey(phases?: PhaseRefs, results?: PhaseResults) {
@@ -30,7 +30,8 @@ export function coherentReviewSnapshot(
   const current = details.findings.filter(finding => details.results
     ? isCurrentReviewFinding(finding, details.results)
     : details.job && finding.jobId === details.job.id);
-  const expected: Preview['findings'] = [...current, ...(details.continuity ?? []).filter(isPriorWarning)];
+  const continuity = details.continuity ?? [];
+  const expected: Preview['findings'] = [...withoutSupersededFindings(current, continuity), ...continuity.filter(isPriorWarning)];
   const findings = new Map(expected.map(finding => [finding.id, finding]));
   return findings.size === expected.length
     && new Set(preview.findings.map(finding => finding.id)).size === findings.size

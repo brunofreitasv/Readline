@@ -11,6 +11,7 @@ import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
 import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
 import { applyEditorialEdits, reviewEditPreview, safeEvidenceUrl } from './review';
+import { withoutSupersededFindings } from './review-continuity';
 import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
@@ -91,15 +92,18 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     return () => window.clearInterval(timer);
   }, [active, refresh]);
 
-  const current = state?.findings.filter(finding => isCurrentReviewFinding(finding, state.results)) ?? [];
+  const continuity = state?.continuity ?? [];
+  const current = withoutSupersededFindings(
+    state?.findings.filter(finding => isCurrentReviewFinding(finding, state.results)) ?? [], continuity);
   const editorial = current.filter(({ phase }) => phase === 'editorial');
   const factual = current.filter(({ phase }) => phase === 'factual');
-  const scoped = state?.continuity.filter(finding => finding.claimScoped && finding.sourceRevisionId === revision.id) ?? [];
-  const prior = state?.continuity.filter(finding => !scoped.includes(finding)) ?? [];
+  const scoped = continuity.filter(finding => finding.claimScoped && finding.sourceRevisionId === revision.id);
+  const prior = continuity.filter(finding => !scoped.includes(finding));
   const applied = state?.appliedEdits ?? [];
   const appliedSourceVersion = applied[0] ? revisionNumber?.(applied[0].sourceRevisionId) : null;
   const legacy = current.filter(({ phase }) => phase === null);
-  const historical = state?.findings.filter(finding => !isCurrentReviewFinding(finding, state.results)) ?? [];
+  const displayedIds = new Set([...current, ...continuity.filter(finding => finding.claimScoped)].map(finding => finding.id));
+  const historical = state?.findings.filter(finding => !displayedIds.has(finding.id)) ?? [];
   const edits = [...editorial, ...factual, ...scoped].filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
     .sort((a, b) => revision.body.indexOf(a.quote) - revision.body.indexOf(b.quote));
   let invalidPreview = false;
@@ -285,7 +289,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         <h3>{labels.factCheck}</h3>
         <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
           : state.factualStatus !== 'completed' ? labels[phaseStatus('factual')]
-          : !factual.length && !prior.length ? labels.noClaims
+          : !factual.length && !prior.length && !scoped.length ? labels.noClaims
           : labels.limitedCoverage}</p>
         {state?.observedSearch && <p className="studio-meta">{labels.searchObserved}</p>}
         {retryButton('factual')}

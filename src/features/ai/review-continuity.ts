@@ -6,6 +6,7 @@ export type PriorFinding = ReviewFinding & {
   sourceRevisionId: string;
   contextChanged: boolean;
   claimScoped?: boolean;
+  supersedesFindingId?: string | null;
 };
 
 export function isPriorWarning(finding: Pick<PriorFinding, 'outcome'>): boolean {
@@ -17,3 +18,10 @@ export type AppliedReviewEdit = Pick<ReviewFinding, 'id' | 'quote' | 'phase' | '
   recheckStatus: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled' | 'unavailable' | 'disabled' | 'not_started' | null;
   canRecheck: boolean;
 };
+
+export function withoutSupersededFindings<T extends { id: string }>(
+  findings: readonly T[], continuity: readonly Pick<PriorFinding, 'supersedesFindingId'>[],
+): T[] {
+  const superseded = new Set(continuity.map(finding => finding.supersedesFindingId));
+  return findings.filter(finding => !superseded.has(finding.id));
+}
