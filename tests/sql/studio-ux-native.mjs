@@ -1,10 +1,11 @@
-// Opt-in PostgreSQL concurrency rehearsal. Connect only to a disposable,
-// loopback/socket-only cluster; never points at application credentials.
+// Opt-in PostgreSQL concurrency rehearsal. Configure only for a disposable,
+// local Unix-socket cluster. No application URL, credentials or services used.
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { readFile, readdir } from 'node:fs/promises';
 import { setTimeout } from 'node:timers/promises';
+import { seedBufferPreviewRaceFixture } from './studio-ux-buffer-fixture.mjs';
 
 const socket = process.env.READLINE_PG_SOCKET;
 const driver = process.env.READLINE_PG_DRIVER;
@@ -12,20 +13,43 @@ if (!socket?.startsWith('/') || !driver?.startsWith('/')) {
   throw new Error('Set READLINE_PG_SOCKET and READLINE_PG_DRIVER for a disposable local PostgreSQL cluster');
 }
 const { Client } = createRequire(import.meta.url)(driver);
-const clientConfig = { host: socket, port: Number(process.env.READLINE_PG_PORT ?? 55481), user: 'fixture' };
-const connect = async (database) => {
-  const client = new Client({ ...clientConfig, database });
+const config = { host: socket, port: Number(process.env.READLINE_PG_PORT ?? 55481), user: 'fixture' };
+const open = async database => {
+  const client = new Client({ ...config, database });
   await client.connect();
-  return { query: (...args) => client.query(...args), exec: (sql) => client.query(sql), close: () => client.end(), pid: client.processID };
+  const wrap = c => ({
+    query: (...args) => c.query(...args),
+    exec: sql => c.query(sql),
+    transaction: async fn => {
+      await c.query('begin');
+      try {
+        const value = await fn(wrap(c));
+        await c.query('commit');
+        return value;
+      } catch (error) {
+        await c.query('rollback');
+        throw error;
+      }
+    },
+    close: () => c.end(),
+    pid: c.processID,
+  });
+  return wrap(client);
 };
-const dbName = `studio_ux_race_${process.pid}`;
-const admin = await connect('postgres');
-await admin.query(`drop database if exists ${dbName}`);
-await admin.query(`create database ${dbName}`);
-await admin.close();
-const db = await connect(dbName);
-const directory = new URL('../../supabase/migrations/', import.meta.url);
+
+const dbName = `studio_ux_race_${randomUUID().replaceAll('-', '')}`;
+const admin = await open('postgres');
+let created = false;
 try {
+  await admin.query(`create database ${dbName}`);
+  created = true;
+} finally {
+  await admin.close();
+}
+
+let db;
+try {
+  db = await open(dbName);
   await db.exec(`
     do $$ begin
       if not exists (select 1 from pg_roles where rolname='anon') then create role anon nologin; end if;
@@ -40,89 +64,85 @@ try {
     alter default privileges in schema public grant all on tables to anon,authenticated,service_role;
     alter default privileges in schema public grant execute on functions to anon,authenticated,service_role;
   `);
-  for (const name of (await readdir(directory)).filter(n => n.endsWith('.sql')).sort()) {
-    await db.exec(await readFile(new URL(name, directory), 'utf8'));
+  const migrations = new URL('../../supabase/migrations/', import.meta.url);
+  for (const name of (await readdir(migrations)).filter(n => n.endsWith('.sql')).sort()) {
+    await db.exec(await readFile(new URL(name, migrations), 'utf8'));
   }
   assert.equal((await db.query('select inet_server_addr() as address')).rows[0].address, null,
-    'native rehearsal must use a local Unix socket');
+    'race rehearsal must use a local Unix socket');
 
   const owner = randomUUID();
-  const article = randomUUID();
-  const revision = randomUUID();
-  const publication = randomUUID();
-  const events = [randomUUID(), randomUUID()];
-  const channels = ['race-edit', 'race-dispatch'];
   await db.query('insert into public.owners(user_id) values ($1)', [owner]);
-  await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [article, owner]);
-  await db.query(`insert into public.article_revisions(id,article_id,locale,title,slug,body,hash)
-    values ($1,$2,'pt','Fixture','race-fixture','Fixture text.',repeat('a',64))`, [revision, article]);
-  await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [article, revision]);
-  await db.query(`insert into public.publications(id,article_id,revision_id,locale,title,slug,body,hash)
-    values ($1,$2,$3,'pt','Fixture','race-fixture','Fixture text.',repeat('a',64))`, [publication, article, revision]);
-  await db.query(`insert into public.publication_outbox(event_id,article_id,publication_id,revision_id,publication_version,published_at,slug,snapshot,canonical_url,distribution_legacy)
-    values ($1,$2,$3,$4,1,clock_timestamp(),'race-fixture',jsonb_build_object('locale','pt','contentHash',repeat('a',64)),'https://example.test/pt/artigos/race-fixture',false),
-           ($5,$2,$3,$4,2,clock_timestamp(),'race-fixture',jsonb_build_object('locale','pt','contentHash',repeat('a',64)),'https://example.test/pt/artigos/race-fixture',false)`,
-  [events[0], article, publication, revision, events[1]]);
-  // Keep only the second event current; the first event is independently
-  // recreated below after the no-double-dispatch assertion.
-  await db.query("update public.publication_outbox set invalidated_at=clock_timestamp() where event_id=$1", [events[0]]);
   await db.query(`insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation)
-    values ($1,true,'live','fixture-account','fixture-org',1)`, [owner]);
+    values ($1,true,'live','account','org',1)`, [owner]);
   await db.query(`insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at,selected)
-    values ($1,$2,'twitter','Fixture X','healthy',true,true,now(),true),($1,$3,'linkedin','Fixture LinkedIn','healthy',true,true,now(),true)`,
-  [owner, ...channels]);
-  const fields = { hook: 'A hook', summary: 'A short summary.' };
-  const text = 'A hook\n\nA short summary.\n\nVeja o post completo em:\nhttps://example.test/pt/artigos/race-fixture';
-  const hash = 'a'.repeat(64);
-  await db.query(`insert into public.buffer_destinations(event_id,owner_id,account_id,organization_id,channel_id,service,channel_name,generation,mode,requires_approval,status,preview_text,preview_hash,approved_at,preview_version,preview_fields)
-    values ($1,$2,'fixture-account','fixture-org',$3,'twitter','Fixture X',1,'live',true,'ready',$4,$5,clock_timestamp(),0,$6),
-           ($7,$2,'fixture-account','fixture-org',$8,'linkedin','Fixture LinkedIn',1,'live',true,'skipped',$4,$5,null,0,$6)`,
-  [events[1], owner, channels[0], text, hash, JSON.stringify(fields), events[1], channels[1]]);
+    values ($1,'test-x','twitter','X test','healthy',true,true,now(),true),
+           ($1,'test-in','linkedin','LinkedIn test','healthy',true,true,now(),true)`, [owner]);
 
-  const [editSession, workerSession, secondWorker] = await Promise.all([
-    connect(dbName), connect(dbName), connect(dbName),
-  ]);
+  const rpc = (role, statement, params = [], client = db) => client.transaction(async tx => {
+    await tx.exec(`set local role ${role}`);
+    if (role === 'authenticated') await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [owner]);
+    return (await tx.query(statement, params)).rows[0]?.result;
+  });
+  const asOwner = (...args) => rpc('authenticated', ...args);
+  const asWorker = (...args) => rpc('service_role', ...args);
+  const fixture = await seedBufferPreviewRaceFixture(db, owner, asOwner, asWorker);
+  const { editEvent, generation } = fixture;
+  const fields = { hook: 'Um gancho', summary: 'Um resumo curto.' };
+  const url = 'https://blog.example/pt/artigos/manual-recovery';
+  const copy = `${fields.hook}\n\n${fields.summary}\n\nVeja o post completo em:\n${url}`;
+  const saved = await asWorker('select public.save_buffer_preview($1,$2,$3,0,$4,$5,$6,$7) as result',
+    [owner, editEvent, 'test-x', 'live', JSON.stringify(fields), url, copy]);
+  assert.equal(saved.version, 1);
+  assert.equal(await asOwner('select public.owner_approve_buffer_preview($1,$2,$3,$4) as result',
+    [editEvent, 'test-x', saved.previewHash, saved.version]), true);
+
+  const [editor, worker, contender] = await Promise.all([open(dbName), open(dbName), open(dbName)]);
   try {
-    const editUrl = 'https://example.test/pt/artigos/race-fixture';
-    const editFields = { hook: 'Edited hook', summary: 'Edited summary.' };
-    const editText = `${editFields.hook}\n\n${editFields.summary}\n\nVeja o post completo em:\n${editUrl}`;
-    // Worker takes and holds the real destination lease first. The stale
-    // manual save must wait on that row, then be rejected after the lease wins.
-    await workerSession.exec('begin');
-    const lease = (await workerSession.query('select public.claim_buffer_destination() as result')).rows[0].result;
-    assert.equal(lease.channelId, channels[0]);
-    const staleEdit = editSession.query(`select public.save_buffer_preview($1,$2,$3,0,'live',$4,$5,$6) as result`,
-      [owner, events[1], channels[0], JSON.stringify(editFields), editUrl, editText]);
+    await editor.exec('set role service_role');
+    await worker.exec('set role service_role');
+    await contender.exec('set role service_role');
+    await worker.exec('begin');
+    const lease = (await worker.query('select public.claim_buffer_destination() as result')).rows[0].result;
+    assert.equal(lease.channelId, 'test-x');
+    const staleEdit = editor.query('select public.save_buffer_preview($1,$2,$3,1,$4,$5,$6,$7) as result',
+      [owner, editEvent, 'test-x', 'live', JSON.stringify({ hook: 'Troca tardia', summary: 'Resumo tardio.' }), url,
+        `Troca tardia\n\nResumo tardio.\n\nVeja o post completo em:\n${url}`]);
     let blocked = false;
-    for (let i = 0; i < 100; i++) {
-      const state = (await db.query("select wait_event_type='Lock' and $2=any(pg_blocking_pids(pid)) as blocked from pg_stat_activity where pid=$1", [editSession.pid, workerSession.pid])).rows[0];
+    for (let attempt = 0; attempt < 100; attempt++) {
+      const state = (await db.query("select wait_event_type='Lock' and $2=any(pg_blocking_pids(pid)) as blocked from pg_stat_activity where pid=$1",
+        [editor.pid, worker.pid])).rows[0];
       if (state?.blocked) { blocked = true; break; }
       await setTimeout(10);
     }
-    await workerSession.exec('commit');
+    await worker.exec('commit');
     assert.equal((await staleEdit).rows[0].result, null);
-    assert.equal(blocked, true, 'stale editor must wait for the worker lease');
-    const current = await db.query('select status,preview_version,approved_at,lease_token from public.buffer_destinations where event_id=$1 and channel_id=$2', [events[1], channels[0]]);
-    assert.equal(current.rows[0].status, 'ready');
-    assert.equal(current.rows[0].preview_version, 0);
-    assert.ok(current.rows[0].approved_at);
-    assert.ok(current.rows[0].lease_token);
+    assert.equal(blocked, true, 'stale editor must wait for the worker row lease');
+    const afterEdit = (await db.query('select status,preview_version,approved_at,lease_token from public.buffer_destinations where event_id=$1 and channel_id=$2',
+      [editEvent, 'test-x'])).rows[0];
+    assert.equal(afterEdit.status, 'ready');
+    assert.equal(afterEdit.preview_version, 1);
+    assert.ok(afterEdit.approved_at);
+    assert.equal(afterEdit.lease_token, lease.leaseToken);
+    assert.equal(await asWorker('select public.finish_buffer_preview($1,$2,$3,$4,false,$5,$6,$7) as result',
+      [generation.job.id, generation.job.lease_token, null, 'INVALID_PREVIEW', 'late completion', 'test-x', 'hook']), false);
 
-    // There is one approved dispatchable destination. Two independent worker
-    // sessions must never both obtain its lease.
-    await db.query("update public.buffer_destinations set lease_token=null,lease_started_at=null,lease_until=null,available_at=clock_timestamp()-interval '1 second' where event_id=$1 and channel_id=$2", [events[1], channels[0]]);
-    const dispatches = await Promise.all([
-      workerSession.query('select public.claim_buffer_destination() as result'),
-      secondWorker.query('select public.claim_buffer_destination() as result'),
+    await db.query("update public.buffer_channels set selected=false where owner_id=$1 and channel_id='test-in'", [owner]);
+    await db.query("update public.buffer_destinations set lease_token=null,lease_started_at=null,lease_until=null,available_at=clock_timestamp()-interval '1 second' where event_id=$1 and channel_id='test-x'", [editEvent]);
+    const claims = await Promise.all([
+      worker.query('select public.claim_buffer_destination() as result'),
+      contender.query('select public.claim_buffer_destination() as result'),
     ]);
-    assert.equal(dispatches.filter(r => r.rows[0].result !== null).length, 1);
-    console.log('PASS native PostgreSQL: edit wins over waiting worker; concurrent workers obtain one dispatch lease');
+    assert.equal(claims.filter(result => result.rows[0].result !== null).length, 1);
+    console.log('PASS native PostgreSQL: stale edit loses to worker lease; competing workers obtain one dispatch lease');
   } finally {
-    await Promise.all([editSession.close(), workerSession.close(), secondWorker.close()]);
+    await Promise.all([editor.close(), worker.close(), contender.close()]);
   }
 } finally {
-  await db.close();
-  const cleanup = await connect('postgres');
-  await cleanup.query(`drop database if exists ${dbName}`);
-  await cleanup.close();
+  await db?.close();
+  if (created) {
+    const cleanup = await open('postgres');
+    try { await cleanup.query(`drop database ${dbName}`); }
+    finally { await cleanup.close(); }
+  }
 }

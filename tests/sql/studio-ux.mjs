@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
+import { seedBufferPreviewRaceFixture } from './studio-ux-buffer-fixture.mjs';
 
 const db = new PGlite();
 try {
@@ -474,19 +475,8 @@ try {
   // A first release may dispatch its valid generated copy automatically.
   // A local failure recovered by hand must wait for version-specific approval.
   await db.query("update public.buffer_channels set selected=true where owner_id=$1 and channel_id='test-in'", [owner]);
-  const [editArticle, editRevision] = [randomUUID(), randomUUID()];
-  await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [editArticle, owner]);
-  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Manual recovery','manual-recovery','Content.',repeat('a',64))", [editRevision, editArticle]);
-  await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [editArticle, editRevision]);
-  const editLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [editArticle]);
-  const editRequirements = await requirements(editRevision);
-  const editEffects = await effects(editArticle, 'live');
-  const editAttestation = await attest(editEffects.token, 'live', editRevision);
-  assert.ok(await asOwner(releaseSql, [editRevision, 'a'.repeat(64), [], null, null, editLifecycle.lifecycleToken,
-    editRequirements.gap, editRequirements.token, editEffects.token, editAttestation]));
+  const { editArticle, editEvent, generation } = await seedBufferPreviewRaceFixture(db, owner, asOwner, asWorker);
   const editDistribution = async () => (await asOwner('select public.owner_article_distribution($1) as result', [editArticle])).events[0];
-  const {eventId: editEvent} = await editDistribution();
-  await db.query("update public.jobs set available_at=now()-interval '1 day' where publication_event_id=$1", [editEvent]);
   const editClaim = async () => asWorker('select public.claim_buffer_preview() as result');
   const editFinishSql = 'select public.finish_buffer_preview($1,$2,$3,$4,false,$5,$6,$7) as result';
   const editFinish = (lease, copies, error, reason, channel = null, field = null) => asWorker(editFinishSql,
@@ -500,11 +490,6 @@ try {
   const editArgs = (channel, version, fields = manualFields, mode = 'live') =>
     [owner, editEvent, channel, version, mode, JSON.stringify(fields), editUrl, editText(fields)];
   const saveEdit = (...args) => asWorker(editSql, editArgs(...args));
-  const generation = await editClaim();
-  assert.equal(generation.event.eventId, editEvent);
-  // With generation already claimed, the target cannot be saved before the failure completes.
-  assert.equal(await saveEdit('test-x', 0), null);
-  assert.equal(await editFinish(generation, null, 'INVALID_PREVIEW', 'hook_too_long', 'test-x', 'hook'), true);
   const originalOtherChannel = await editDestination('test-in');
   assert.equal(originalOtherChannel.errorCode, 'INVALID_PREVIEW');
   assert.equal(originalOtherChannel.validationReason, null);
