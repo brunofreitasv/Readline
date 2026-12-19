@@ -5,7 +5,6 @@ import { approveBufferPreviewAction, consultBufferAction, readArticleDistributio
 import { bufferReceiptView } from './receipt-view';
 import { BufferPreviewEditor } from './preview-editor';
 import { formatStudioTime } from '@/lib/studio-time';
-import { ArticleDiagnostics } from '@/features/observability/diagnostic-timeline';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { bufferDashboard, channelServiceLabels, distributionCopy, distributionValidationCopy, formatDistributionCheck, type DistributionCopyKey } from './studio-copy';
 import type { ArticleDistribution, BufferConsultResult, BufferErrorCode, DestinationStatus, DistributionDestination, DistributionEvent,
@@ -114,6 +113,21 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
 }
 
 const activeStatuses = new Set<DestinationStatus>(['pending', 'generating', 'ready', 'armed']);
+const distributionReadCache = new Map<string, { at: number; result: Awaited<ReturnType<typeof readArticleDistributionAction>> }>();
+const distributionReadPending = new Map<string, Promise<Awaited<ReturnType<typeof readArticleDistributionAction>>>>();
+
+export async function readArticleDistributionShared(articleId: string, fresh = false) {
+  const cached = distributionReadCache.get(articleId);
+  if (!fresh && cached && Date.now() - cached.at < 7000) return cached.result;
+  const pending = distributionReadPending.get(articleId);
+  if (pending) return pending;
+  const request = readArticleDistributionAction(articleId).then(result => {
+    distributionReadCache.set(articleId, { at: Date.now(), result });
+    return result;
+  }).finally(() => distributionReadPending.delete(articleId));
+  distributionReadPending.set(articleId, request);
+  return request;
+}
 
 export function ArticleDistributionPanel({ articleId, published }: {
   articleId: string; published: boolean;
@@ -130,7 +144,7 @@ export function ArticleDistributionPanel({ articleId, published }: {
   const read = useCallback(async () => {
     const version = ++request.current;
     try {
-      const result = await readArticleDistributionAction(articleId);
+      const result = await readArticleDistributionShared(articleId, true);
       if (version !== request.current) return;
       if (!result.ok) throw new Error();
       setCurrent({ distribution: result.distribution, runtimeMode: result.runtimeMode });
@@ -213,7 +227,6 @@ export function ArticleDistributionPanel({ articleId, published }: {
       published={published} onApprove={destination => void approve(destination)} approving={error ? 'unavailable' : approving}
       onRetryPreview={eventId => void retryPreview(eventId)} onConsult={destination => void consult(destination)}
       consulting={consulting} consultFeedback={consultFeedback} onPreviewSaved={read} />}
-    {current && <ArticleDiagnostics articleId={articleId} events={current.distribution.events} />}
     {error && <p className="studio-feedback" role="status">{t("Não foi possível consultar a distribuição.")}</p>}
     {(error || current && current.distribution.events.some(item => item.destinations.length)) &&
       <button type="button" className="studio-button" onClick={() => void read()}>{t("Recarregar dados do Readline")}</button>}

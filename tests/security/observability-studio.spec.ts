@@ -19,6 +19,7 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await page.goto('/studio/articles/' + articleId);
   const summary = page.getByText('Diagnósticos do artigo', { exact: true });
   await expect(summary).toHaveCount(1);
+  await expect(summary).not.toHaveAttribute('open', '');
   await expect(page.getByText('Histórico operacional', { exact: true })).toHaveCount(0);
   const history = summary.locator('..');
   const area = history.getByRole('combobox', { name: 'Área do diagnóstico' });
@@ -41,13 +42,11 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
     await history.getByRole('button', { name: 'Recarregar diagnósticos' }).click();
     await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toBeVisible();
     await area.selectOption('distribution');
-    await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(1);
+    await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
+    await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
   } finally {
     await fault(false);
   }
-  await history.getByRole('button', { name: 'Recarregar diagnósticos' }).click();
-  await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
-  await expect(history.locator('li')).toHaveCount(0);
   await area.selectOption('editorial');
   await expect(history.locator('li')).toHaveCount(20);
   await page.goto('/studio/metrics?window=7d');

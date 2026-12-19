@@ -4,17 +4,28 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { formatStudioTime } from '@/lib/studio-time';
 import type { DistributionEvent } from '@/features/distribution/types';
+import { readArticleDistributionShared } from '@/features/distribution/article-panel';
 import { readStudioDiagnosticsAction } from './studio-actions';
-import { formatDiagnosticRetry, summarizeDiagnosticRun, timelineCopy } from './studio-copy';
+import { activeDiagnosticError, currentDiagnosticEventId, formatDiagnosticRetry, summarizeDiagnosticRun, timelineCopy } from './studio-copy';
 import { diagnosticCodeLabel, diagnosticStageLabel, isKnownDiagnosticCode } from './studio-labels';
 import type { DiagnosticsInput, StudioDiagnostic } from './studio-read';
 
 type DiagnosticScope = DiagnosticsInput['scope'];
 
-export function ArticleDiagnostics({ articleId, events }: { articleId: string; events: DistributionEvent[] }) {
+export function ArticleDiagnostics({ articleId, events: suppliedEvents }: { articleId: string; events?: DistributionEvent[] }) {
   const t = timelineCopy(useInterfaceLocale());
   const [open, setOpen] = useState(false);
   const [scope, setScope] = useState<DiagnosticScope>('editorial');
+  const [readEvents, setReadEvents] = useState<DistributionEvent[]>([]);
+  useEffect(() => {
+    if (suppliedEvents || !open) return;
+    let active = true;
+    void readArticleDistributionShared(articleId).then(result => {
+      if (active && result.ok) setReadEvents(result.distribution.events);
+    });
+    return () => { active = false; };
+  }, [articleId, open, suppliedEvents]);
+  const events = suppliedEvents ?? readEvents;
   return <details id="article-diagnostics" className="studio-panel studio-history-details" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{t.title}</summary>
     {open && <div className="studio-stack">
@@ -39,7 +50,8 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
   const [copyState, setCopyState] = useState<{ id: string; copied: boolean } | null>(null);
-  const [eventId, setEventId] = useState(() => events.find(event => event.current)?.eventId ?? '');
+  const [eventId, setEventId] = useState(() => currentDiagnosticEventId(events));
+  const selectedEventId = eventId || currentDiagnosticEventId(events);
 
   async function copyId(id: string) {
     try {
@@ -52,9 +64,10 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   const busy = useRef(false);
   const generation = useRef(0);
   const first = summarizeDiagnosticRun(rows);
+  const activeError = activeDiagnosticError(rows);
 
   const load = useCallback(async (cursor?: StudioDiagnostic) => {
-    if (scope === 'distribution' && !eventId) { setRows([]); setLoaded(true); setMore(false); setError(false); return; }
+    if (scope === 'distribution' && !selectedEventId) { setRows([]); setLoaded(true); setMore(false); setError(false); return; }
     if (busy.current) return;
     busy.current = true;
     const request = ++generation.current;
@@ -62,7 +75,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
     setError(false);
     try {
       const result = await readStudioDiagnosticsAction({
-        articleId, scope, eventId: scope === 'distribution' && eventId ? eventId : undefined,
+        articleId, scope, eventId: scope === 'distribution' && selectedEventId ? selectedEventId : undefined,
         before: cursor ? { at: cursor.createdAt, id: cursor.diagnosticId } : undefined,
       });
       if (!result.ok) throw new Error();
@@ -75,7 +88,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
     } finally {
       if (request === generation.current) { busy.current = false; setLoading(false); }
     }
-  }, [articleId, eventId, scope]);
+  }, [articleId, selectedEventId, scope]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
@@ -83,9 +96,9 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   }, [load]);
 
   return <>
-    {first && <p className="studio-meta">{t.status}: {diagnosticStageLabel(first.stage, locale)} · {t.outcomes[first.outcome]}</p>}
+    {first && <p className="studio-meta">{activeError ? t.status : t.latest}: {diagnosticStageLabel(first.stage, locale)} · {t.outcomes[first.outcome]}</p>}
     {scope === 'distribution' && <label className="studio-field"><span className="studio-meta">{t.publication}</span>
-      <select className="studio-control" value={eventId} onChange={event => {
+      <select className="studio-control" value={selectedEventId} onChange={event => {
         generation.current++; busy.current = false;
         setRows([]); setLoaded(false); setMore(false); setError(false); setLoading(false);
         setEventId(event.currentTarget.value);
