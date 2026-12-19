@@ -119,7 +119,8 @@ test('failed review links directly to the single article diagnostics panel', asy
 
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
   test.setTimeout(90_000);
-  const setFixture = async (mode: 'distribution-draft' | 'distribution-live' | 'distribution-rejected' | 'effects-read-failed' | null) => {
+  const setFixture = async (mode: 'distribution-draft' | 'distribution-live' | 'distribution-rejected'
+    | 'distribution-preview-failed' | 'effects-read-failed' | null) => {
     expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } })).ok()).toBe(true);
   };
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
@@ -255,4 +256,57 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(page.getByText('Primeira edição atualizada.', { exact: true }).last()).toBeVisible();
   await page.goto('/pt');
   await expect(page.locator('a[href="https://www.linkedin.com/in/fixture/"]').first()).toBeVisible();
+
+  const snapshot = async () => {
+    const response = await request.get('http://127.0.0.1:54389/rest/v1/distribution_fixture_snapshot');
+    expect(response.ok()).toBe(true);
+    return response.json() as Promise<{ eventCount: number; destinations: Array<{
+      channel_id: string; status: string; error_code: string | null; preview_version: number;
+      preview_hash: string | null; approved_at: string | null; armed_at: string | null; provider_post_id: string | null;
+    }> }>;
+  };
+  await setFixture('distribution-preview-failed');
+  await page.goto('/studio/articles/' + articleId + '?step=publish');
+  await expect(page.getByText('Falha na distribuição', { exact: true })).toBeVisible();
+  const eventCount = (await snapshot()).eventCount;
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
+    await expect(page.getByRole('button', { name: 'Editar prévia' })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  }
+  await page.getByRole('button', { name: 'Editar prévia' }).click();
+  const hook = page.getByRole('textbox', { name: 'Abertura' });
+  const summary = page.getByRole('textbox', { name: 'Resumo' });
+  await hook.fill('Uma abertura com onze palavras para reprovar esta cópia sintética de teste agora');
+  await expect(page.getByText('A abertura deve ter no máximo dez palavras.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar prévia' })).toBeDisabled();
+  expect((await snapshot()).destinations.find(destination => destination.channel_id === 'fixture-x')).toMatchObject({
+    status: 'error', error_code: 'INVALID_PREVIEW', preview_version: 0, preview_hash: null, approved_at: null,
+    armed_at: null, provider_post_id: null,
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await hook.fill('Abertura manual válida');
+  await summary.fill('Resumo manual validado para a cópia exata deste canal.');
+  await page.getByRole('button', { name: 'Salvar prévia' }).click();
+  await expect(page.getByText('Prévia salva. Aprove esta versão para enviar ao Buffer.')).toBeVisible();
+  await expect(page.getByText('Abertura manual válida')).toBeVisible();
+  let state = await snapshot();
+  expect(state.eventCount).toBe(eventCount);
+  expect(state.destinations).toHaveLength(1);
+  expect(state.destinations[0]).toMatchObject({ status: 'awaiting_approval', error_code: null,
+    preview_version: 1, approved_at: null, armed_at: null, provider_post_id: null });
+  const approveEditedPreview = page.getByRole('button', { name: 'Aprovar esta prévia' });
+  await expect(approveEditedPreview).toBeVisible();
+  await approveEditedPreview.click();
+  await expect(page.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+  await page.reload();
+  await expect(page.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
+  state = await snapshot();
+  expect(state.eventCount).toBe(eventCount);
+  expect(state.destinations).toHaveLength(1);
+  expect(state.destinations[0]).toMatchObject({ status: 'ready', preview_version: 1,
+    approved_at: expect.any(String), armed_at: null, provider_post_id: null });
 });

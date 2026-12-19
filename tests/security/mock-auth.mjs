@@ -213,8 +213,10 @@ export async function startMockAuth({
       }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
         const { mode } = await readBody(request);
-        if (mode === 'distribution-draft' || mode === 'distribution-live' || mode === 'distribution-rejected') {
+        if (mode === 'distribution-draft' || mode === 'distribution-live' || mode === 'distribution-rejected'
+          || mode === 'distribution-preview-failed') {
           if (mode === 'distribution-rejected') await editorialDb.rejectDistribution();
+          else if (mode === 'distribution-preview-failed') await editorialDb.failDistributionPreview();
           else await editorialDb.setBufferMode(mode === 'distribution-live' ? 'live' : 'draft');
           return json(response, 200, { mode });
         }
@@ -224,6 +226,10 @@ export async function startMockAuth({
         }
         reviewDetailsFault = mode;
         return json(response, 200, { mode });
+      }
+      if (articleFixture && method === 'GET' && path === '/rest/v1/distribution_fixture_snapshot') {
+        if (role !== 'owner') return json(response, 403, { message: 'Owner session required.' });
+        return json(response, 200, await editorialDb.distributionSnapshot());
       }
       if (articleFixture && method === 'GET' && path === '/rest/v1/review_findings'
         && url.searchParams.get('select')?.includes('editorialCategory:')) {
@@ -236,8 +242,8 @@ export async function startMockAuth({
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
-          const serviceRpc = /\/(cache_review_visible_text|owner_publication_effects|attest_publication_effects|approve_and_publish_review_v5)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article)$/.test(path);
+          const serviceRpc = /\/(cache_review_visible_text|owner_publication_effects|attest_publication_effects|approve_and_publish_review_v5|buffer_preview_edit_context|save_buffer_preview)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb,
             token === 'local-test-fixture-admin-key' && serviceRpc ? 'service' : role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;

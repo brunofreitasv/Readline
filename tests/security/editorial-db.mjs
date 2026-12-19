@@ -83,6 +83,28 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
           from public.publication_outbox o where o.event_id=d.event_id and o.article_id=$1
             and d.status='pending' and not d.requires_approval and public.publication_event_is_current(o.event_id)`, [article.article_id]);
       },
+      async failDistributionPreview() {
+        if (!article) throw new Error('Article fixture required');
+        const events = await db.query(`select event_id from public.publication_outbox
+          where article_id=$1 and public.publication_event_is_current(event_id)`, [article.article_id]);
+        if (events.rows.length !== 1) throw new Error('A current fixture publication is required.');
+        const eventId = events.rows[0].event_id;
+        await db.query(`update public.buffer_destinations set status='error',error_code='INVALID_PREVIEW'
+          where event_id=$1 and channel_id='fixture-x' and status in ('pending','error')
+            and armed_at is null and provider_post_id is null`, [eventId]);
+        await db.query(`update public.jobs set status='failed',error_code='INVALID_PREVIEW'
+          where publication_event_id=$1 and kind='distribution_preview'`, [eventId]);
+      },
+      async distributionSnapshot() {
+        if (!article) throw new Error('Article fixture required');
+        const events = await db.query(`select event_id,publication_version from public.publication_outbox
+          where article_id=$1 and public.publication_event_is_current(event_id)`, [article.article_id]);
+        const destinations = events.rows.length ? await db.query(`select channel_id,status,error_code,preview_version,
+          preview_hash,approved_at,armed_at,provider_post_id from public.buffer_destinations where event_id=$1 order by channel_id`,
+        [events.rows[0].event_id]) : { rows: [] };
+        const total = await db.query('select count(*)::int as count from public.publication_outbox where article_id=$1', [article.article_id]);
+        return { eventCount: total.rows[0].count, destinations: destinations.rows };
+      },
       async setReviewReadFailure(failed) {
         if (!article) throw new Error('Article fixture required');
         await db.query(`update public.jobs set status=$2, error_code=$3
@@ -200,6 +222,13 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
         'acknowledged_gap','expected_requirements_token','expected_effects_token','effects_attestation']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
+    owner_buffer_settings: ['select public.owner_buffer_settings() as value', []],
+    buffer_preview_edit_context: ['select public.buffer_preview_edit_context($1,$2,$3) as value',
+      ['owner_id','event_id','channel_id']],
+    save_buffer_preview: ['select public.save_buffer_preview($1,$2,$3,$4,$5,$6,$7,$8) as value',
+      ['owner_id','event_id','channel_id','expected_version','mode','fields','canonical_url','text']],
+    owner_approve_buffer_preview: ['select public.owner_approve_buffer_preview($1,$2,$3,$4) as value',
+      ['event_id','channel_id','preview_hash','version']],
     save_working_article: ['select public.save_working_article($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
       ['article_id','locale','title','slug','body','tags','hash','expected_head_id','expected_token','checkpoint']],
     save_article_revision_v2: ['select public.save_article_revision_v2($1,$2,$3,$4,$5,$6,$7,$8,$9) as value',
@@ -208,6 +237,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
   const contract = contracts[path.split('/').at(-1)];
   if (!contract) return undefined;
   const [sql, keys] = contract;
-  const [row] = await db.query(role, sql, keys.map(key => key === 'snapshots' ? JSON.stringify(args.p_snapshots) : args['p_' + key] ?? null));
+  const [row] = await db.query(role, sql, keys.map(key => key === 'snapshots' ? JSON.stringify(args.p_snapshots)
+    : key === 'fields' ? JSON.stringify(args.p_fields) : args['p_' + key] ?? null));
   return row.value ?? null;
 }
