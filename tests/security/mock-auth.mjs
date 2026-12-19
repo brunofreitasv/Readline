@@ -257,7 +257,7 @@ export async function startMockAuth({
         }
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_studio_article_index|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article)$/.test(path);
           const serviceRpc = /\/(cache_review_visible_text|owner_publication_effects|attest_publication_effects|approve_and_publish_review_v5|buffer_preview_edit_context|save_buffer_preview)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb,
             token === 'local-test-fixture-admin-key' && serviceRpc ? 'service' : role, method, url,
@@ -319,6 +319,13 @@ export async function startMockAuth({
           costByKind: [], editorial: { articles: 0, drafts: 0, publishedPt: 0, publishedEn: 0 },
           jobs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, uncertain: 0 }, recent: [],
         });
+      }
+      if (method === 'POST' && path === '/rest/v1/rpc/owner_studio_article_index') {
+        await readBody(request);
+        if (role !== 'owner') return json(response, 403, { code: '42501', message: 'UNAUTHORIZED' });
+        record('read');
+        return json(response, 200, [{ id: articleId, updated_at: fixtureDate, source_locale: 'pt', title: privateMarker,
+          working: false, head_id: revisionId, live_id: revisionId, active_review_id: null }]);
       }
       if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v4'
         && (await readBody(request)).p_action === 'status') {

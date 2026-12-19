@@ -13,6 +13,10 @@ const pt = {
   aiTranslation: "Traduzida por IA",
   legacyEdition: "Edição legada",
   originallyPublished: "Publicada originalmente em",
+  statusDraft: "Rascunho",
+  statusPublished: "Publicado",
+  statusChanged: "Alterações não publicadas",
+  statusReviewing: "Em revisão",
 };
 
 const en: typeof pt = {
@@ -28,6 +32,10 @@ const en: typeof pt = {
   aiTranslation: "AI-translated",
   legacyEdition: "Legacy edition",
   originallyPublished: "Originally published on",
+  statusDraft: "Draft",
+  statusPublished: "Published",
+  statusChanged: "Unpublished changes",
+  statusReviewing: "In review",
 };
 
 export const copy: Record<InterfaceLocale, typeof pt> = { pt, en };

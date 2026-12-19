@@ -181,6 +181,20 @@ test('failed review links directly to the single article diagnostics panel', asy
   }
 });
 
+test('article index shows state separately from the original-language title', async ({ page }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  const article = page.getByRole('link', { name: 'Synthetic Studio article marker', exact: true });
+  await expect(article).toHaveAttribute('lang', 'pt');
+  await expect(page.getByText('Publicado', { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
+});
+
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
   test.setTimeout(150_000);
   type DistributionFixtureSnapshot = {

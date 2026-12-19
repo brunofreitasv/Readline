@@ -222,6 +222,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
         'acknowledged_gap','expected_requirements_token','expected_effects_token','effects_attestation']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
+    owner_studio_article_index: ['select coalesce(jsonb_agg(to_jsonb(x)),\'[]\'::jsonb) as value from public.owner_studio_article_index() x', []],
     owner_buffer_settings: ['select public.owner_buffer_settings() as value', []],
     buffer_preview_edit_context: ['select public.buffer_preview_edit_context($1,$2,$3) as value',
       ['owner_id','event_id','channel_id']],

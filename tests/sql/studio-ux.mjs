@@ -657,6 +657,16 @@ try {
   assert.equal(await approveUpdate(2), true);
   assert.equal((await claimDelivery()).previewVersion, 2);
 
+  const indexRows = await asOwner('select coalesce(jsonb_agg(to_jsonb(x)),\'[]\'::jsonb) as result from public.owner_studio_article_index() x');
+  const articleRow = indexRows.find(row => row.id === article);
+  assert.equal(articleRow.source_locale, 'pt');
+  assert.ok(articleRow.live_id);
+  assert.equal(articleRow.live_id, (await db.query('select revision_id from public.publications where article_id=$1 and withdrawn_at is null', [article])).rows[0].revision_id);
+  assert.ok(articleRow.head_id);
+  const otherOwnerRows = await rpc('authenticated', 'select count(*)::int as result from public.articles where owner_id=$1', [owner], randomUUID());
+  assert.equal(otherOwnerRows, 0);
+  await assert.rejects(rpc('anon', 'select * from public.owner_studio_article_index()'), { code: '42501' });
+
   console.log('Studio review, receipt and preview recovery checks passed');
 } finally {
   await db.close();

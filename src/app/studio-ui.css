@@ -706,6 +706,10 @@
   overflow-wrap: anywhere;
 }
 
+.studio-article-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.studio-article-state { display: inline-block; padding: 3px 8px; border: 1px solid var(--editorial-border); border-radius: 999px; font-size: 0.875rem; }
+.studio-article-state-secondary { color: var(--editorial-text); opacity: 0.8; font-size: 0.875rem; }
+
 .studio-distribution,
 .studio-distribution-form {
   display: grid;

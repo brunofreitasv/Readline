@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import StudioPage from '@/app/studio/page';
 import type { InterfaceLocale } from '@/features/interface-language/locale';
+import { listStatus } from '@/features/articles/list-status';
 
 const fixture = vi.hoisted(() => ({ locale: 'pt' as InterfaceLocale }));
 vi.mock('@/features/interface-language/service', () => ({
@@ -9,12 +10,10 @@ vi.mock('@/features/interface-language/service', () => ({
 }));
 vi.mock('@/features/auth/owner', () => ({ requireOwner: async () => ({ id: 'owner-id' }) }));
 vi.mock('@/lib/supabase/server', () => ({
-  createClient: async () => ({ from: () => ({ select: () => ({ eq: () => ({ is: () => ({
-    order: async () => ({ data: [{
-      id: 'article-id', source_locale: 'pt', updated_at: '2026-12-17T19:00:00Z',
-      article_heads: [{ locale: 'pt', article_revisions: { title: 'Artigo de teste' } }],
-    }], error: null }),
-  }) }) }) }) }),
+  createClient: async () => ({ rpc: async () => ({ data: [{
+    id: 'article-id', source_locale: 'pt', updated_at: '2026-12-17T19:00:00Z', title: 'Artigo de teste',
+    working: false, head_id: 'v4', live_id: 'v4', active_review_id: 'v4',
+  }], error: null }) }),
 }));
 
 test.each([
@@ -28,4 +27,17 @@ test.each([
   expect(html).toContain(`href="/studio/articles/new">${action}</a>`);
   expect(html).toContain(`>${date}</time>`);
   expect(html).toMatch(/<a (?=[^>]*lang="pt")(?=[^>]*href="\/studio\/articles\/article-id")[^>]*>Artigo de teste<\/a>/);
+  expect(html).toContain(locale === 'pt' ? 'Em revisão' : 'In review');
+  expect(html).toContain(locale === 'pt' ? 'Publicado' : 'Published');
+});
+
+test('distinguishes published content, working changes, and a current review', () => {
+  expect(listStatus({ working: true, headId: 'v4', liveId: 'v4', activeReviewId: 'v4' }))
+    .toEqual({ base: 'changed', reviewing: false });
+  expect(listStatus({ working: false, headId: 'v5', liveId: 'v4', activeReviewId: 'v5' }))
+    .toEqual({ base: 'changed', reviewing: true });
+  expect(listStatus({ working: false, headId: 'v4', liveId: 'v4', activeReviewId: null }))
+    .toEqual({ base: 'published', reviewing: false });
+  expect(listStatus({ working: false, headId: null, liveId: null, activeReviewId: null }))
+    .toEqual({ base: 'draft', reviewing: false });
 });

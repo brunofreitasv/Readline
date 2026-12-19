@@ -184,3 +184,5 @@ A correction is copy-only. New numeric tokens must appear in its cited
 excerpts, but the author still needs to verify the wording and meaning.
 If testing publication, use a disposable local database and leave
 distribution disabled. Do not use production articles or credentials.
+
+The Studio article list shows **Rascunho / Draft**, **Publicado / Published**, or **Alterações não publicadas / Unpublished changes** from the original head, active publication, and working draft. A current review is labeled **Em revisão / In review** while retaining the blog state as secondary information.
