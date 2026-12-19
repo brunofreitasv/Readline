@@ -10,9 +10,9 @@ import { geminiAccessRejected, GeminiOutputError, GeminiProvider } from '@/featu
 import { bufferPublicationUrlPolicy } from './config';
 import { parsePublicationEvent, publicationCanonicalUrl, type PublicationEvent } from './event-schema';
 import { bufferPreviewIsCurrent, claimBufferPreview, finishBufferPreview,
-  type ClaimedBufferPreview, type PreviewErrorCode } from './repository';
+  type ClaimedBufferPreview, type PreviewErrorCode, type PreviewValidationFailure } from './repository';
 import type { ChannelService, DistributionMode, SelectedChannel } from './types';
-import { normalizeCopyFields, validateCopy, type CopyFields } from './copy-validation';
+import { copyFieldNames, normalizeCopyFields, validateCopy, type CopyFields } from './copy-validation';
 
 export type ChannelCopy = { channelId: string; summary: string; hook: string; text: string; previewHash: string; fields: CopyFields };
 const copyLimits = { twitter: 280, linkedin: 1_000, substack: 1_000 } as const satisfies Record<ChannelService, number>;
@@ -49,14 +49,14 @@ function renderCopy(event: PublicationEvent, hook: string, summary: string, take
 }
 
 class PreviewValidationError extends Error {
-  constructor(readonly reason: PreviewValidationReason) { super('INVALID_PREVIEW'); }
+  constructor(readonly validation: PreviewValidationFailure) { super('INVALID_PREVIEW'); }
 }
 
-function previewValidationReason(cause: unknown): PreviewValidationReason {
-  if (cause instanceof PreviewValidationError) return cause.reason;
-  if (cause instanceof SyntaxError) return 'invalid_json';
-  if (cause instanceof z.ZodError) return 'invalid_shape';
-  return 'unknown';
+function previewValidation(cause: unknown): PreviewValidationFailure {
+  if (cause instanceof PreviewValidationError) return cause.validation;
+  if (cause instanceof SyntaxError) return { reason: 'invalid_json' };
+  if (cause instanceof z.ZodError) return { reason: 'invalid_shape' };
+  return { reason: 'unknown' };
 }
 
 // Reject generated network links and redistribution syntax; only our canonical
@@ -76,7 +76,9 @@ export function buildChannelCopy(
       fields = { hook, summary };
     }
   }
-  if (checked.reason) throw new PreviewValidationError(checked.reason);
+  if (checked.reason) throw new PreviewValidationError({
+    reason: checked.reason, channelId: channel.channelId, field: checked.field ?? undefined,
+  });
   const cleanSummary = summary.trim();
   const cleanHook = hook.trim();
   const text = checked.text;
@@ -100,18 +102,26 @@ function promptInput(event: PublicationEvent, channels: readonly SelectedChannel
 }
 
 const copySchema = z.strictObject({ channelId: z.string(), summary: z.string(), hook: z.string(), takeaway: z.string().optional() });
+const copyIdentitySchema = z.looseObject({ channelId: z.string() });
+
 function parseCopies(event: PublicationEvent, channels: readonly SelectedChannel[], output: unknown): ChannelCopy[] {
-  const result = z.array(copySchema).length(channels.length).parse(output);
+  const result = z.array(copyIdentitySchema).length(channels.length).parse(output);
   const byChannel = new Map(result.map(copy => [copy.channelId, copy]));
-  if (byChannel.size !== channels.length) throw new PreviewValidationError('channel_mismatch');
+  if (byChannel.size !== channels.length || channels.some(channel => !byChannel.has(channel.channelId))) {
+    throw new PreviewValidationError({ reason: 'channel_mismatch' });
+  }
   const seen = new Map<string, ChannelService>();
   return channels.map(channel => {
-    const copy = byChannel.get(channel.channelId);
-    if (!copy) throw new PreviewValidationError('channel_mismatch');
-    const built = buildChannelCopy(event, channel, copy.summary, copy.hook, copy.takeaway);
+    const parsed = copySchema.safeParse(byChannel.get(channel.channelId));
+    if (!parsed.success) {
+      const field = copyFieldNames.find(name => name === parsed.error.issues[0]?.path[0]);
+      throw new PreviewValidationError({ reason: 'invalid_shape', channelId: channel.channelId, field });
+    }
+    const { summary, hook, takeaway } = parsed.data;
+    const built = buildChannelCopy(event, channel, summary, hook, takeaway);
     const key = built.text.normalize('NFKC').toLowerCase();
     const otherService = seen.get(key);
-    if (otherService && otherService !== channel.service) throw new PreviewValidationError('duplicate_copy');
+    if (otherService && otherService !== channel.service) throw new PreviewValidationError({ reason: 'duplicate_copy' });
     seen.set(key, channel.service);
     return built;
   });
@@ -170,9 +180,9 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
       jobId: job.id, revisionId: job.revisionId, eventId: job.publicationEventId, attempt: job.attempts,
       durationMs: performance.now() - start, httpStatus, previewValidation });
   const fail = async (errorCode: PreviewErrorCode, retry = false, code: DiagnosticEvent['code'] = errorCode, httpStatus?: number,
-    previewValidation?: PreviewValidationReason) => {
-    const recorded = await finishBufferPreview(job, { errorCode, retry, validationReason: previewValidation });
-    report(recorded ? (retry ? 'retry' : 'failed') : 'blocked', recorded ? code : 'LEASE_LOST', httpStatus, previewValidation);
+    validation?: PreviewValidationFailure) => {
+    const recorded = await finishBufferPreview(job, { errorCode, retry, validation });
+    report(recorded ? (retry ? 'retry' : 'failed') : 'blocked', recorded ? code : 'LEASE_LOST', httpStatus, validation?.reason);
   };
   if (!validChannelSet(channels) || channels.some(channel => channel.mode !== mode)) {
     await fail('PREVIEW_FAILED');
@@ -237,7 +247,7 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
     const status = error && typeof error === 'object' && 'status' in error && typeof error.status === 'number' ? error.status : undefined;
     if (error instanceof GeminiOutputError) {
       await settleUsage(reservation, actualUsage(config, error.usage), error.usage);
-      await fail('INVALID_PREVIEW', false, 'INVALID_PREVIEW', undefined, previewValidationReason(error.cause));
+      await fail('INVALID_PREVIEW', false, 'INVALID_PREVIEW', undefined, previewValidation(error.cause));
     } else if (geminiAccessRejected(error)) {
       await settleUsage(reservation, BigInt(0));
       await fail('AI_UNAVAILABLE', false, 'PROVIDER_REJECTED', status);

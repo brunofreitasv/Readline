@@ -9,7 +9,7 @@ it('uses the freshly armed timestamps instead of the stale lease timestamps', as
     eventId: 'event', channelId: 'channel', leaseToken: 'lease', previewHash: 'a'.repeat(64), previewVersion: 0,
     generation: 1, mode: 'draft', status: 'ready', armedAt: null, leaseUntil: '2026-12-18T19:00:00+00:00',
     ownerId: 'owner', accountId: 'account', organizationId: 'org', service: 'twitter', channelName: 'Fixture channel',
-    previewFields: null, canEditPreview: false, validationReason: null,
+    previewFields: null, canEditPreview: false, validationReason: null, validationField: null,
     previewText: 'copy', requiresApproval: false, approvedAt: null, destinationId: '00000000-0000-4000-8000-000000000002',
     leaseStartedAt: '2026-12-18T18:59:00+00:00', checkedAt: null, dueAt: null, sentAt: null, canConsult: false,
     attempts: 1, reconcileAttempts: 0, settingsGeneration: 1,

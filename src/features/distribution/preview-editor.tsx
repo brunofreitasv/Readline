@@ -3,7 +3,7 @@
 import { useId, useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { saveBufferPreviewAction } from './actions';
-import { copyFieldsFromPreview, validateCopy, type CopyFields } from './copy-validation';
+import { copyFieldNames, copyFieldsFromPreview, validateCopy, type CopyFields } from './copy-validation';
 import { distributionCopy, distributionValidationCopy, type DistributionCopyKey } from './studio-copy';
 import type { DistributionDestination, DistributionEvent } from './types';
 
@@ -12,7 +12,6 @@ const fieldLabels = {
   summary: 'Resumo',
   takeaway: 'Fechamento (opcional)',
 } as const satisfies Record<keyof CopyFields, DistributionCopyKey>;
-const fieldNames = ['hook', 'summary', 'takeaway'] as const;
 
 export function BufferPreviewEditor({ destination, event, canEdit, canApprove, approvalPending, disabled, onApprove, onSaved }: {
   destination: DistributionDestination;
@@ -66,7 +65,7 @@ export function BufferPreviewEditor({ destination, event, canEdit, canApprove, a
     }
 
     return <div className="studio-flow">
-      {fieldNames.map(field => <label className="studio-field" key={field}>
+      {copyFieldNames.map(field => <label className="studio-field" key={field}>
         {t(fieldLabels[field])}
         <textarea className="studio-control" lang={contentLocale} rows={field === 'summary' ? 3 : 1}
           value={draft.fields[field] ?? ''}
@@ -82,8 +81,7 @@ export function BufferPreviewEditor({ destination, event, canEdit, canApprove, a
       <p className="studio-meta">{t('Texto final')} · <output>{checked.units} / {checked.limit}</output></p>
       <p className="studio-plain-preview" lang={contentLocale}>{checked.text}</p>
       {reason && <p id={validationMessageId} className="studio-feedback" role="status">
-        {checked.field && <strong>{t(fieldLabels[checked.field])}. </strong>}
-        {distributionValidationCopy(reason, locale)}
+        {distributionValidationCopy(reason, locale, checked.field)}
       </p>}
       {(stale || saveFailed) && <p className="studio-feedback" role="status">
         {t(stale ? 'A prévia mudou ou não está mais disponível. Confira o estado atual.'

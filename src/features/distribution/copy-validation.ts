@@ -2,13 +2,15 @@ import type { PreviewValidationReason } from '@/features/observability/events';
 import type { ChannelService } from './types';
 
 export type CopyFields = { hook: string; summary: string; takeaway?: string };
+export const copyFieldNames = ['hook', 'summary', 'takeaway'] as const;
+export type CopyField = typeof copyFieldNames[number];
 export type CopyValidation = {
   text: string;
   units: number;
   limit: number;
   reason: PreviewValidationReason | null;
   local: boolean;
-  field: keyof CopyFields | null;
+  field: CopyField | null;
 };
 
 const limits: Record<ChannelService, number> = { twitter: 280, linkedin: 1_000, substack: 1_000 };
@@ -58,7 +60,7 @@ export function validateCopy(fields: CopyFields, service: ChannelService, canoni
   const summary = cleanField(fields.summary);
   const takeaway = fields.takeaway === undefined || /^ *$/u.test(fields.takeaway) ? null : cleanField(fields.takeaway);
   reason = hook.reason ?? summary.reason ?? takeaway?.reason ?? null;
-  let field: keyof CopyFields | null = hook.reason ? 'hook' : summary.reason ? 'summary' : takeaway?.reason ? 'takeaway' : null;
+  let field: CopyField | null = hook.reason ? 'hook' : summary.reason ? 'summary' : takeaway?.reason ? 'takeaway' : null;
   if (!reason && hook.text.split(/\s+/u).length > 10) {
     reason = 'hook_too_long';
     field = 'hook';

@@ -1,5 +1,5 @@
 import type { PreviewValidationReason } from '@/features/observability/events';
-import type { CopyFields } from './copy-validation';
+import type { CopyField, CopyFields } from './copy-validation';
 
 // Browser-safe Buffer DTOs. No authentication material, worker leases,
 // provider response bodies or unpublished article content cross this boundary.
@@ -57,6 +57,7 @@ export type DistributionDestination = SelectedChannel & {
   previewVersion: number;
   previewFields: CopyFields | null;
   validationReason: PreviewValidationReason | null;
+  validationField: CopyField | null;
   canEditPreview: boolean;
   approvedAt: string | null;
   armedAt: string | null;

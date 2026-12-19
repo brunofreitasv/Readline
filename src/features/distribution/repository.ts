@@ -2,7 +2,7 @@ import 'server-only';
 
 import { z } from 'zod';
 import type { PreviewValidationReason } from '@/features/observability/events';
-import type { CopyFields } from './copy-validation';
+import { copyFieldNames, type CopyField, type CopyFields } from './copy-validation';
 import type { Owner } from '@/features/auth/owner';
 import { mapJob } from '@/features/jobs/queue';
 import type { DistributionPreviewLeasedJob } from '@/features/jobs/types';
@@ -78,7 +78,7 @@ const articleDistributionSchema = z.object({
     canRetryPreview: z.boolean(), locale: previewLocaleSchema.nullable(), slug: z.string(),
     destinations: z.array(z.object({ dueAt: receiptTimeSchema, sentAt: receiptTimeSchema, canConsult: z.boolean(),
       previewFields: copyFieldsSchema.nullable(), previewVersion: versionSchema,
-      validationReason: validationReasonSchema.nullable(), canEditPreview: z.boolean() })),
+      validationReason: validationReasonSchema.nullable(), validationField: z.enum(copyFieldNames).nullable(), canEditPreview: z.boolean() })),
   })),
 });
 
@@ -170,20 +170,24 @@ export async function claimBufferPreview(): Promise<ClaimedBufferPreview | null>
 
 type PreviewLease = Pick<DistributionPreviewLeasedJob, 'id' | 'leaseToken'>;
 export type PreviewErrorCode = 'AI_UNAVAILABLE' | 'BUDGET_EXCEEDED' | 'INVALID_PREVIEW' | 'PREVIEW_FAILED';
+export type PreviewValidationFailure = { reason: PreviewValidationReason; channelId?: string; field?: CopyField };
 type PreviewResult = { copies: readonly { channelId: string; text: string; previewHash: string; fields: CopyFields }[] }
-  | { errorCode: PreviewErrorCode; retry?: boolean; validationReason?: PreviewValidationReason };
+  | { errorCode: PreviewErrorCode; retry?: boolean; validation?: PreviewValidationFailure };
 
 export async function bufferPreviewIsCurrent(job: PreviewLease): Promise<boolean> {
   return boolean(await admin('buffer_preview_is_current', { p_job_id: job.id, p_lease_token: job.leaseToken }));
 }
 
 export async function finishBufferPreview(job: PreviewLease, result: PreviewResult): Promise<boolean> {
+  const validation = 'errorCode' in result ? result.validation : undefined;
   return boolean(await admin('finish_buffer_preview', {
     p_job_id: job.id, p_lease_token: job.leaseToken,
     p_copies: 'copies' in result ? result.copies.map(({ channelId, text, previewHash, fields }) => ({ channelId, text, previewHash, fields })) : null,
     p_error_code: 'errorCode' in result ? result.errorCode : null,
     p_retry: 'errorCode' in result && (result.retry ?? false),
-    p_validation_reason: 'errorCode' in result ? result.validationReason ?? null : null,
+    p_validation_reason: validation?.reason ?? null,
+    p_validation_channel_id: validation?.channelId ?? null,
+    p_validation_field: validation?.field ?? null,
   }));
 }
 
@@ -229,7 +233,7 @@ const armDecision = z.discriminatedUnion('allowed', [
     attempts: z.number().int(), reconcileAttempts: z.number().int(), settingsGeneration: z.number().int(),
     providerPostId: z.null(), providerStatus: z.null(), externalUrl: z.null(), errorCode: z.null(),
     dueAt: z.null(), sentAt: z.null(), canConsult: z.literal(false),
-    previewFields: copyFieldsSchema.nullable(), validationReason: z.null(), canEditPreview: z.literal(false),
+    previewFields: copyFieldsSchema.nullable(), validationReason: z.null(), validationField: z.null(), canEditPreview: z.literal(false),
   }) }),
 ]);
 

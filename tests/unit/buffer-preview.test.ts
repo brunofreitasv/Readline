@@ -155,7 +155,8 @@ it('passes only the immutable published content and channel instructions to Gemi
   expect(fake.rpc.mock.calls).toContainEqual(['settle_metered_ai_usage', {
     p_reservation_id: 'reservation', p_actual_microusd: '17', p_input_tokens: 10, p_output_tokens: 7, p_search_requests: 0,
   }]);
-  expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null, p_validation_reason: null,
+  expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null,
+    p_validation_reason: null, p_validation_channel_id: null, p_validation_field: null,
     p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String),
       fields: { hook: 'X hook', summary: 'X summary', takeaway: 'Check each stage.' } },
       { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String), fields: { hook: 'LinkedIn hook', summary: 'LinkedIn summary' } }] });
@@ -182,6 +183,23 @@ it.each([
   await runNextDistributionPreview('draft');
   expect(rpcCalls()).toContain('settle_metered_ai_usage');
   expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW', p_retry: false });
+});
+
+it.each([
+  [{ takeaway: 'https://extra.test' }, 'prohibited_copy', 'takeaway'],
+  [{ summary: 42 }, 'invalid_shape', 'summary'],
+] as const)('attributes a generated field failure to the matching channel', async (badField, reason, field) => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify([{ ...goodCopy[0], ...badField }, goodCopy[1]]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW',
+    p_validation_reason: reason, p_validation_channel_id: 'li', p_validation_field: field });
+});
+
+it('keeps the diagnostic at batch level when copy IDs do not match', async () => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify([{ ...goodCopy[0], channelId: 'other' }, goodCopy[1]]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW',
+    p_validation_reason: 'channel_mismatch', p_validation_channel_id: null, p_validation_field: null });
 });
 
 it('never claims or spends when no Buffer key is configured', async () => {

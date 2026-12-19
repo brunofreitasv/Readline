@@ -37,7 +37,7 @@ const destination: DistributionDestination = {
   mode: 'draft', generation: 3, accountId: 'account', organizationId: 'org', channelId: 'draft',
   service: 'twitter', channelName: 'Pessoal', eventId: 'event', requiresApproval: true,
   canConsult: false, dueAt: null, sentAt: null,
-  previewVersion: 0, previewFields: null, validationReason: null, canEditPreview: true,
+  previewVersion: 0, previewFields: null, validationReason: null, validationField: null, canEditPreview: true,
   status: 'awaiting_approval', providerStatus: null, previewText: 'Exact copy https://example.com/pt/artigos/article',
   previewHash: 'a'.repeat(64), approvedAt: null, armedAt: null, checkedAt: null, externalUrl: null, errorCode: null,
 };
@@ -86,7 +86,7 @@ it('does not report disabled, stale or future health observations as active', ()
 
 it('offers manual recovery of an empty local failure and leaves an uncertain attempt read-only', () => {
   const failed: DistributionDestination = { ...destination, status: 'error', errorCode: 'INVALID_PREVIEW',
-    validationReason: 'hook_too_long', previewText: null, previewHash: null };
+    validationReason: 'hook_too_long', validationField: 'hook', previewText: null, previewHash: null };
   const local = article([{ ...event, destinations: [failed], canRetryPreview: true }]);
   expect(local).toContain('Editar prévia');
   expect(local).toContain('A abertura deve ter no máximo dez palavras.');
@@ -102,6 +102,19 @@ it('offers manual recovery of an empty local failure and leaves an uncertain att
     armedAt: now, errorCode: 'PROVIDER_REJECTED' }] }]);
   expect(rejected).toContain('O Buffer recusou a solicitação.');
   expect(rejected).not.toContain('Editar prévia');
+});
+
+it('shows a field-specific failure only on the affected destination and gives batch guidance elsewhere', () => {
+  const failed: DistributionDestination = { ...destination, status: 'error', errorCode: 'INVALID_PREVIEW' };
+  const html = article([{ ...event, destinations: [
+    failed,
+    { ...failed, service: 'linkedin', channelId: 'second', channelName: 'Trabalho',
+      validationReason: 'prohibited_copy', validationField: 'takeaway' },
+  ] }]);
+  const [, unaffected, affected] = html.split('<li class="studio-inset">');
+  expect(unaffected).toContain('A geração não pôde concluir as prévias.');
+  expect(unaffected).not.toContain('Remova links');
+  expect(affected).toContain('Fechamento. Remova links, menções, hashtags ou formatação deste campo.');
 });
 
 it('offers approval only for the exact current unarmed copy, not external approval or old copies', () => {

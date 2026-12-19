@@ -102,7 +102,9 @@ const english = {
   "Editar prévia": "Edit preview",
   "Abertura": "Opening",
   "Resumo": "Summary",
+  "Fechamento": "Takeaway",
   "Fechamento (opcional)": "Takeaway (optional)",
+  "A geração não pôde concluir as prévias. Edite a cópia ou gere outra prévia.": "Generation could not complete the previews. Edit the copy or generate another preview.",
   "Texto final": "Final text",
   "Link canônico": "Canonical link",
   "Salvar prévia": "Save preview",
@@ -152,6 +154,9 @@ const english = {
 
 export type DistributionCopyKey = keyof typeof english;
 
+const validationFieldLabels = { hook: 'Abertura', summary: 'Resumo', takeaway: 'Fechamento' } as const;
+
+
 const validationMessages: Record<PreviewValidationReason, DistributionCopyKey> = {
   invalid_json: 'A geração retornou uma prévia em formato inválido. Edite a cópia ou gere outra prévia.',
   invalid_shape: 'A geração retornou uma prévia em formato inválido. Edite a cópia ou gere outra prévia.',
@@ -169,8 +174,11 @@ export function distributionLocalCopy(locale: InterfaceLocale): string {
   return distributionCopy(locale)('Link local: a publicação externa está desativada para este destino.');
 }
 
-export function distributionValidationCopy(reason: PreviewValidationReason, locale: InterfaceLocale): string {
-  return distributionCopy(locale)(validationMessages[reason]);
+export function distributionValidationCopy(reason: PreviewValidationReason, locale: InterfaceLocale,
+  field?: keyof typeof validationFieldLabels | null): string {
+  const t = distributionCopy(locale);
+  const message = t(validationMessages[reason]);
+  return field && reason !== 'hook_too_long' ? t(validationFieldLabels[field]) + '. ' + message : message;
 }
 
 export function distributionCopy(locale: InterfaceLocale) {

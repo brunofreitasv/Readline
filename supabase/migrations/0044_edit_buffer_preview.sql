@@ -2,10 +2,14 @@ alter table public.buffer_destinations
   add column preview_version integer not null default 0 check (preview_version >= 0),
   add column preview_fields jsonb,
   add column validation_reason text,
+  add column validation_field text,
   add constraint buffer_preview_validation_reason check (validation_reason is null or validation_reason in (
     'invalid_json','invalid_shape','channel_mismatch','duplicate_copy','copy_field_invalid',
     'canonical_url_invalid','prohibited_copy','hook_too_long','copy_too_long','unknown'
-  ));
+  )),
+  add constraint buffer_preview_validation_field check (
+    validation_field is null or (validation_reason is not null and validation_field in ('hook','summary','takeaway'))
+  );
 
 create function public.buffer_preview_fields_valid(fields jsonb) returns boolean
 language sql immutable set search_path = '' as $$
@@ -35,6 +39,7 @@ create or replace function public.guard_buffer_destination() returns trigger
 language plpgsql set search_path = '' as $$
 declare
   v_manual boolean;
+  v_regenerated boolean;
 begin
   if tg_op = 'DELETE' then
     raise exception using errcode = '23000', message = 'IMMUTABLE_BUFFER_DESTINATION';
@@ -46,13 +51,18 @@ begin
     and public.buffer_preview_editable(old) is true and new.status = 'awaiting_approval'
     and new.requires_approval and new.approved_at is null and new.armed_at is null
     and new.preview_hash is not null and new.preview_fields is not null
-    and new.lease_token is null and new.error_code is null and new.validation_reason is null;
+    and new.lease_token is null and new.error_code is null and new.validation_reason is null and new.validation_field is null;
+  v_regenerated := new.preview_version = old.preview_version::bigint + 1
+    and old.status = 'generating' and old.preview_hash is null and new.preview_hash is not null
+    and new.status = case when old.requires_approval then 'awaiting_approval' else 'ready' end
+    and new.approved_at is null and new.armed_at is null;
   if (new.event_id,new.owner_id,new.account_id,new.organization_id,new.channel_id,new.service,new.channel_name,
       new.generation,new.mode)
     is distinct from (old.event_id,old.owner_id,old.account_id,old.organization_id,old.channel_id,old.service,old.channel_name,
       old.generation,old.mode)
     or (not v_manual and (
-      new.preview_version <> old.preview_version or new.requires_approval <> old.requires_approval
+      (not v_regenerated and new.preview_version <> old.preview_version)
+      or new.requires_approval <> old.requires_approval
       or (old.preview_hash is not null and (new.preview_hash,new.preview_text,new.preview_fields)
         is distinct from (old.preview_hash,old.preview_text,old.preview_fields))
       or (old.approved_at is not null and new.approved_at is distinct from old.approved_at)
@@ -114,7 +124,7 @@ begin
   update public.buffer_destinations d set preview_text = v_text,preview_hash = public.buffer_preview_hash(d,v_text),
     preview_fields = p_fields,preview_version = d.preview_version + 1,requires_approval = true,
     approved_at = null,status = 'awaiting_approval',available_at = clock_timestamp(),attempts = 0,
-    lease_token = null,lease_started_at = null,lease_until = null,error_code = null,validation_reason = null
+    lease_token = null,lease_started_at = null,lease_until = null,error_code = null,validation_reason = null,validation_field = null
     where d.event_id = p_event_id and d.channel_id = p_channel_id returning * into v_destination;
   return jsonb_build_object('previewHash',v_destination.preview_hash,'version',v_destination.preview_version);
 end;
@@ -151,7 +161,8 @@ language sql stable set search_path = '' as $$
         when d.status = 'armed' and d.lease_until <= clock_timestamp() then 'uncertain' else d.status end,
     'previewText',d.preview_text,'previewHash',d.preview_hash,'approvedAt',d.approved_at,'armedAt',d.armed_at,
     'providerStatus',d.provider_status,'externalUrl',d.external_url,'checkedAt',d.checked_at,'dueAt',d.due_at,'sentAt',d.sent_at,
-    'previewFields',d.preview_fields,'previewVersion',d.preview_version,'validationReason',d.validation_reason,
+    'previewFields',d.preview_fields,'previewVersion',d.preview_version,
+    'validationReason',d.validation_reason,'validationField',d.validation_field,
     'canEditPreview',coalesce(public.buffer_preview_editable(d),false),'canConsult',public.buffer_receipt_consultable(d),'errorCode',d.error_code);
 $$;
 
@@ -207,9 +218,10 @@ end;
 $$;
 
 create function public.finish_buffer_preview(p_job_id uuid,p_lease_token uuid,p_copies jsonb,
-  p_error_code text,p_retry boolean,p_validation_reason text) returns boolean
+  p_error_code text,p_retry boolean,p_validation_reason text,p_validation_channel_id text,p_validation_field text)
+returns boolean
 language plpgsql security definer set search_path = '' as $$
-declare v_event_id uuid; v_job public.jobs; v_retry boolean;
+declare v_event_id uuid; v_job public.jobs; v_retry boolean; v_reason text;
 begin
   if p_retry is null or (p_error_code is not null and p_error_code not in
       ('AI_UNAVAILABLE','BUDGET_EXCEEDED','INVALID_PREVIEW','PREVIEW_FAILED'))
@@ -233,17 +245,27 @@ begin
           or x.text is null or char_length(x.text) not between 1 and 1500
           or x."previewHash" is distinct from public.buffer_preview_hash(d,x.text))
     then raise exception using errcode = '22023', message = 'INVALID_BUFFER_PREVIEW_COPY'; end if;
-    update public.buffer_destinations d set preview_text = x.text, preview_hash = x."previewHash",preview_fields = x.fields,validation_reason = null,
+    update public.buffer_destinations d set preview_text = x.text,preview_hash = x."previewHash",preview_fields = x.fields,
+      preview_version = d.preview_version + case when v_job.buffer_preview_retries > 0 then 1 else 0 end,
+      validation_reason = null,validation_field = null,
       status = case when d.requires_approval then 'awaiting_approval' else 'ready' end,
       available_at = clock_timestamp(), error_code = null
       from jsonb_to_recordset(p_copies) x("channelId" text, text text, "previewHash" text,fields jsonb)
       where d.event_id = v_event_id and d.channel_id = x."channelId" and d.status = 'generating';
   else
-    update public.buffer_destinations set status = case when v_retry then 'pending' else 'error' end,
-      error_code = p_error_code,validation_reason = case when p_error_code = 'INVALID_PREVIEW'
-        and p_validation_reason in ('invalid_json','invalid_shape','channel_mismatch','duplicate_copy','copy_field_invalid',
-          'canonical_url_invalid','prohibited_copy','hook_too_long','copy_too_long','unknown')
-        then p_validation_reason end where event_id = v_event_id and status = 'generating';
+    if p_error_code = 'INVALID_PREVIEW' and p_validation_reason in (
+      'invalid_json','invalid_shape','channel_mismatch','duplicate_copy','copy_field_invalid',
+      'canonical_url_invalid','prohibited_copy','hook_too_long','copy_too_long','unknown'
+    ) then v_reason := p_validation_reason; end if;
+    update public.buffer_destinations d set status = case when v_retry then 'pending' else 'error' end,
+      error_code = p_error_code,
+      validation_reason = case when d.channel_id = p_validation_channel_id or (
+        p_validation_channel_id is null and v_reason in ('invalid_json','invalid_shape','channel_mismatch','duplicate_copy','unknown')
+      ) then v_reason end,
+      validation_field = case when d.channel_id = p_validation_channel_id
+        and v_reason in ('invalid_shape','copy_field_invalid','prohibited_copy','hook_too_long')
+        and p_validation_field in ('hook','summary','takeaway') then p_validation_field end
+      where d.event_id = v_event_id and d.status = 'generating';
   end if;
   update public.jobs set status = case when p_error_code is null then 'succeeded' when v_retry then 'queued' else 'failed' end,
     updated_at = clock_timestamp(), available_at = clock_timestamp() + (60 * attempts) * interval '1 second',
@@ -256,7 +278,7 @@ $$;
 -- Preserve the generator contract for a worker deployed before this migration.
 create or replace function public.finish_buffer_preview(p_job_id uuid,p_lease_token uuid,p_copies jsonb,
   p_error_code text,p_retry boolean) returns boolean language sql security definer set search_path = '' as $$
-  select public.finish_buffer_preview(p_job_id,p_lease_token,p_copies,p_error_code,p_retry,null);
+  select public.finish_buffer_preview(p_job_id,p_lease_token,p_copies,p_error_code,p_retry,null,null,null);
 $$;
 
 create or replace function public.buffer_preview_retryable(j public.jobs,p_owner_id uuid) returns boolean
@@ -289,7 +311,7 @@ begin
   update public.jobs set status = 'queued', buffer_preview_retries = buffer_preview_retries + 1,
     attempts = 0, available_at = clock_timestamp(), updated_at = clock_timestamp(), error_code = null
     where id = v_job.id;
-  update public.buffer_destinations d set status = 'pending',error_code = null,validation_reason = null
+  update public.buffer_destinations d set status = 'pending',error_code = null,validation_reason = null,validation_field = null
     where d.event_id = p_event_id and d.owner_id = v_owner and public.buffer_eligible(d)
       and d.status = 'error' and d.error_code = v_job.error_code and d.preview_hash is null and d.armed_at is null;
   return true;
@@ -298,9 +320,9 @@ $$;
 
 revoke all on function public.buffer_preview_fields_valid(jsonb),public.buffer_preview_editable(public.buffer_destinations),
   public.buffer_preview_edit_context(uuid,uuid,text),public.save_buffer_preview(uuid,uuid,text,integer,text,jsonb,text,text),
-  public.owner_approve_buffer_preview(uuid,text,text,integer),public.finish_buffer_preview(uuid,uuid,jsonb,text,boolean,text)
+  public.owner_approve_buffer_preview(uuid,text,text,integer),public.finish_buffer_preview(uuid,uuid,jsonb,text,boolean,text,text,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.owner_approve_buffer_preview(uuid,text,text,integer) to authenticated;
 grant execute on function public.buffer_preview_edit_context(uuid,uuid,text),
   public.save_buffer_preview(uuid,uuid,text,integer,text,jsonb,text,text),
-  public.finish_buffer_preview(uuid,uuid,jsonb,text,boolean,text) to service_role;
+  public.finish_buffer_preview(uuid,uuid,jsonb,text,boolean,text,text,text) to service_role;

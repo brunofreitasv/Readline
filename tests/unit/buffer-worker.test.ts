@@ -14,7 +14,7 @@ const destination: NonNullable<Awaited<ReturnType<BufferWorkerGateway['claimBuff
   ownerId: 'owner', eventId: 'event', accountId: 'account', organizationId: 'org',
   channelId: 'channel', channelName: 'channel', service: 'twitter', generation: 2, mode: 'draft',
   requiresApproval: true, approvedAt: now.toISOString(), status: 'ready',
-  previewVersion: 1, previewFields: null, validationReason: null, canEditPreview: false,
+  previewVersion: 1, previewFields: null, validationReason: null, validationField: null, canEditPreview: false,
   previewHash: 'a'.repeat(64), previewText: 'Exact approved copy\nhttps://blog.example/pt/artigos/verificacao',
   armedAt: null, checkedAt: null, dueAt: null, sentAt: null, canConsult: false, providerPostId: null, providerStatus: null, externalUrl: null, errorCode: null,
   leaseToken: 'lease', leaseStartedAt: now.toISOString(), leaseUntil: expiration, attempts: 1, reconcileAttempts: 0, settingsGeneration: 2,

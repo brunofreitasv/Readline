@@ -19,7 +19,7 @@ const labels: Record<DestinationStatus, DistributionCopyKey> = {
 const guidance: Partial<Record<BufferErrorCode, DistributionCopyKey>> = {
   AI_UNAVAILABLE: 'O gerador de prévias está indisponível. Confira a configuração de IA.',
   BUDGET_EXCEEDED: 'O limite de IA impediu a geração da prévia.',
-  INVALID_PREVIEW: 'A prévia gerada não passou nas validações.',
+  INVALID_PREVIEW: 'A geração não pôde concluir as prévias. Edite a cópia ou gere outra prévia.',
   PREVIEW_FAILED: 'Não foi possível gerar uma prévia.',
   ATTEMPTS_EXHAUSTED: 'As tentativas antes do envio foram esgotadas.',
   PROVIDER_BLOCKED: 'Confira a chave e o estado do canal nas configurações.',
@@ -56,7 +56,7 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
     return <ul className="studio-distribution-list">{event.destinations.map(destination => {
       const receipt = bufferReceiptView(destination);
       const genericHint = destination.errorCode && guidance[destination.errorCode];
-      const errorHint = destination.validationReason ? distributionValidationCopy(destination.validationReason, locale)
+      const errorHint = destination.validationReason ? distributionValidationCopy(destination.validationReason, locale, destination.validationField)
         : genericHint && t(genericHint);
       const key = `${destination.eventId}:${destination.channelId}`;
       const isExternalApproval = receipt.hasExternalApproval;
