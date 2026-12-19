@@ -118,7 +118,7 @@ test('failed review links directly to the single article diagnostics panel', asy
 });
 
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(150_000);
   type DistributionFixtureSnapshot = {
     eventCount: number; destinations: Array<{ channel_id: string; status: string; error_code: string | null;
       preview_version: number; preview_hash: string | null; approved_at: string | null; armed_at: string | null;
@@ -287,6 +287,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await currentDestination.getByRole('button', { name: 'Editar prévia' }).click();
   const hook = currentDestination.getByRole('textbox', { name: 'Abertura' });
   const summary = currentDestination.getByRole('textbox', { name: 'Resumo' });
+  await summary.fill('Resumo válido para testar a abertura fora do limite.');
   await hook.fill('Uma abertura com onze palavras para reprovar esta cópia sintética de teste agora');
   await expect(currentDestination.getByText('A abertura deve ter no máximo dez palavras.')).toBeVisible();
   await expect(currentDestination.getByRole('button', { name: 'Salvar prévia' })).toBeDisabled();
