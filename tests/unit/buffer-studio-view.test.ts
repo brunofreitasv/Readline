@@ -37,11 +37,13 @@ const destination: DistributionDestination = {
   mode: 'draft', generation: 3, accountId: 'account', organizationId: 'org', channelId: 'draft',
   service: 'twitter', channelName: 'Pessoal', eventId: 'event', requiresApproval: true,
   canConsult: false, dueAt: null, sentAt: null,
+  previewVersion: 0, previewFields: null, validationReason: null, canEditPreview: true,
   status: 'awaiting_approval', providerStatus: null, previewText: 'Exact copy https://example.com/pt/artigos/article',
   previewHash: 'a'.repeat(64), approvedAt: null, armedAt: null, checkedAt: null, externalUrl: null, errorCode: null,
 };
 const event = {
-  eventId: 'event', revisionId: 'revision', publicationVersion: 2, publishedAt: now, legacy: false, current: true, canRetryPreview: false,
+  eventId: 'event', revisionId: 'revision', publicationVersion: 2, locale: 'pt' as const,
+  slug: 'article', canonicalUrl: 'https://example.com/pt/artigos/article', publishedAt: now, legacy: false, current: true, canRetryPreview: false,
   destinations: [destination],
 };
 function article(events: ArticleDistribution['events'], published = true, runtimeMode?: DistributionDestination['mode']) {
@@ -80,6 +82,26 @@ it('does not report disabled, stale or future health observations as active', ()
       settings: { ...settings, ...overrides } } }));
     expect(html).not.toContain('Conexão ativa');
   }
+});
+
+it('offers manual recovery of an empty local failure and leaves an uncertain attempt read-only', () => {
+  const failed: DistributionDestination = { ...destination, status: 'error', errorCode: 'INVALID_PREVIEW',
+    validationReason: 'hook_too_long', previewText: null, previewHash: null };
+  const local = article([{ ...event, destinations: [failed], canRetryPreview: true }]);
+  expect(local).toContain('Editar prévia');
+  expect(local).toContain('A abertura deve ter no máximo dez palavras.');
+  expect(local).toContain('Tentar gerar prévia novamente');
+
+  const html = article([{ ...event, destinations: [{ ...destination, status: 'uncertain', armedAt: now }] }]);
+  const uncertain = { canRetry: html.includes('Tentar gerar prévia novamente') };
+  expect(uncertain.canRetry).toBe(false);
+  expect(html).not.toContain('Editar prévia');
+  expect(html).toContain('Confira no Buffer');
+
+  const rejected = article([{ ...event, destinations: [{ ...destination, status: 'error',
+    armedAt: now, errorCode: 'PROVIDER_REJECTED' }] }]);
+  expect(rejected).toContain('O Buffer recusou a solicitação.');
+  expect(rejected).not.toContain('Editar prévia');
 });
 
 it('offers approval only for the exact current unarmed copy, not external approval or old copies', () => {

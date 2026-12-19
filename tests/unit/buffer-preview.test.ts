@@ -155,9 +155,10 @@ it('passes only the immutable published content and channel instructions to Gemi
   expect(fake.rpc.mock.calls).toContainEqual(['settle_metered_ai_usage', {
     p_reservation_id: 'reservation', p_actual_microusd: '17', p_input_tokens: 10, p_output_tokens: 7, p_search_requests: 0,
   }]);
-  expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null,
-    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String) },
-      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String) }] });
+  expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null, p_validation_reason: null,
+    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String),
+      fields: { hook: 'X hook', summary: 'X summary', takeaway: 'Check each stage.' } },
+      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String), fields: { hook: 'LinkedIn hook', summary: 'LinkedIn summary' } }] });
 });
 
 it('builds English instructions and an event-bound English link on an updated release', async () => {

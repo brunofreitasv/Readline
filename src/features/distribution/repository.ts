@@ -1,6 +1,8 @@
 import 'server-only';
 
 import { z } from 'zod';
+import type { PreviewValidationReason } from '@/features/observability/events';
+import type { CopyFields } from './copy-validation';
 import type { Owner } from '@/features/auth/owner';
 import { mapJob } from '@/features/jobs/queue';
 import type { DistributionPreviewLeasedJob } from '@/features/jobs/types';
@@ -62,11 +64,21 @@ export function readPublicationEffects(owner: Owner, articleId: string) {
 }
 
 const receiptTimeSchema = z.iso.datetime({ offset: true }).nullable();
+const copyFieldsSchema = z.strictObject({ hook: z.string(), summary: z.string(), takeaway: z.string().optional() });
+const versionSchema = z.int().nonnegative();
+const previewHashSchema = z.string().regex(/^[0-9a-f]{64}$/);
+const previewModeSchema = z.enum(['draft', 'live']);
+const previewLocaleSchema = z.enum(['pt', 'en']);
+const previewServiceSchema = z.enum(['twitter', 'linkedin', 'substack']);
+const validationReasonSchema = z.enum(['invalid_json', 'invalid_shape', 'channel_mismatch', 'duplicate_copy',
+  'copy_field_invalid', 'canonical_url_invalid', 'prohibited_copy', 'hook_too_long', 'copy_too_long', 'unknown']);
 const articleDistributionSchema = z.object({
   articleId: z.string(),
   events: z.array(z.object({
-    canRetryPreview: z.boolean(),
-    destinations: z.array(z.object({ dueAt: receiptTimeSchema, sentAt: receiptTimeSchema, canConsult: z.boolean() })),
+    canRetryPreview: z.boolean(), locale: previewLocaleSchema.nullable(), slug: z.string(),
+    destinations: z.array(z.object({ dueAt: receiptTimeSchema, sentAt: receiptTimeSchema, canConsult: z.boolean(),
+      previewFields: copyFieldsSchema.nullable(), previewVersion: versionSchema,
+      validationReason: validationReasonSchema.nullable(), canEditPreview: z.boolean() })),
   })),
 });
 
@@ -77,9 +89,31 @@ export async function getArticleDistribution(owner: Owner, articleId: string): P
   return result as ArticleDistribution;
 }
 
-export async function approveBufferPreview(owner: Owner, eventId: string, channelId: string, previewHash: string): Promise<boolean> {
+const previewEditContextSchema = z.object({ service: previewServiceSchema, mode: previewModeSchema,
+  locale: previewLocaleSchema, slug: z.string(), version: versionSchema });
+
+export async function getBufferPreviewEditContext(owner: Owner, eventId: string, channelId: string) {
+  return previewEditContextSchema.nullable().parse(await admin('buffer_preview_edit_context', {
+    p_owner_id: owner.id, p_event_id: eventId, p_channel_id: channelId,
+  }));
+}
+
+const savedPreviewSchema = z.object({ previewHash: previewHashSchema, version: versionSchema });
+
+export async function saveBufferPreview(owner: Owner, edit: {
+  eventId: string; channelId: string; expectedVersion: number; mode: DistributionMode; fields: CopyFields;
+  canonicalUrl: string; text: string;
+}) {
+  return savedPreviewSchema.nullable().parse(await admin('save_buffer_preview', {
+    p_owner_id: owner.id, p_event_id: edit.eventId, p_channel_id: edit.channelId, p_expected_version: edit.expectedVersion,
+    p_mode: edit.mode, p_fields: edit.fields, p_canonical_url: edit.canonicalUrl, p_text: edit.text,
+  }));
+}
+
+export async function approveBufferPreview(owner: Owner, eventId: string, channelId: string,
+  previewHash: string, version: number): Promise<boolean> {
   return boolean(await rpc(await ownerClient(owner), 'owner_approve_buffer_preview', {
-    p_event_id: eventId, p_channel_id: channelId, p_preview_hash: previewHash,
+    p_event_id: eventId, p_channel_id: channelId, p_preview_hash: previewHash, p_version: version,
   }));
 }
 
@@ -136,8 +170,8 @@ export async function claimBufferPreview(): Promise<ClaimedBufferPreview | null>
 
 type PreviewLease = Pick<DistributionPreviewLeasedJob, 'id' | 'leaseToken'>;
 export type PreviewErrorCode = 'AI_UNAVAILABLE' | 'BUDGET_EXCEEDED' | 'INVALID_PREVIEW' | 'PREVIEW_FAILED';
-type PreviewResult = { copies: readonly { channelId: string; text: string; previewHash: string }[] }
-  | { errorCode: PreviewErrorCode; retry?: boolean };
+type PreviewResult = { copies: readonly { channelId: string; text: string; previewHash: string; fields: CopyFields }[] }
+  | { errorCode: PreviewErrorCode; retry?: boolean; validationReason?: PreviewValidationReason };
 
 export async function bufferPreviewIsCurrent(job: PreviewLease): Promise<boolean> {
   return boolean(await admin('buffer_preview_is_current', { p_job_id: job.id, p_lease_token: job.leaseToken }));
@@ -146,9 +180,10 @@ export async function bufferPreviewIsCurrent(job: PreviewLease): Promise<boolean
 export async function finishBufferPreview(job: PreviewLease, result: PreviewResult): Promise<boolean> {
   return boolean(await admin('finish_buffer_preview', {
     p_job_id: job.id, p_lease_token: job.leaseToken,
-    p_copies: 'copies' in result ? result.copies.map(({ channelId, text, previewHash }) => ({ channelId, text, previewHash })) : null,
+    p_copies: 'copies' in result ? result.copies.map(({ channelId, text, previewHash, fields }) => ({ channelId, text, previewHash, fields })) : null,
     p_error_code: 'errorCode' in result ? result.errorCode : null,
     p_retry: 'errorCode' in result && (result.retry ?? false),
+    p_validation_reason: 'errorCode' in result ? result.validationReason ?? null : null,
   }));
 }
 
@@ -184,7 +219,7 @@ const armRejection = z.enum(['STALE_INTENT', 'CHANNEL_INVALID', 'LEASE_LOST', 'P
 const armDecision = z.discriminatedUnion('allowed', [
   z.object({ allowed: z.literal(false), code: armRejection }),
   z.object({ allowed: z.literal(true), destination: z.object({
-    eventId: z.string(), channelId: z.string(), leaseToken: z.string(), previewHash: z.string(),
+    eventId: z.string(), channelId: z.string(), leaseToken: z.string(), previewHash: previewHashSchema, previewVersion: versionSchema,
     generation: z.number(), mode: z.enum(['draft', 'live']), status: z.literal('armed'),
     armedAt: z.string().datetime({ offset: true }), leaseUntil: z.string().datetime({ offset: true }),
     ownerId: z.string(), accountId: z.string(), organizationId: z.string(), service: z.enum(['twitter', 'linkedin', 'substack']),
@@ -194,6 +229,7 @@ const armDecision = z.discriminatedUnion('allowed', [
     attempts: z.number().int(), reconcileAttempts: z.number().int(), settingsGeneration: z.number().int(),
     providerPostId: z.null(), providerStatus: z.null(), externalUrl: z.null(), errorCode: z.null(),
     dueAt: z.null(), sentAt: z.null(), canConsult: z.literal(false),
+    previewFields: copyFieldsSchema.nullable(), validationReason: z.null(), canEditPreview: z.literal(false),
   }) }),
 ]);
 

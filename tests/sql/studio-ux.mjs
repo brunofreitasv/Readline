@@ -400,6 +400,7 @@ try {
   const shiftedLease = await claim();
   const shiftedReuse = await asWorker('select public.review_prior_claims($1,$2) as result', [shiftedLease.id,shiftedLease.lease_token]);
   assert.ok(!shiftedReuse.some(f => f.quote === checkedOccurrence.quote || f.quote === independent.quote));
+  await asOwner('select public.cancel_job($1) as result', [shiftedLease.id]);
   // Build two exact armed destinations for one published event without signing in to Buffer.
   const receiptEvent = eventsAfterDoubleClick[0].event_id;
   const [armX, armLinkedIn] = [randomUUID(), randomUUID()];
@@ -470,7 +471,131 @@ try {
   assert.ok(Date.parse(sent.checkedAt) > Date.parse(beforeReceiptFailure.checkedAt));
   assert.equal(sent.canConsult, false);
   assert.equal((await getReceipt('test-in')).status, 'draft');
-  console.log('Studio review attempt checks passed');
+  // A first release may dispatch its valid generated copy automatically.
+  // A local failure recovered by hand must wait for version-specific approval.
+  await db.query("update public.buffer_channels set selected=true where owner_id=$1 and channel_id='test-in'", [owner]);
+  const [editArticle, editRevision] = [randomUUID(), randomUUID()];
+  await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [editArticle, owner]);
+  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Manual recovery','manual-recovery','Content.',repeat('a',64))", [editRevision, editArticle]);
+  await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [editArticle, editRevision]);
+  const editLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [editArticle]);
+  const editRequirements = await requirements(editRevision);
+  const editEffects = await effects(editArticle, 'live');
+  const editAttestation = await attest(editEffects.token, 'live', editRevision);
+  assert.ok(await asOwner(releaseSql, [editRevision, 'a'.repeat(64), [], null, null, editLifecycle.lifecycleToken,
+    editRequirements.gap, editRequirements.token, editEffects.token, editAttestation]));
+  const editDistribution = async () => (await asOwner('select public.owner_article_distribution($1) as result', [editArticle])).events[0];
+  const {eventId: editEvent} = await editDistribution();
+  await db.query("update public.jobs set available_at=now()-interval '1 day' where publication_event_id=$1", [editEvent]);
+  const editClaim = async () => asWorker('select public.claim_buffer_preview() as result');
+  const editFinishSql = 'select public.finish_buffer_preview($1,$2,$3,$4,false,$5) as result';
+  const editFinish = (lease, copies, error, reason) => asWorker(editFinishSql,
+    [lease.job.id, lease.job.lease_token, copies && JSON.stringify(copies), error, reason]);
+  const generation = await editClaim();
+  assert.equal(generation.event.eventId, editEvent);
+  assert.equal(await editFinish(generation, null, 'INVALID_PREVIEW', 'hook_too_long'), true);
+  const editDestination = async channel => (await editDistribution()).destinations.find(d => d.channelId === channel);
+  const originalOtherChannel = await editDestination('test-in');
+  const failedX = await editDestination('test-x');
+  assert.equal(failedX.canEditPreview, true);
+  assert.equal(failedX.validationReason, 'hook_too_long');
+  assert.equal(failedX.previewText, null);
+
+  const editUrl = 'https://blog.example/pt/artigos/manual-recovery';
+  const manualFields = { hook: 'Um gancho', summary: 'Um resumo curto.' };
+  const editText = ({ hook, summary }) => [hook, summary, 'Veja o post completo em:\n' + editUrl].join('\n\n');
+  const editSql = 'select public.save_buffer_preview($1,$2,$3,$4,$5,$6,$7,$8) as result';
+  const editArgs = (channel, version, fields = manualFields, mode = 'live') =>
+    [owner, editEvent, channel, version, mode, JSON.stringify(fields), editUrl, editText(fields)];
+  const saveEdit = (...args) => asWorker(editSql, editArgs(...args));
+  const editContextSql = 'select public.buffer_preview_edit_context($1,$2,$3) as result';
+  await assert.rejects(asOwner(editContextSql, [owner, editEvent, 'test-x']), { code: '42501' });
+  assert.equal(await asWorker(editContextSql, [nonOwner, editEvent, 'test-x']), null);
+  assert.deepEqual(await asWorker(editContextSql, [owner, editEvent, 'test-x']), {
+    service: 'twitter', mode: 'live', locale: 'pt', slug: 'manual-recovery', version: 0,
+  });
+  await assert.rejects(asOwner(editSql, editArgs('test-x', 0)), { code: '42501' });
+  assert.equal(await asWorker(editSql, [nonOwner, ...editArgs('test-x', 0).slice(1)]), null);
+  assert.equal(await saveEdit('test-x', 0, manualFields, 'draft'), null);
+  await assert.rejects(asWorker(editSql, [...editArgs('test-x', 0).slice(0, -1), 'Forged text']), { code: '22023' });
+  const [manual, conflictingEdit] = await Promise.all([saveEdit('test-x', 0), saveEdit('test-x', 0)]);
+  assert.equal(manual.version, 1);
+  assert.equal(conflictingEdit, null);
+  const edited = await editDestination('test-x');
+  assert.equal(edited.approvedAt, null);
+  assert.equal(edited.requiresApproval, true);
+  assert.equal(edited.status, 'awaiting_approval');
+  assert.deepEqual(edited.previewFields, manualFields);
+  assert.equal(edited.validationReason, null);
+  const otherChannel = await editDestination('test-in');
+  assert.deepEqual(otherChannel, originalOtherChannel);
+  assert.equal(await editFinish(generation, null, 'INVALID_PREVIEW', 'copy_too_long'), false);
+
+  assert.equal((await editDistribution()).canRetryPreview, true);
+  assert.equal(await asOwner('select public.owner_retry_buffer_preview($1) as result', [editEvent]), true);
+  await db.query("update public.jobs set available_at=now()-interval '1 day' where publication_event_id=$1", [editEvent]);
+  const regen = await editClaim();
+  assert.deepEqual(regen.channels.map(d => d.channelId), ['test-in']);
+  const linkedinFields = { hook: 'Um contexto diferente', summary: 'O artigo demonstra duas abordagens.' };
+  const generatedText = editText(linkedinFields);
+  const generatedHash = (await db.query('select public.buffer_preview_hash(d,$2) result from public.buffer_destinations d where event_id=$1 and channel_id=\'test-in\'', [editEvent, generatedText])).rows[0].result;
+  assert.equal(await editFinish(regen, [{ channelId: 'test-in', fields: linkedinFields, text: generatedText, previewHash: generatedHash }], null, null), true);
+  assert.deepEqual(await editDestination('test-x'), edited);
+  const claimDelivery = () => asWorker('select public.claim_buffer_destination() as result');
+  const readyLinkedIn = await claimDelivery();
+  assert.equal(readyLinkedIn.channelId, 'test-in');
+  assert.equal(readyLinkedIn.requiresApproval, false);
+  assert.deepEqual(readyLinkedIn.previewFields, linkedinFields);
+  assert.equal(await claimDelivery(), null);
+
+  const approveEdit = (version, previewHash = manual.previewHash) => asOwner(
+    'select public.owner_approve_buffer_preview($1,$2,$3,$4) as result', [editEvent, 'test-x', previewHash, version]);
+  assert.equal(await approveEdit(1), true);
+  const initialDispatch = await claimDelivery();
+  assert.equal(initialDispatch.channelId, 'test-x');
+  assert.equal(await saveEdit('test-x', 1), null);
+  await db.query("update public.buffer_destinations set attempts=3 where event_id=$1 and channel_id='test-x'", [editEvent]);
+  const deferEdit = destination => asWorker("select public.defer_buffer_destination($1,$2,$3,'PROVIDER_BLOCKED',60) as result",
+    [editEvent, destination.channelId, destination.leaseToken]);
+  assert.equal(await deferEdit(initialDispatch), true);
+  assert.ok((await editDestination('test-x')).approvedAt);
+  const replacementPreview = await saveEdit('test-x', 1, { ...manualFields, summary: 'Outro resumo.' });
+  assert.equal(replacementPreview.version, 2);
+  assert.notEqual(replacementPreview.previewHash, manual.previewHash);
+  assert.equal((await editDestination('test-x')).approvedAt, null);
+  const reverted = await saveEdit('test-x', 2);
+  assert.deepEqual(reverted, { ...manual, version: 3 });
+  const oldApprovalAccepted = await approveEdit(1);
+  assert.equal(oldApprovalAccepted, false);
+  assert.equal(await asOwner('select public.owner_approve_buffer_preview($1,$2,$3) as result',
+    [editEvent, 'test-x', manual.previewHash]), false);
+  assert.equal(await claimDelivery(), null);
+  assert.equal(await approveEdit(3), true);
+  const editedDispatch = await claimDelivery();
+  assert.equal(editedDispatch.previewVersion, 3);
+  assert.notEqual(editedDispatch.leaseToken, initialDispatch.leaseToken);
+  await db.query("update public.buffer_settings set provider_health='healthy',checked_at=clock_timestamp() where owner_id=$1", [owner]);
+  await db.query("update public.buffer_channels set checked_at=clock_timestamp() where owner_id=$1", [owner]);
+  const armEditSql = 'select public.arm_buffer_destination_v2($1,$2,$3,$4,$5,$6) as result';
+  const armEdit = lease => asWorker(armEditSql, [editEvent, 'test-x', lease.leaseToken, lease.previewHash, lease.generation, lease.mode]);
+  assert.deepEqual(await armEdit(initialDispatch), { allowed: false, code: 'LEASE_LOST' });
+  assert.equal((await armEdit(editedDispatch)).allowed, true);
+  const armedEditAccepted = await saveEdit('test-x', 3) !== null;
+  assert.equal(armedEditAccepted, false);
+  await asWorker("select public.finish_buffer_destination($1,'test-x',$2,'uncertain',null,null,null) as result",
+    [editEvent, editedDispatch.leaseToken]);
+  const uncertain = { canRetry: (await editDistribution()).canRetryPreview };
+  assert.equal(uncertain.canRetry, false);
+  assert.equal((await editDestination('test-x')).canEditPreview, false);
+  assert.equal(await saveEdit('test-x', 3), null);
+
+  await db.query("update public.buffer_destinations set attempts=3 where event_id=$1 and channel_id='test-in'", [editEvent]);
+  assert.equal(await deferEdit(readyLinkedIn), true);
+  assert.equal((await editDestination('test-in')).canEditPreview, true);
+  await asOwner("select public.unpublish_article($1,'pt') as result", [editArticle]);
+  assert.equal(await saveEdit('test-in', 0), null);
+  assert.equal((await editDestination('test-in')).canEditPreview, false);
+  console.log('Studio review, receipt and preview recovery checks passed');
 } finally {
   await db.close();
 }

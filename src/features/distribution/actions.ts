@@ -4,11 +4,13 @@ import { z } from 'zod';
 import { requireOwner } from '@/features/auth/owner';
 import { isSameOriginRequest } from '@/lib/security/same-origin';
 import { BufferClient, type BufferAccount } from './buffer-client';
-import { readBufferConfig } from './config';
+import { bufferPublicationUrlPolicy, readBufferConfig } from './config';
+import { normalizeCopyFields, validateCopy, type CopyFields } from './copy-validation';
+import { publicationCanonicalUrl } from './event-schema';
 import { lostBufferBinding, lostBufferBindingFromError, mapBufferChannelHealth, mapBufferProviderHealth } from './health';
-import { approveBufferPreview, claimBufferConsultation, getArticleDistribution, getBufferSettings, reconcileBufferDestination,
-  retryBufferPreview, setBufferSettings, storeBufferHealth } from './repository';
-import type { BufferConsultResult } from './types';
+import { approveBufferPreview, claimBufferConsultation, getArticleDistribution, getBufferSettings, getBufferPreviewEditContext, reconcileBufferDestination,
+  retryBufferPreview, saveBufferPreview, setBufferSettings, storeBufferHealth } from './repository';
+import type { BufferConsultResult, DistributionMode } from './types';
 import { consultClaimedBufferPost } from './worker';
 import { bufferSettingsView } from './settings-view-model';
 
@@ -25,7 +27,21 @@ const connectionSchema = z.strictObject({
   expectedGeneration: z.int().min(0).max(2_147_483_647).optional(),
 }).refine(input => Boolean(input.organizationId) === Boolean(input.expectedAccountId)
   && Boolean(input.organizationId) === (input.expectedGeneration !== undefined));
-const approveSchema = z.strictObject({ eventId: uuid, channelId: verifiedId, previewHash: z.string().regex(/^[0-9a-f]{64}$/) });
+const previewVersionSchema = z.int().min(0).max(2_147_483_647);
+const approveSchema = z.strictObject({ eventId: uuid, channelId: verifiedId,
+  previewHash: z.string().regex(/^[0-9a-f]{64}$/), version: previewVersionSchema });
+const editSchema = z.strictObject({ eventId: uuid, channelId: verifiedId, expectedVersion: previewVersionSchema,
+  fields: z.strictObject({ hook: z.string().max(2_000), summary: z.string().max(2_000),
+    takeaway: z.string().max(2_000).optional() }) });
+
+function canonicalPreviewUrl(locale: 'pt' | 'en' | null, slug: string, mode: DistributionMode): string | null {
+  if (!process.env.SITE_URL) return null;
+  try {
+    return publicationCanonicalUrl(process.env.SITE_URL, locale, slug, bufferPublicationUrlPolicy(mode));
+  } catch {
+    return null;
+  }
+}
 
 async function authorize() {
   try {
@@ -156,7 +172,9 @@ export async function readArticleDistributionAction(articleId: string) {
   try {
     const config = readBufferConfig();
     const distribution = await getArticleDistribution(owner, articleId);
-    return { ok: true as const, distribution, runtimeMode: config?.mode ?? null };
+    return { ok: true as const, distribution: { ...distribution, events: distribution.events.map(event => ({
+      ...event, canonicalUrl: config ? canonicalPreviewUrl(event.locale, event.slug, config.mode) : null,
+    })) }, runtimeMode: config?.mode ?? null };
   } catch (error) { return failure(error); }
 }
 
@@ -175,7 +193,31 @@ export async function consultBufferAction(eventId: string, channelId: string): P
   }
 }
 
-export async function approveBufferPreviewAction(input: { eventId: string; channelId: string; previewHash: string }) {
+export async function saveBufferPreviewAction(input: {
+  eventId: string; channelId: string; expectedVersion: number; fields: CopyFields;
+}): Promise<{ previewHash: string; version: number }> {
+  const owner = await authorize();
+  if (!owner) throw new Error('UNAUTHORIZED');
+  const parsed = editSchema.safeParse(input);
+  if (!parsed.success) throw new Error('INVALID_INPUT');
+  const config = readBufferConfig();
+  if (!config) throw new Error('MISSING_KEY');
+  const { eventId, channelId, expectedVersion, fields } = parsed.data;
+  const context = await getBufferPreviewEditContext(owner, eventId, channelId);
+  if (!context || context.version !== expectedVersion || context.mode !== config.mode) throw new Error('STALE_PREVIEW');
+  const canonicalUrl = canonicalPreviewUrl(context.locale, context.slug, config.mode);
+  if (!canonicalUrl) throw new Error('INVALID_PREVIEW');
+  const copy = validateCopy(fields, context.service, canonicalUrl, context.locale);
+  if (copy.reason) throw new Error('INVALID_PREVIEW');
+  const saved = await saveBufferPreview(owner, { eventId, channelId, expectedVersion, mode: config.mode,
+    fields: normalizeCopyFields(fields), canonicalUrl, text: copy.text });
+  if (!saved) throw new Error('STALE_PREVIEW');
+  return saved;
+}
+
+export async function approveBufferPreviewAction(input: {
+  eventId: string; channelId: string; previewHash: string; version: number;
+}) {
   const owner = await authorize();
   if (!owner) return fail('UNAUTHORIZED');
   const parsed = approveSchema.safeParse(input);
@@ -185,8 +227,8 @@ export async function approveBufferPreviewAction(input: { eventId: string; chann
     if (!config) return fail('MISSING_KEY');
     const settings = await getBufferSettings(owner);
     if (!settings.enabled || settings.mode !== config.mode) return fail('STALE_PREVIEW');
-    const { eventId, channelId, previewHash } = parsed.data;
-    if (!await approveBufferPreview(owner, eventId, channelId, previewHash)) return fail('STALE_PREVIEW');
+    const { eventId, channelId, previewHash, version } = parsed.data;
+    if (!await approveBufferPreview(owner, eventId, channelId, previewHash, version)) return fail('STALE_PREVIEW');
     return { ok: true as const };
   } catch (error) { return failure(error); }
 }

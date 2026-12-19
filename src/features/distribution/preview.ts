@@ -12,9 +12,9 @@ import { parsePublicationEvent, publicationCanonicalUrl, type PublicationEvent }
 import { bufferPreviewIsCurrent, claimBufferPreview, finishBufferPreview,
   type ClaimedBufferPreview, type PreviewErrorCode } from './repository';
 import type { ChannelService, DistributionMode, SelectedChannel } from './types';
-import { validateCopy } from './copy-validation';
+import { normalizeCopyFields, validateCopy, type CopyFields } from './copy-validation';
 
-export type ChannelCopy = { channelId: string; summary: string; hook: string; text: string; previewHash: string };
+export type ChannelCopy = { channelId: string; summary: string; hook: string; text: string; previewHash: string; fields: CopyFields };
 const copyLimits = { twitter: 280, linkedin: 1_000, substack: 1_000 } as const satisfies Record<ChannelService, number>;
 const separator = '\n\n';
 const pointCount = (text: string) => [...text].length;
@@ -64,13 +64,17 @@ function previewValidationReason(cause: unknown): PreviewValidationReason {
 export function buildChannelCopy(
   event: PublicationEvent, channel: SelectedChannel, summary: string, hook: string, takeaway?: string,
 ): ChannelCopy {
-  let checked = validateCopy({ hook, summary, ...(takeaway === undefined ? {} : { takeaway }) },
+  let fields: CopyFields = { hook, summary, takeaway };
+  let checked = validateCopy(fields,
     channel.service, event.canonicalUrl, event.locale);
   // Model-generated takeaways are optional; retain the substantive copy when
   // that optional block alone prevents a valid post. Editors use validateCopy directly.
   if (checked.reason === 'copy_too_long' && takeaway !== undefined) {
     const withoutTakeaway = validateCopy({ hook, summary }, channel.service, event.canonicalUrl, event.locale);
-    if (!withoutTakeaway.reason) checked = withoutTakeaway;
+    if (!withoutTakeaway.reason) {
+      checked = withoutTakeaway;
+      fields = { hook, summary };
+    }
   }
   if (checked.reason) throw new PreviewValidationError(checked.reason);
   const cleanSummary = summary.trim();
@@ -80,7 +84,7 @@ export function buildChannelCopy(
     'readline-buffer-v1', event.eventId, channel.accountId, channel.organizationId, channel.channelId,
     channel.service, String(channel.generation), channel.mode, text,
   ]), 'utf8').digest('hex');
-  return { channelId: channel.channelId, summary: cleanSummary, hook: cleanHook, text, previewHash };
+  return { channelId: channel.channelId, summary: cleanSummary, hook: cleanHook, text, previewHash, fields: normalizeCopyFields(fields) };
 }
 
 function promptInput(event: PublicationEvent, channels: readonly SelectedChannel[]) {
@@ -167,7 +171,7 @@ async function runDistributionPreview(claim: ClaimedBufferPreview, mode: Distrib
       durationMs: performance.now() - start, httpStatus, previewValidation });
   const fail = async (errorCode: PreviewErrorCode, retry = false, code: DiagnosticEvent['code'] = errorCode, httpStatus?: number,
     previewValidation?: PreviewValidationReason) => {
-    const recorded = await finishBufferPreview(job, { errorCode, retry });
+    const recorded = await finishBufferPreview(job, { errorCode, retry, validationReason: previewValidation });
     report(recorded ? (retry ? 'retry' : 'failed') : 'blocked', recorded ? code : 'LEASE_LOST', httpStatus, previewValidation);
   };
   if (!validChannelSet(channels) || channels.some(channel => channel.mode !== mode)) {

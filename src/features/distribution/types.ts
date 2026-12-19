@@ -1,3 +1,6 @@
+import type { PreviewValidationReason } from '@/features/observability/events';
+import type { CopyFields } from './copy-validation';
+
 // Browser-safe Buffer DTOs. No authentication material, worker leases,
 // provider response bodies or unpublished article content cross this boundary.
 export type DistributionMode = 'draft' | 'live';
@@ -51,6 +54,10 @@ export type DistributionDestination = SelectedChannel & {
   status: DestinationStatus;
   previewText: string | null;
   previewHash: string | null;
+  previewVersion: number;
+  previewFields: CopyFields | null;
+  validationReason: PreviewValidationReason | null;
+  canEditPreview: boolean;
   approvedAt: string | null;
   armedAt: string | null;
   providerStatus: BufferPostStatus | null;
@@ -66,6 +73,9 @@ export type DistributionEvent = {
   eventId: string;
   revisionId: string;
   publicationVersion: number;
+  locale: 'pt' | 'en' | null;
+  slug: string;
+  canonicalUrl?: string | null;
   publishedAt: string;
   legacy: boolean;
   current: boolean;

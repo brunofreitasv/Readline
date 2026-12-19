@@ -64,6 +64,7 @@ function isExactArm(claimed: BufferDestinationLease, armed: BufferDestinationLea
     && armed.destinationId === claimed.destinationId
     && armed.mode === config.mode && armed.mode === claimed.mode && armed.generation === claimed.generation
     && armed.leaseToken === claimed.leaseToken && armed.previewHash === claimed.previewHash
+    && armed.previewVersion === claimed.previewVersion
     && armed.previewText === claimed.previewText && armed.requiresApproval === claimed.requiresApproval
     && (!claimed.requiresApproval || (armed.approvedAt !== null && armed.approvedAt === claimed.approvedAt));
 }

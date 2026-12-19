@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { approveBufferPreviewAction, consultBufferAction, readArticleDistributionAction, retryBufferPreviewAction } from './actions';
 import { bufferReceiptView } from './receipt-view';
+import { BufferPreviewEditor } from './preview-editor';
 import { formatStudioTime } from '@/lib/studio-time';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
-import { bufferDashboard, channelServiceLabels, distributionCopy, formatDistributionCheck, type DistributionCopyKey } from './studio-copy';
+import { bufferDashboard, channelServiceLabels, distributionCopy, distributionValidationCopy, formatDistributionCheck, type DistributionCopyKey } from './studio-copy';
 import type { ArticleDistribution, BufferConsultResult, BufferErrorCode, DestinationStatus, DistributionDestination, DistributionEvent,
   DistributionMode } from './types';
 
@@ -35,10 +36,11 @@ const consultationMessages: Record<BufferConsultResult, DistributionCopyKey> = {
 };
 
 export function ArticleDistributionStatus({ distribution, published, runtimeMode, onApprove, approving, onRetryPreview,
-  onConsult, consulting, consultFeedback }: {
+  onConsult, consulting, consultFeedback, onPreviewSaved }: {
   distribution: ArticleDistribution; published: boolean; runtimeMode?: DistributionMode | null;
   onApprove: (destination: DistributionDestination) => void; approving: string | null; onRetryPreview?: (eventId: string) => void;
   onConsult?: (destination: DistributionDestination) => void; consulting?: string | null;
+  onPreviewSaved?: () => Promise<void>;
   consultFeedback?: { key: string; result: BufferConsultResult } | null;
 }) {
   const locale = useInterfaceLocale();
@@ -53,13 +55,19 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
   function rows(event: DistributionEvent, canApprove: boolean) {
     return <ul className="studio-distribution-list">{event.destinations.map(destination => {
       const receipt = bufferReceiptView(destination);
-      const errorHint = destination.errorCode && guidance[destination.errorCode];
+      const genericHint = destination.errorCode && guidance[destination.errorCode];
+      const errorHint = destination.validationReason ? distributionValidationCopy(destination.validationReason, locale)
+        : genericHint && t(genericHint);
       const key = `${destination.eventId}:${destination.channelId}`;
       const isExternalApproval = receipt.hasExternalApproval;
       const canConsult = receipt.canConsult && runtimeMode !== null && onConsult;
+      const modeMatches = runtimeMode === undefined || runtimeMode === destination.mode;
       const approve = canApprove && destination.status === 'awaiting_approval' && destination.requiresApproval &&
         !destination.armedAt && destination.providerStatus === null && Boolean(destination.previewText && destination.previewHash) &&
-        (runtimeMode === undefined || runtimeMode === destination.mode);
+        modeMatches;
+      const editable = canApprove && modeMatches && destination.canEditPreview && !destination.armedAt &&
+        destination.providerStatus === null;
+      const canEdit = editable && Boolean(event.locale && event.canonicalUrl);
       return <li className="studio-inset" key={key}>
         <h4>{channelServiceLabels[destination.service]} · {destination.channelName}</h4>
         <p>{t(isExternalApproval ? "Aguardando aprovação no Buffer" : labels[destination.status])}</p>
@@ -75,14 +83,14 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
         {consultFeedback?.key === key && <p className="studio-feedback" role="status">{t(consultationMessages[consultFeedback.result])}</p>}
         {destination.status === 'awaiting_approval' && !isExternalApproval && runtimeMode !== undefined && runtimeMode !== destination.mode &&
           <p className="studio-meta">{t("A conexão ou o modo do servidor mudou. Esta prévia não pode ser aprovada neste modo.")}</p>}
-        {errorHint && <p className="studio-meta">{t(errorHint)}</p>}
+        {errorHint && <p className="studio-meta">{errorHint}</p>}
+        {editable && !canEdit && destination.validationReason !== 'canonical_url_invalid' &&
+          <p className="studio-meta">{t('O link canônico não pôde ser validado.')}</p>}
         {receipt.postLink && <a href={receipt.postLink} target="_blank" rel="noreferrer">{t("Ver publicação no canal")}</a>}
-        {destination.previewText && <details className="studio-distribution-preview" open={approve || undefined}>
-          <summary>{t("Prévia exata para este canal")}</summary>
-          <p className="studio-plain-preview">{destination.previewText}</p>
-          {approve && <button type="button" className="studio-button" disabled={approving !== null || Boolean(consulting)}
-            onClick={() => onApprove(destination)}>{approving === key ? t("Aprovando…") : t("Aprovar esta prévia")}</button>}
-        </details>}
+        {(destination.previewText || canEdit) && <BufferPreviewEditor destination={destination} event={event}
+          canEdit={canEdit} canApprove={approve} approvalPending={approving === key}
+          disabled={approving !== null || Boolean(consulting)} onApprove={() => onApprove(destination)}
+          onSaved={onPreviewSaved} />}
       </li>;
     })}</ul>;
   }
@@ -157,6 +165,7 @@ export function ArticleDistributionPanel({ articleId, published }: {
     try {
       const result = await approveBufferPreviewAction({
         eventId: destination.eventId, channelId: destination.channelId, previewHash: destination.previewHash,
+        version: destination.previewVersion,
       });
       setMessage(result.ok ? "Prévia aprovada. Isso ainda não confirma uma publicação externa."
         : result.code === 'STALE_PREVIEW' ? "A prévia mudou ou não está mais disponível. Confira o estado atual."
@@ -202,7 +211,7 @@ export function ArticleDistributionPanel({ articleId, published }: {
     {current && <ArticleDistributionStatus distribution={current.distribution} runtimeMode={current.runtimeMode}
       published={published} onApprove={destination => void approve(destination)} approving={error ? 'unavailable' : approving}
       onRetryPreview={eventId => void retryPreview(eventId)} onConsult={destination => void consult(destination)}
-      consulting={consulting} consultFeedback={consultFeedback} />}
+      consulting={consulting} consultFeedback={consultFeedback} onPreviewSaved={read} />}
     {error && <p className="studio-feedback" role="status">{t("Não foi possível consultar a distribuição.")}</p>}
     {(error || current && current.distribution.events.some(item => item.destinations.length)) &&
       <button type="button" className="studio-button" onClick={() => void read()}>{t("Recarregar dados do Readline")}</button>}

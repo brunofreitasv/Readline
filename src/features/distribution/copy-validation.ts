@@ -8,6 +8,7 @@ export type CopyValidation = {
   limit: number;
   reason: PreviewValidationReason | null;
   local: boolean;
+  field: keyof CopyFields | null;
 };
 
 const limits: Record<ChannelService, number> = { twitter: 280, linkedin: 1_000, substack: 1_000 };
@@ -57,7 +58,11 @@ export function validateCopy(fields: CopyFields, service: ChannelService, canoni
   const summary = cleanField(fields.summary);
   const takeaway = fields.takeaway === undefined || /^ *$/u.test(fields.takeaway) ? null : cleanField(fields.takeaway);
   reason = hook.reason ?? summary.reason ?? takeaway?.reason ?? null;
-  if (!reason && hook.text.split(/\s+/u).length > 10) reason = 'hook_too_long';
+  let field: keyof CopyFields | null = hook.reason ? 'hook' : summary.reason ? 'summary' : takeaway?.reason ? 'takeaway' : null;
+  if (!reason && hook.text.split(/\s+/u).length > 10) {
+    reason = 'hook_too_long';
+    field = 'hook';
+  }
 
   let url: URL | null = null;
   try { url = new URL(canonicalUrl); } catch { reason ??= 'canonical_url_invalid'; }
@@ -70,5 +75,24 @@ export function validateCopy(fields: CopyFields, service: ChannelService, canoni
   const reservedLinkUnits = service === 'twitter' ? (local ? Math.max(23, rawLinkUnits) : 23) : rawLinkUnits;
   const count = units(text, service) - rawLinkUnits + reservedLinkUnits;
   if (pointCount(text) > 1_500 || count > limit) reason ??= 'copy_too_long';
-  return { text, units: count, limit, reason, local };
+  return { text, units: count, limit, reason, local, field };
+}
+
+export function normalizeCopyFields({ hook, summary, takeaway }: CopyFields): CopyFields {
+  const closing = takeaway?.trim();
+  return { hook: hook.trim(), summary: summary.trim(), ...(closing ? { takeaway: closing } : {}) };
+}
+
+export function copyFieldsFromPreview(text: string | null, service: ChannelService, locale: 'pt' | 'en'): CopyFields | null {
+  if (!text) return null;
+  const blocks = text.split('\n\n');
+  const [hook, summary] = blocks;
+  if (blocks.length < 3 || blocks.length > 4 || !hook || !summary) return null;
+  const ending = blocks.at(-1)!;
+  const prefix = labels[locale].link + '\n';
+  if (!ending.startsWith(prefix)) return null;
+  const takeaway = blocks.length === 4 ? blocks[2].slice(labels[locale].takeaway.length) : undefined;
+  const fields = normalizeCopyFields({ hook, summary, takeaway });
+  const validated = validateCopy(fields, service, ending.slice(prefix.length), locale);
+  return !validated.reason && validated.text === text ? fields : null;
 }
