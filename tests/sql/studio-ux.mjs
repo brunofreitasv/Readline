@@ -201,6 +201,14 @@ try {
   const other = { ...partialWarning, id: randomUUID(), quote: 'First.' };
   await finish(general, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [duplicate, other]);
   await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, secondCorrection.id]);
+  const noEvidence = await claim();
+  const insufficientScope = { ...duplicate, id: randomUUID(), outcome: 'insufficient', status: 'inconclusive', evidence: [] };
+  await finish(noEvidence, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [insufficientScope]);
+  const inconclusiveScope = await asOwner('select public.owner_review_continuity($1) as result', [correctedAgain]);
+  assert.ok(inconclusiveScope.some(f => f.id === insufficientScope.id && !f.supersedesFindingId));
+  const unresolved = (await db.query('select public.review_superseded_factual_findings($1,$2) id', [correctedAgain,owner])).rows;
+  assert.deepEqual(unresolved, []);
+  await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, secondCorrection.id]);
   const scopedAgain = await claim();
   await finish(scopedAgain, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [
     { ...duplicate, id: randomUUID(), outcome: 'supported', status: 'supported' },
@@ -209,6 +217,42 @@ try {
   assert.ok(afterSupersession.some(f => f.claimScoped && f.supersedesFindingId === duplicate.id));
   const superseded = (await db.query('select public.review_superseded_factual_findings($1,$2) id', [correctedAgain,owner])).rows;
   assert.deepEqual(superseded.map(f => f.id), [duplicate.id]);
+  const repeatedSource = 'Item context.\n\nWrong claim.\n\nItem context.\n\nSame **claim.**\n\nOther context.\n\nOther assertion.\n\nOther context.\n\nOther **assertion.**';
+  const repeatedCheckBody = repeatedSource.replace('Wrong claim.', 'Same claim.');
+  const shiftedBody = 'Item context.\n\nSame **claim.**\n\nItem context.\n\nSame claim.\n\nOther context.\n\nOther **assertion.**\n\nOther context.\n\nOther assertion.';
+  const rendered = 'Fixture\n\nItem context.\nSame claim.\nItem context.\nSame claim.\nOther context.\nOther assertion.\nOther context.\nOther assertion.';
+  const repeated = await save(correctedAgain, repeatedSource, []);
+  await asOwner("select public.enqueue_job('review',$1,'{}') as result", [repeated]);
+  const repeatedReview = await claim();
+  const repeatCorrection = { ...correctable, id: randomUUID(), quote: 'Wrong claim.', suggestion: 'Same claim.' };
+  await finish(repeatedReview, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [repeatCorrection]);
+  const repeatedCorrected = await asOwner('select public.apply_review_suggestions($1,$2,$3,$4,$5) as result', [
+    repeated, hash({ ...draft, body: repeatedSource }), [repeatCorrection.id], repeatedCheckBody, hash({ ...draft, body: repeatedCheckBody }),
+  ]);
+  await asOwner("select public.enqueue_job('review',$1,'{}') as result", [repeatedCorrected]);
+  const reviewedRepeated = await claim();
+  const independent = { ...duplicate, id: randomUUID(), quote: 'Other assertion.' };
+  await finish(reviewedRepeated, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [independent]);
+  await asOwner('select public.recheck_review_claim($1,$2) as result', [repeatedCorrected,repeatCorrection.id]);
+  const repeatedScope = await claim();
+  const checkedOccurrence = { ...duplicate, id: randomUUID(), quote: 'Same claim.' };
+  await finish(repeatedScope, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [checkedOccurrence]);
+  const shifted = await save(repeatedCorrected, shiftedBody, []);
+  await asWorker('select public.cache_review_visible_text($1) as result', [JSON.stringify([
+    { id: repeatedCorrected, hash: hash({ ...draft, body: repeatedCheckBody }), text: rendered },
+    { id: shifted, hash: hash({ ...draft, body: shiftedBody }), text: rendered },
+  ])]);
+  const oldContextMatches = async quote => (await db.query(
+    "select public.review_quote_context('Fixture',$1,$3)=public.review_quote_context('Fixture',$2,$3) same",
+    [repeatedCheckBody,shiftedBody,quote])).rows[0].same;
+  assert.equal(await oldContextMatches(checkedOccurrence.quote), true);
+  assert.equal(await oldContextMatches(independent.quote), true);
+  const shiftedWarnings = await asOwner('select public.owner_review_continuity($1) as result', [shifted]);
+  for (const finding of [checkedOccurrence,independent]) assert.ok(shiftedWarnings.some(f => f.id === finding.id));
+  await asOwner("select public.enqueue_job('review',$1,'{}') as result", [shifted]);
+  const shiftedLease = await claim();
+  const shiftedReuse = await asWorker('select public.review_prior_claims($1,$2) as result', [shiftedLease.id,shiftedLease.lease_token]);
+  assert.ok(!shiftedReuse.some(f => f.quote === checkedOccurrence.quote || f.quote === independent.quote));
   console.log('Studio review attempt checks passed');
 } finally {
   await db.close();

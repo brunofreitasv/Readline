@@ -61,6 +61,26 @@ returns boolean language sql stable set search_path = '' as $$
   ),false);
 $$;
 
+-- Raw quote uniqueness and matching context are required to carry evidence.
+-- The block index prevents a formatting edit from moving the same raw quote
+-- to another occurrence in an otherwise unchanged rendered document.
+create function public.review_claim_anchor_matches(p_source uuid,p_target uuid,p_quote text)
+returns boolean language sql stable set search_path = '' as $$
+  select coalesce((
+    select case
+      when p_quote='' or strpos(source.body,p_quote)=0 or strpos(target.body,p_quote)=0 then false
+      when source.body=target.body and source.title=target.title then
+        strpos(substring(source.body from strpos(source.body,p_quote)+1),p_quote)=0
+      else public.review_quote_context(source.title,source.body,p_quote)
+        = public.review_quote_context(target.title,target.body,p_quote)
+        and regexp_count(left(source.body,strpos(source.body,p_quote)-1),E'\\r?\\n[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*')
+          = regexp_count(left(target.body,strpos(target.body,p_quote)-1),E'\\r?\\n[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n)*')
+    end
+    from public.article_revisions source cross join public.article_revisions target
+    where source.id=p_source and target.id=p_target
+  ),false);
+$$;
+
 -- A completed scoped result only describes its linked correction. Match
 -- immutable provenance and carry it forward only while its context matches.
 create function public.review_scoped_results(p_revision_id uuid, p_owner uuid)
@@ -72,12 +92,12 @@ returns setof public.review_findings language sql stable set search_path = '' as
   join public.review_findings f on f.job_id = j.id and f.revision_id = checked.id and f.phase = 'factual'
   where target.id = p_revision_id and j.status = 'succeeded' and public.review_phase_status(j,'factual') = 'completed'
     and checked.source_revision_id is null
-    and (public.review_same_visible(checked.id,target.id) or public.review_quote_context(checked.title,checked.body,f.quote)
-      = public.review_quote_context(target.title,target.body,f.quote))
+    and (public.review_same_visible(checked.id,target.id) or public.review_claim_anchor_matches(checked.id,target.id,f.quote))
     and not exists (
       select 1 from public.review_findings general
       where general.job_id = public.review_phase_origin(p_revision_id,'factual') and general.quote = f.quote
-        and general.phase = 'factual' and (general.outcome <> 'insufficient' or f.outcome = 'insufficient')
+        and general.phase = 'factual' and public.review_claim_anchor_matches(checked.id,target.id,f.quote)
+        and ((general.outcome in ('supported','challenged','mixed') and general.evidence <> '[]'::jsonb) or f.outcome='insufficient')
         and (checked.id <> target.id or (select g.review_generation from public.jobs g where g.id=general.job_id) > j.review_generation)
     )
   order by j.review_finding_id, checked.created_at desc, j.review_generation desc;
@@ -95,6 +115,8 @@ returns setof uuid language sql stable set search_path = '' as $$
       select 1 from public.review_scoped_results(p_revision_id,p_owner) c
       join public.jobs scoped on scoped.id=c.job_id
       where c.revision_id=p_revision_id and c.quote=f.quote and scoped.review_generation>general.review_generation
+        and public.review_claim_anchor_matches(c.revision_id,p_revision_id,f.quote)
+        and ((c.outcome in ('supported','challenged','mixed') and c.evidence <> '[]'::jsonb) or f.outcome='insufficient')
     );
 $$;
 
@@ -343,8 +365,8 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
       case when j.review_scope = 'full' then j.status not in ('queued','running')
         else j.status = 'succeeded' and public.review_phase_status(j,'factual') = 'completed'
       end as material_eligible,
-      public.review_same_visible(old.id,t.id)
-        or coalesce(public.review_quote_context(old.title,old.body,f.quote) = public.review_quote_context(t.title,t.body,f.quote),false) as same_context,
+      public.review_same_visible(old.id,t.id) or public.review_claim_anchor_matches(old.id,t.id,f.quote) as same_context,
+      public.review_claim_anchor_matches(old.id,t.id,f.quote) as same_anchor,
       f.outcome in ('supported','challenged','mixed') and f.evidence <> '[]'::jsonb as material
     from target t
     join public.article_revisions old on old.article_id = t.article_id and old.locale = t.locale and old.source_revision_id is null
@@ -355,9 +377,14 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
       and (j.review_scope <> 'claim' or (j.status='succeeded' and public.review_phase_status(j,'factual')='completed'))
       and not exists (
         select 1 from scoped c join public.jobs cj on cj.id=c.job_id
-        where c.id=f.id or cj.review_finding_id=f.id or (c.quote=f.quote and coalesce(
-          public.review_quote_context(old.title,old.body,f.quote)=public.review_quote_context(t.title,t.body,c.quote),false)
-          and (old.id <> t.id or cj.review_generation > j.review_generation))
+        where c.id=f.id or (
+          public.review_claim_anchor_matches(c.revision_id,t.id,c.quote)
+          and ((c.outcome in ('supported','challenged','mixed') and c.evidence <> '[]'::jsonb) or f.outcome='insufficient')
+          and (cj.review_finding_id=f.id or (
+            c.quote=f.quote and public.review_claim_anchor_matches(old.id,t.id,f.quote)
+            and (old.id <> t.id or cj.review_generation > j.review_generation)
+          ))
+        )
       )
       and f.quote <> '' and (strpos(t.body,f.quote)>0
         or strpos(target_text.visible_text,f.quote)>0 or public.review_same_visible(old.id,t.id)
@@ -366,13 +393,12 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
       and not exists (
         select 1 from public.review_findings now_f
         where now_f.revision_id = t.id and now_f.job_id = p_current_job and now_f.phase = 'factual'
-          and (now_f.quote = f.quote or (f.accepted_revision_id is not null and now_f.quote=f.suggestion
-            and now_f.outcome in ('supported','challenged','mixed') and now_f.evidence <> '[]'::jsonb))
+          and ((now_f.quote=f.quote and public.review_claim_anchor_matches(old.id,t.id,f.quote))
+            or (now_f.quote=f.suggestion and public.review_claim_anchor_matches(f.accepted_revision_id,t.id,f.suggestion)))
           and (old.id <> t.id or j.review_generation < (
             select current_job.review_generation from public.jobs current_job where current_job.id = p_current_job
-          )) and (now_f.outcome in ('supported','challenged','mixed') and now_f.evidence <> '[]'::jsonb
-            and public.review_quote_context(t.title,t.body,f.quote) is not null
-            or f.outcome = 'insufficient')
+          )) and ((now_f.outcome in ('supported','challenged','mixed') and now_f.evidence <> '[]'::jsonb)
+            or f.outcome='insufficient')
       )
   ), relevant as (
     select distinct on (p.quote) p.*
@@ -387,7 +413,7 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
   select jsonb_build_object('id',r.id,'quote',r.quote,'category',r.category,'status',r.status,'explanation',r.explanation,
     'suggestion',case when r.same_context then r.suggestion else null end,'evidence',r.evidence,'decision',r.decision,
     'phase',r.phase,'editorialCategory',r.editorial_category,'outcome',r.outcome,'jobId',r.job_id,
-    'sourceRevisionId',r.revision_id,'contextChanged',not r.same_context), r.same_context and r.material and r.material_eligible
+    'sourceRevisionId',r.revision_id,'contextChanged',not r.same_context), r.same_anchor and r.material and r.material_eligible
   from relevant r
   union all
   select jsonb_build_object('id',r.id,'quote',r.quote,'category',r.category,'status',r.status,'explanation',r.explanation,
@@ -399,7 +425,8 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
       join public.review_findings f on f.id=s.id
       where r.revision_id=p_revision_id and f.quote=r.quote order by f.id limit 1
     )),
-    r.outcome in ('supported','challenged','mixed') and r.evidence <> '[]'::jsonb
+    public.review_claim_anchor_matches(r.revision_id,p_revision_id,r.quote)
+      and r.outcome in ('supported','challenged','mixed') and r.evidence <> '[]'::jsonb
   from scoped r;
 $$;
 
@@ -506,7 +533,7 @@ end;
 $$;
 
 revoke all on function public.review_scoped_results(uuid,uuid), public.review_superseded_factual_findings(uuid,uuid),
-  public.apply_review_edits(uuid,text,uuid[],text,text,boolean), public.apply_review_suggestions(uuid,text,uuid[],text,text),
+  public.review_claim_anchor_matches(uuid,uuid,text), public.apply_review_edits(uuid,text,uuid[],text,text,boolean), public.apply_review_suggestions(uuid,text,uuid[],text,text),
   public.recheck_review_claim(uuid,uuid), public.owner_applied_review_edits(uuid), public.review_same_visible(uuid,uuid),
   public.cache_review_visible_text(jsonb), public.review_coverage_jobs(uuid), public.owner_review_coverage_input(uuid),
   public.review_coverage_state(uuid), public.owner_review_coverage(uuid) from public,anon,authenticated,service_role;
