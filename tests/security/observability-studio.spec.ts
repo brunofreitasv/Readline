@@ -41,9 +41,17 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
     await fault(true);
     await history.getByRole('button', { name: 'Recarregar diagnósticos' }).click();
     await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toBeVisible();
+    await fault(false);
     await area.selectOption('distribution');
     await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
-    await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
+    const publication = history.getByRole('combobox').nth(1);
+    const publicationCount = await publication.locator('option').count();
+    if (publicationCount) {
+      await expect(publication).toHaveValue(/.+/);
+      await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toHaveCount(0);
+    } else {
+      await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
+    }
   } finally {
     await fault(false);
   }
