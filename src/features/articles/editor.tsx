@@ -92,7 +92,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const [applyingReview, setApplyingReview] = useState(false);
   const [draftToken, setDraftToken] = useState(workingToken);
   const [needsReconciliation, setNeedsReconciliation] = useState(recoveredConflict);
-  useEffect(() => { setHead(current); }, [current]);
   const checkpointWindowStarted = useRef<number | null>(null);
   const unsavedSince = useRef<number | null>(null);
   const newArticleId = useRef<string | null>(null);
@@ -257,6 +256,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const stepLabels: Record<EditorStep, string> = { write: labels.stepWrite, review: labels.stepReview, publish: labels.stepPublish };
   const nextStep: Record<EditorStep, EditorStep> = { write: 'review', review: 'publish', publish: 'write' };
   const nextAction: Record<EditorStep, string> = { write: labels.continueReview, review: labels.continuePublish, publish: labels.backToWriting };
+  const comparisonRevision = status === 'saveConflict' || needsReconciliation ? current : head;
   const originalVersions = [...new Map([...(head ? [head] : []), ...history]
     .filter((revision) => revision.locale === draft.locale && revision.sourceRevisionId === null)
     .map((revision) => [revision.id, revision])).values()]
@@ -320,7 +320,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     {(needsReconciliation || status === 'saveConflict') && <details className="studio-panel">
       <summary>{labels.compareVersions}</summary>
       <div className="studio-flow"><h2>{labels.localVersion}</h2><pre className="studio-plain-preview" lang={draft.locale}>{draft.body}</pre>
-        <h2>{labels.currentVersion}</h2>{head ? <pre className="studio-plain-preview" lang={head.locale}>{head.body}</pre> : <p>{labels.saved}</p>}</div>
+        <h2>{labels.currentVersion}</h2>{comparisonRevision ? <pre className="studio-plain-preview" lang={comparisonRevision.locale}>{comparisonRevision.body}</pre> : <p>{labels.saved}</p>}</div>
     </details>}
     {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
       revisionNumber={id => {
