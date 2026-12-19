@@ -68,11 +68,11 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
-      async selectDraftBufferChannel() {
+      async setBufferMode(mode) {
         await db.query(`insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation)
-          values($1,true,'draft','fixture-account','fixture-org',1)
-          on conflict(owner_id) do update set enabled=true,mode='draft',account_id='fixture-account',
-            organization_id='fixture-org',generation=buffer_settings.generation+1`, [ownerId]);
+          values($1,true,$2,'fixture-account','fixture-org',1)
+          on conflict(owner_id) do update set enabled=true,mode=excluded.mode,account_id='fixture-account',
+            organization_id='fixture-org',generation=buffer_settings.generation+1`, [ownerId,mode]);
         await db.query(`insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at,selected)
           values($1,'fixture-x','twitter','X de teste','healthy',true,true,now(),true) on conflict(owner_id,channel_id) do nothing`, [ownerId]);
       },
@@ -192,9 +192,9 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     owner_review_continuity: ['select public.owner_review_continuity($1) as value',['revision_id']],
     owner_publication_lifecycle: ['select public.owner_publication_lifecycle($1) as value',['article_id']],
     owner_publication_requirements: ['select public.owner_publication_requirements($1) as value',['revision_id']],
-    owner_publication_effects: ['select public.owner_publication_effects($1,$2) as value',['article_id','runtime_mode']],
-    approve_and_publish_review_v5: ['select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
-      ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token',
+    owner_publication_effects: ['select public.owner_publication_effects($1,$2,$3) as value',['owner_id','article_id','runtime_mode']],
+    approve_and_publish_review_v5: ['select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as value',
+      ['owner_id','revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token',
         'acknowledged_gap','expected_requirements_token','expected_effects_token','runtime_mode']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],

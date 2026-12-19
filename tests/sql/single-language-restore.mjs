@@ -78,7 +78,13 @@ export async function checkSingleLanguageRestore(db, owner) {
     assert.equal((await db.query('select body from public.publications')).rows[0].body,'Public snapshot');
     await ownerRole();
     await db.query("select public.unpublish_article(article_id,'pt') from public.article_revisions where id=$1",[revision]);
-    await db.query("select public.approve_and_publish_review_v5($1,$2,$3,null,null,public.owner_publication_lifecycle(article_id)->>'lifecycleToken',false,public.owner_publication_requirements($1)->>'token',public.owner_publication_effects(article_id,null)->>'token',null) from public.article_revisions where id=$1", [revision, hash, []]);
+    const [{article_id: articleId, lifecycle, requirements}] = (await db.query(
+      'select article_id, public.owner_publication_lifecycle(article_id) lifecycle, public.owner_publication_requirements(id) requirements from public.article_revisions where id=$1',
+      [revision])).rows;
+    await db.exec('set local role service_role');
+    const [{effects}] = (await db.query('select public.owner_publication_effects($1,$2,null) effects',[owner,articleId])).rows;
+    await db.query("select public.approve_and_publish_review_v5($1,$2,$3,$4,null,null,$5,false,$6,$7,null)",
+      [owner,revision,hash,[],lifecycle.lifecycleToken,requirements.token,effects.token]);
     await db.exec('reset role; savepoint expected_cleanup_failure');
     await assert.rejects(db.exec(cleanup),/Restore must not enqueue publication events/);
   } finally {await db.exec('rollback');}

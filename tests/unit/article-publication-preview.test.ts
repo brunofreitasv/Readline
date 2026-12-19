@@ -2,10 +2,13 @@ import { expect, it, vi } from 'vitest';
 import { approveAndPublish, getPublicationPreview } from '@/features/publishing/service';
 import { publishGate } from '@/features/publishing/publish-gate';
 
-const fixture = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), persist: vi.fn().mockImplementation(() => ({
+const fixture = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn(), adminRpc: vi.fn(), persist: vi.fn().mockImplementation(() => ({
   abortSignal: async () => ({ data: true, error: null }),
 })) }));
-vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({ rpc: fixture.persist }) }));
+vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: () => ({
+  rpc: (name: string, args: unknown) => name === 'record_operational_diagnostic'
+    ? fixture.persist(name, args) : fixture.adminRpc(name, args),
+}) }));
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ from: fixture.from, rpc: fixture.rpc, auth: { getUser: async () => ({ data: { user: { id: 'owner' } } }) } }) }));
 
 it('keeps a live historical translation in the withdrawal state, never as the editable original', async () => {
@@ -44,7 +47,11 @@ it('keeps a live historical translation in the withdrawal state, never as the ed
       wasPublished: true, hasHistoricalPublication: true, publicationSourceConflict: true },
   };
   fixture.rpc.mockImplementation(async (name: string) => ({ data: reads[name], error: null }));
+  fixture.adminRpc.mockResolvedValueOnce({ data: reads.owner_publication_effects, error: null });
   const preview = await getPublicationPreview({ id: 'owner' }, 'draft');
+  expect(fixture.adminRpc).toHaveBeenCalledWith('owner_publication_effects', {
+    p_owner_id: 'owner', p_article_id: 'article', p_runtime_mode: null,
+  });
   expect(preview.effects).toEqual(reads.owner_publication_effects);
   expect(preview.renderedBody).toBe('<p>Private draft</p>');
   expect(preview.requirements).toEqual({ ids: [], gap: true, token: 'b'.repeat(64) });
@@ -57,14 +64,14 @@ it('logs a release only after the atomic publication RPC acknowledges it', async
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     const release = () => approveAndPublish({ id: 'owner' }, 'draft', 'a'.repeat(64), [], null, 'b'.repeat(64), false, 'c'.repeat(64), 'e'.repeat(64));
-    fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'REVIEW_STALE' } });
+    fixture.adminRpc.mockResolvedValueOnce({ data: null, error: { message: 'REVIEW_STALE' } });
     await expect(release()).rejects.toThrow('REVIEW_STALE');
     expect(info.mock.calls.flat().join(' ')).not.toContain('publication.release');
     expect(error.mock.calls.flat().join(' ')).toContain('REVIEW_STALE');
-    fixture.rpc.mockResolvedValueOnce({ data: 'publication', error: null });
+    fixture.adminRpc.mockResolvedValueOnce({ data: 'publication', error: null });
     await expect(release()).resolves.toEqual({ publicationId: 'publication' });
-    expect(fixture.rpc).toHaveBeenLastCalledWith('approve_and_publish_review_v5', expect.objectContaining({
-      p_expected_effects_token: 'e'.repeat(64), p_runtime_mode: null,
+    expect(fixture.adminRpc).toHaveBeenLastCalledWith('approve_and_publish_review_v5', expect.objectContaining({
+      p_owner_id: 'owner', p_expected_effects_token: 'e'.repeat(64), p_runtime_mode: null,
     }));
     expect(info.mock.calls.flat().join(' ')).toContain('publication.release');
     expect(info.mock.calls.flat().join(' ')).not.toContain('publication.enqueue');
@@ -75,7 +82,7 @@ it('does not attach a rejected form revision to another article’s diagnostics'
   const foreign = '2e53212c-ed2e-4ad7-908f-5e63b7cdbbdc';
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
-    fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'NOT_FOUND' } });
+    fixture.adminRpc.mockResolvedValueOnce({ data: null, error: { message: 'NOT_FOUND' } });
     await expect(approveAndPublish({ id: 'owner' }, foreign, 'a'.repeat(64), [], null, 'b'.repeat(64), false, 'c'.repeat(64), 'e'.repeat(64))).rejects.toThrow('NOT_FOUND');
     const record = log.mock.calls.map(call => JSON.parse(String(call[0]))).find(row => row.code === 'NOT_FOUND');
     expect(record).toBeDefined();
@@ -95,7 +102,7 @@ it('correlates a release failure only after a bounded owner-scoped revision look
   query.maybeSingle.mockResolvedValue({ data: { id: ownerRevision }, error: null });
   fixture.from.mockReturnValueOnce(query);
   try {
-    fixture.rpc.mockResolvedValueOnce({ data: null, error: { message: 'REVIEW_STALE' } });
+    fixture.adminRpc.mockResolvedValueOnce({ data: null, error: { message: 'REVIEW_STALE' } });
     await expect(approveAndPublish({ id: 'owner' }, ownerRevision, 'a'.repeat(64), [], null, 'b'.repeat(64), false, 'c'.repeat(64), 'e'.repeat(64))).rejects.toThrow('REVIEW_STALE');
     expect(query.eq).toHaveBeenCalledWith('articles.owner_id', 'owner');
     expect(query.abortSignal).toHaveBeenCalledWith(expect.any(AbortSignal));

@@ -21,17 +21,17 @@ async function preparePublication(id: string, hash: string, findings: string[] =
   if (preview.error) throw new Error(preview.error.message);
   const requirements = await client.rpc('owner_publication_requirements', { p_revision_id: id });
   if (requirements.error) throw new Error(requirements.error.message);
-  const effects = await client.rpc('owner_publication_effects', { p_article_id: article.data.article_id, p_runtime_mode: null });
+  const effects = await admin.rpc('owner_publication_effects', { p_owner_id: owner.id, p_article_id: article.data.article_id, p_runtime_mode: null });
   if (effects.error) throw new Error(effects.error.message);
   const confirmation = {
-    p_expected_effects_token: effects.data.token, p_runtime_mode: null,
+    p_owner_id: owner.id, p_expected_effects_token: effects.data.token, p_runtime_mode: null,
     p_acknowledged_gap: acknowledgedGap, p_expected_requirements_token: requirements.data.token,
     p_expected_lifecycle_token: preview.data.lifecycleToken,
     p_revision_id: id, p_expected_hash: hash, p_acknowledged_finding_ids: findings,
     p_expected_review_job_id: review?.id ?? null, p_expected_review_status: review?.status ?? null,
   };
   return async () => {
-    const { data, error } = await client.rpc('approve_and_publish_review_v5', confirmation);
+    const { data, error } = await admin.rpc('approve_and_publish_review_v5', confirmation);
     if (error) throw new Error(error.message);
     return data as string;
   };

@@ -66,8 +66,8 @@ test('editorial fixture publishes without Buffer and reads distribution only as 
   t.after(fixture.close);
   const owner = fixture.issueSession('owner');
   const rpc = (name, body, session = owner) => fixture.request('/rest/v1/rpc/' + name, { body, session });
-  async function value(name, payload) {
-    const response = await rpc(name, payload);
+  async function value(name, payload, session = owner) {
+    const response = await rpc(name, payload, session);
     assert.equal(response.status, 200, name);
     return response.json();
   }
@@ -84,14 +84,20 @@ test('editorial fixture publishes without Buffer and reads distribution only as 
   assert.deepEqual(await value('owner_review_continuity',{p_revision_id:revision}),[]);
   assert.equal((await rpc('owner_review_continuity',{p_revision_id:revision},fixture.issueSession('other'))).status,403);
   const requirements = await value('owner_publication_requirements', { p_revision_id: revision });
-  const effects = await value('owner_publication_effects', { p_article_id: articleId, p_runtime_mode: null });
+  const { id: ownerId } = await (await fixture.request('/auth/v1/user', { session: owner })).json();
+  const service = { access_token: 'local-test-fixture-admin-key' };
+  const effectsArgs = { p_owner_id: ownerId, p_article_id: articleId, p_runtime_mode: null };
+  assert.equal((await rpc('owner_publication_effects', effectsArgs)).status, 403);
+  const effects = await value('owner_publication_effects', effectsArgs, service);
   assert.deepEqual(effects.channels, []);
-  await value('approve_and_publish_review_v5', {
-    p_expected_effects_token: effects.token, p_runtime_mode: null,
+  const confirmation = {
+    p_owner_id: ownerId, p_expected_effects_token: effects.token, p_runtime_mode: null,
     p_acknowledged_gap: requirements.gap, p_expected_requirements_token: requirements.token,
     p_revision_id: revision, p_expected_hash: hash, p_acknowledged_finding_ids: [],
     p_expected_review_job_id: null, p_expected_review_status: null, p_expected_lifecycle_token: lifecycle.lifecycleToken,
-  });
+  };
+  assert.equal((await rpc('approve_and_publish_review_v5', confirmation)).status, 403);
+  await value('approve_and_publish_review_v5', confirmation, service);
   const args = { p_article_id: articleId };
   const distribution = await value('owner_article_distribution', args);
   assert.equal(distribution.articleId, articleId);

@@ -43,9 +43,11 @@ export async function checkFactualReviewContinuity(db, { owner, other }) {
     assert.deepEqual(pending.ids, [warning]);
     assert.equal(pending.gap, true);
     const pendingLifecycle = await one('select public.owner_publication_lifecycle($1) as value',[article]);
-    const effects = await one('select public.owner_publication_effects($1,null) as value', [article]);
-    await fails(() => one('select public.approve_and_publish_review_v5($1,$2,$3,null,null,$4,true,$5,$6,null) as value',
-      [edited,hash,[],pendingLifecycle.lifecycleToken,pending.token,effects.token]), /FINDINGS_UNACKNOWLEDGED/);
+    await role('service_role');
+    const effects = await one('select public.owner_publication_effects($1,$2,null) as value', [owner,article]);
+    await fails(() => one('select public.approve_and_publish_review_v5($1,$2,$3,$4,null,null,$5,true,$6,$7,null) as value',
+      [owner,edited,hash,[],pendingLifecycle.lifecycleToken,pending.token,effects.token]), /FINDINGS_UNACKNOWLEDGED/);
+    await role('authenticated', owner);
     await db.query('select public.cancel_job($1)',[job.id]);
     const followup = await one("select public.enqueue_job('review',$1) as value", [edited]);
     const prior = (id, lease) => one('select public.review_prior_claims($1,$2) as value', [id,lease]);
@@ -63,13 +65,15 @@ export async function checkFactualReviewContinuity(db, { owner, other }) {
     const cancelled = await requirements();
     assert.deepEqual(cancelled.ids, [warning]);
     assert.equal(cancelled.gap, true);
-    const publish = (ids, acknowledgedGap) => one("select public.approve_and_publish_review_v5($1,$2,$3,$4,'cancelled',$5,$6,$7,$8,null) as value",
-      [edited,hash,ids,followup.id,lifecycle.lifecycleToken,acknowledgedGap,cancelled.token,effects.token]);
+    await role('service_role');
+    const publish = (ids, acknowledgedGap) => one("select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,'cancelled',$6,$7,$8,$9,null) as value",
+      [owner,edited,hash,ids,followup.id,lifecycle.lifecycleToken,acknowledgedGap,cancelled.token,effects.token]);
     await fails(() => publish([], true), /FINDINGS_UNACKNOWLEDGED/);
     await fails(() => publish([warning], false), /FINDINGS_UNACKNOWLEDGED/);
     const live = await publish([warning], true);
     assert.equal(await publish([warning], true), live);
     await fails(() => publish([], true), /PUBLICATION_STALE/);
+    await role('authenticated', owner);
     const changed = await save(article, edited, body.replace('## História','## Exemplos de datas erradas'));
     assert.deepEqual((await continuity(changed)).map((f) => [f.id,f.contextChanged,f.suggestion]), [[warning,true,null]]);
     await fails(() => continuity(edited), /STALE/);

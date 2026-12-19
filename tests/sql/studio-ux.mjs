@@ -55,10 +55,14 @@ try {
   assert.deepEqual(styleFailure.ids, []);
   assert.equal(styleFailure.gap, false);
   await assert.rejects(rpc('anon', 'select public.owner_publication_requirements($1) as result', [revision]), { code: '42501' });
-  const effects = (id, mode) => asOwner('select public.owner_publication_effects($1,$2) as result', [id, mode]);
+  const effectsSql = 'select public.owner_publication_effects($1,$2,$3) as result';
+  const releaseSql = 'select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as result';
+  const effects = (id, mode) => asWorker(effectsSql, [owner, id, mode]);
   assert.deepEqual((await effects(article, null)).channels, []);
-  await assert.rejects(rpc('anon', 'select public.owner_publication_effects($1,$2) as result', [article, 'draft']), { code: '42501' });
-  await assert.rejects(asWorker('select public.owner_publication_effects($1,$2) as result', [article, 'draft']), { code: '42501' });
+  await assert.rejects(rpc('anon', effectsSql, [owner, article, 'draft']), { code: '42501' });
+  await assert.rejects(asOwner(effectsSql, [owner, article, 'draft']), { code: '42501' });
+  const nonOwner = randomUUID();
+  await assert.rejects(asWorker(effectsSql, [nonOwner, article, 'draft']), { message: 'UNAUTHORIZED' });
   await db.query("insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation) values ($1,true,'draft','account','org',1)", [owner]);
   await db.query("insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at,selected) values ($1,'test-x','twitter','X test','healthy',true,true,now(),true)", [owner]);
   const first = await effects(article, 'draft');
@@ -66,8 +70,7 @@ try {
   assert.deepEqual((await effects(article, 'live')).channels, []);
   const initialLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
   const release = (req, ids, gap, job, status, lifecycle = initialLifecycle.lifecycleToken, effectToken = first.token, mode = 'draft') =>
-    asOwner('select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as result',
-      [revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token, effectToken, mode]);
+    asWorker(releaseSql, [owner, revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token, effectToken, mode]);
 
   await enqueue();
   const editorialLease = await claim();
@@ -180,6 +183,10 @@ try {
   await assert.rejects(release(req, requiredIds, true, unavailableLease.id, 'succeeded'), { message: 'EFFECTS_STALE' });
   await db.query("update public.buffer_channels set name='X test' where owner_id=$1", [owner]);
   assert.equal((await db.query('select count(*)::int n from public.publication_outbox')).rows[0].n, 0);
+  const releaseArgs = [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded',
+    initialLifecycle.lifecycleToken, true, req.token, first.token, 'draft'];
+  await assert.rejects(asOwner(releaseSql, [owner, ...releaseArgs]), { code: '42501' });
+  await assert.rejects(asWorker(releaseSql, [nonOwner, ...releaseArgs]), { message: 'UNAUTHORIZED' });
   const published = await release(req, requiredIds, true, unavailableLease.id, 'succeeded');
   assert.ok(published);
   assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded'), published);

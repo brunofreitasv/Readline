@@ -55,8 +55,10 @@ export async function setBufferSettings(owner: Owner, update: {
   }) as DistributionSettings;
 }
 
-export function readPublicationEffects(client: Awaited<ReturnType<typeof createClient>>, articleId: string) {
-  return client.rpc('owner_publication_effects', { p_article_id: articleId, p_runtime_mode: readBufferConfig()?.mode ?? null });
+export function readPublicationEffects(owner: Owner, articleId: string) {
+  return createAdminClient().rpc('owner_publication_effects', {
+    p_owner_id: owner.id, p_article_id: articleId, p_runtime_mode: readBufferConfig()?.mode ?? null,
+  });
 }
 
 const articleRetryEligibility = z.object({

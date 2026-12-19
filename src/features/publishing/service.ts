@@ -11,6 +11,7 @@ import { latestJob } from '@/features/jobs/queue';
 import { jobStatusLabels, type JobStatus } from '@/features/jobs/types';
 import type { Owner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
+import { createAdminClient } from '@/lib/supabase/admin';
 import { renderMarkdown } from '@/lib/markdown';
 import { readPublicationEffects } from '@/features/distribution/repository';
 import { readBufferConfig } from '@/features/distribution/config';
@@ -95,7 +96,7 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   if (!requirements.success || !requirements.data.ids.every(id => visibleIds.has(id))) {
     throw new PublicationError('PUBLICATION_FAILED');
   }
-  const { data: distribution, error: effectsError } = await readPublicationEffects(supabase, revision.article_id);
+  const { data: distribution, error: effectsError } = await readPublicationEffects(owner, revision.article_id);
   if (effectsError) raise(effectsError);
   const effects = publicationEffectsSchema.safeParse(distribution);
   if (!effects.success) throw new PublicationError('PUBLICATION_FAILED');
@@ -220,7 +221,8 @@ async function releasePublication(
   const releaseStart = performance.now();
   const validationDuration = releaseStart - started;
   try {
-    const { data, error } = await supabase.rpc('approve_and_publish_review_v5', {
+    const { data, error } = await createAdminClient().rpc('approve_and_publish_review_v5', {
+      p_owner_id: owner.id,
       p_revision_id: revisionId,
       p_expected_hash: expectedHash,
       p_acknowledged_finding_ids: ids,

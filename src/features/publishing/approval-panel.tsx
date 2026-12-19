@@ -27,8 +27,27 @@ export function PublicationConsequences({ channels }: Pick<PublicationEffects, '
   </div>;
 }
 
-export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, dirty = false, conflict = false, onPublicationChange, onFindingsChange }: {
-  preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; dirty?: boolean; conflict?: boolean;
+export type ConfirmedPublication = Pick<PublicationPreview, 'id' | 'articleId' | 'locale' | 'slug' | 'lifecycleToken'>;
+
+function articlePath(locale: PublicationPreview['locale']) {
+  return '/' + locale + '/' + (locale === 'pt' ? 'artigos' : 'articles');
+}
+
+export function ConfirmedPublicationStatus({ publication }: { publication: ConfirmedPublication }) {
+  const labels = copy[useInterfaceLocale()];
+  return <section className="studio-panel" aria-labelledby="publication-status-title">
+    <h2 id="publication-status-title">{labels.publication}</h2>
+    <p role="status">{labels.published}</p>
+    <a className="studio-button" href={articlePath(publication.locale) + '/' + publication.slug}>{labels.viewArticle}</a>
+    <ArticleDistributionPanel articleId={publication.articleId} published />
+  </section>;
+}
+
+export function ApprovalPanel({ preview, justPublished = false, publishDisabled = false, reviewActive = false, dirty = false,
+  conflict = false, onPublicationConfirmed, onPublicationChange, onFindingsChange }: {
+  preview: PublicationPreview; justPublished?: boolean; publishDisabled?: boolean; reviewActive?: boolean;
+  dirty?: boolean; conflict?: boolean;
+  onPublicationConfirmed: (publication: ConfirmedPublication | null) => void;
   onPublicationChange: () => void; onFindingsChange: () => Promise<void>;
 }) {
   const labels = copy[useInterfaceLocale()];
@@ -39,8 +58,6 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
   const findings = preview.findings.filter(finding => required.ids.includes(finding.id));
   const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
-  const [confirmed, setConfirmed] = useState<{ revisionId: string; lifecycleToken: string } | null>(null);
-  const justPublished = confirmed?.revisionId === preview.id && confirmed.lifecycleToken === preview.lifecycleToken;
   const publishedRevision = justPublished ? preview.id : preview.publishedRevisionId;
   const publishedSlug = justPublished ? preview.slug : preview.publishedSlug;
   const changing = publishedRevision !== preview.id;
@@ -61,7 +78,8 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
         acknowledgedFindingIds: required.ids.filter(id => ack.ids.has(id)), acknowledgedGap: ack.gap,
         requirementsToken: required.token, effectsToken: preview.effects.token });
       if (result.ok) {
-        setConfirmed({ revisionId: preview.id, lifecycleToken: preview.lifecycleToken });
+        const { id, articleId, locale, slug, lifecycleToken } = preview;
+        onPublicationConfirmed({ id, articleId, locale, slug, lifecycleToken });
         setMessage('published');
         await onFindingsChange();
         onPublicationChange();
@@ -94,7 +112,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
       const result = await unpublishAction({ articleId: preview.articleId, locale: preview.locale });
       setMessage(result.ok ? 'withdrawn' : 'withdrawFailed');
       if (result.ok) {
-        setConfirmed(null);
+        onPublicationConfirmed(null);
         await onFindingsChange();
         onPublicationChange();
       }
@@ -105,13 +123,13 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
     }
   }
 
-  const articlePath = `/${preview.locale}/${preview.locale === 'pt' ? 'artigos' : 'articles'}`;
+  const basePath = articlePath(preview.locale);
   return (
     <section className="studio-panel" aria-labelledby="publication-preview-title">
       <h2 id="publication-preview-title">{labels.publication}</h2>
       <details className="studio-inset studio-publication-preview">
         <summary>{labels.preview}</summary>
-        <p className="studio-meta">{labels.language} {preview.locale.toUpperCase()} · URL: {articlePath}/{preview.slug}</p>
+        <p className="studio-meta">{labels.language} {preview.locale.toUpperCase()} · URL: {basePath}/{preview.slug}</p>
         <h3 lang={preview.locale}>{preview.title}</h3>
         <p>Tags: {preview.tags.length ? preview.tags.join(', ') : labels.noTags}</p>
         <article className="markdown studio-article-preview" lang={preview.locale} dangerouslySetInnerHTML={{ __html: preview.renderedBody }} />
@@ -151,7 +169,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
           onClick={() => void publish()}>
           {operation === 'publish' ? labels.publishing : publishLabel}
         </button>}
-        {publishedRevision && publishedSlug && <a className="studio-button" href={`${articlePath}/${publishedSlug}`}>{labels.viewArticle}</a>}
+        {publishedRevision && publishedSlug && <a className="studio-button" href={`${basePath}/${publishedSlug}`}>{labels.viewArticle}</a>}
         {hasLive && <button className="studio-button studio-button--danger" type="button" disabled={operation !== null || publishDisabled}
           onClick={() => void withdraw()}>{labels.withdraw}</button>}
       </div>

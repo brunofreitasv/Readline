@@ -6,7 +6,7 @@ import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './review-copy';
 import type { Revision } from '@/features/articles/types';
-import { ApprovalPanel } from '@/features/publishing/approval-panel';
+import { ApprovalPanel, ConfirmedPublicationStatus, type ConfirmedPublication } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
 import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
@@ -48,6 +48,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
   const [refreshing, setRefreshing] = useState(false);
+  const [confirmed, setConfirmed] = useState<ConfirmedPublication | null>(null);
   const state = typeof snapshot === 'object' ? snapshot.state : null;
   const publication = typeof snapshot === 'object' ? snapshot.publication : null;
   const [message, setMessage] = useState<Exclude<keyof typeof labels, 'reviewedVersion'> | ''>('');
@@ -78,7 +79,10 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     }
     previousKey.current = nextKey;
     setSnapshot(details ? { state: details, publication: ready ? candidate : null } : 'error');
-    if (ready) onPublicationVersion?.(candidate.publishedRevisionId);
+    if (ready) {
+      setConfirmed(current => current?.lifecycleToken === candidate.lifecycleToken ? current : null);
+      onPublicationVersion?.(candidate.publishedRevisionId);
+    }
     setRefreshing(false);
   }, [revision.id, revision.hash, onPublicationVersion]);
 
@@ -92,6 +96,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     return () => window.clearInterval(timer);
   }, [active, refresh]);
 
+  function confirmPublication(result: ConfirmedPublication | null) {
+    setConfirmed(result);
+    onPublicationVersion?.(result?.id ?? null);
+  }
+
+  const currentConfirmation = confirmed?.articleId === revision.articleId ? confirmed : null;
   const continuity = state?.continuity ?? [];
   const current = withoutSupersededFindings(
     state?.findings.filter(finding => isCurrentReviewFinding(finding, state.results)) ?? [], continuity);
@@ -337,7 +347,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       </details>}
     </section>
     {publication && <div hidden={step !== 'publish'}><ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
-      reviewActive={active} dirty={dirty} conflict={conflict} onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
+      justPublished={currentConfirmation?.id === publication.id && currentConfirmation.lifecycleToken === publication.lifecycleToken}
+      reviewActive={active} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
+      onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
+    {!publication && currentConfirmation && <div hidden={step !== 'publish'}>
+      <ConfirmedPublicationStatus publication={currentConfirmation} />
+    </div>}
     {snapshot === 'loading' && <p className="studio-meta" role="status" hidden={step !== 'publish'}>{labels.loadingPublication}</p>}
     {snapshot !== 'loading' && !publication && <div className="studio-feedback" hidden={step !== 'publish'}><p role="status">{labels.syncFailed}</p>
       <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>

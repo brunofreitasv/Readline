@@ -118,7 +118,8 @@ test('failed review links directly to the single article diagnostics panel', asy
 });
 
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
-  const setDistribution = async (mode: 'distribution-draft' | 'distribution-rejected') => {
+  test.setTimeout(90_000);
+  const setFixture = async (mode: 'distribution-draft' | 'distribution-live' | 'distribution-rejected' | 'effects-read-failed' | null) => {
     expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } })).ok()).toBe(true);
   };
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
@@ -163,7 +164,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(editor).toHaveValue('Primeira edição.  A informação não tem fonte suficiente.');
 
-  await setDistribution('distribution-draft');
+  await setFixture('distribution-draft');
   await page.reload();
 
   // A second client changes the review token while the first has no review.
@@ -196,11 +197,28 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(publish).toBeDisabled();
   await gap.check();
   await expect(publish).toBeEnabled();
-  await publish.click();
-  await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();
   const publicLink = page.getByRole('link', { name: 'Ver artigo' });
-  await expect(publicLink).toHaveAttribute('href', '/pt/artigos/fixture-private');
-  await setDistribution('distribution-rejected');
+  await setFixture('distribution-live');
+  await publish.click();
+  await expect(page.getByText(/A distribuição mudou/)).toBeVisible();
+  await expect(page.getByText('Somente blog', { exact: true })).toBeVisible();
+  await expect(publicLink).toHaveCount(0);
+  await setFixture('distribution-draft');
+  await page.reload();
+  await inheritedWarning.check();
+  await gap.check();
+
+  await setFixture('effects-read-failed');
+  try {
+    await publish.click();
+    await expect(page.getByText('Não foi possível sincronizar a revisão e a publicação.')).toBeVisible();
+    await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();
+    await expect(publicLink).toHaveAttribute('href', '/pt/artigos/fixture-private');
+    await expect(publish).toHaveCount(0);
+  } finally {
+    await setFixture(null);
+  }
+  await setFixture('distribution-rejected');
   await page.reload();
   await expect(page.getByText('Falha na distribuição', { exact: true })).toBeVisible();
   await expect(publicLink).toBeVisible();

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ArticleEditor } from '@/features/articles/editor';
 import { InterfaceLocaleProvider } from '@/features/interface-language/provider';
-import { ApprovalPanel } from '@/features/publishing/approval-panel';
+import { ApprovalPanel, ConfirmedPublicationStatus } from '@/features/publishing/approval-panel';
 import type { Revision } from '@/features/articles/types';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({}) }));
@@ -12,7 +12,7 @@ vi.mock('@/features/ai/review-actions', () => ({}));
 vi.mock('@/features/distribution/actions', () => ({}));
 vi.mock('@/features/publishing/actions', () => ({}));
 
-const callbacks = { onPublicationChange: () => {}, onFindingsChange: async () => {} };
+const callbacks = { onPublicationConfirmed: () => {}, onPublicationChange: () => {}, onFindingsChange: async () => {} };
 
 const original: Revision = {
   id: 'original', articleId: 'article', locale: 'en', title: 'English original', body: 'Draft',
@@ -27,6 +27,15 @@ const noRequirements = {
 };
 
 describe('one editable original', () => {
+  it('keeps the confirmed public link and distribution status available without a preview', () => {
+    const html = renderToStaticMarkup(createElement(ConfirmedPublicationStatus, {
+      publication: { ...original, lifecycleToken: 'a'.repeat(64) },
+    }));
+    expect(html).toContain('Publicado no blog.');
+    expect(html).toContain('href="/en/articles/original"');
+    expect(html).toContain('Andamento da distribuição');
+    expect(html).not.toContain('>Publicar</button>');
+  });
   it('defaults to Portuguese and offers English only on creation', () => {
     const html = renderToStaticMarkup(createElement(ArticleEditor, {
       initial: { ...original, articleId: '', locale: 'pt', title: '', body: '', slug: '' }, current: null, history: [],
