@@ -160,7 +160,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(apply).toBeDisabled();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(editor).toHaveValue('Texto local ainda não salvo');
-  // Restore the old content explicitly and reload before its autosave.
+  // Restore the old content explicitly and reload before its draft autosave.
   await editor.fill(before);
   await page.reload();
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();

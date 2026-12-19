@@ -15,7 +15,6 @@ type Props = {
   workingToken?: string | null; recoveredConflict?: boolean;
 };
 const AUTOSAVE_IDLE_MS = 3000;
-const CHECKPOINT_INTERVAL_MS = 300000;
 const MAX_UNSAVED_MS = 15000;
 
 function HistoryRevisionContent({ revision, archived }: { revision: Revision; archived: boolean }) {
@@ -92,7 +91,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const [applyingReview, setApplyingReview] = useState(false);
   const [draftToken, setDraftToken] = useState(workingToken);
   const [needsReconciliation, setNeedsReconciliation] = useState(recoveredConflict);
-  const checkpointWindowStarted = useRef<number | null>(null);
   const unsavedSince = useRef<number | null>(null);
   const newArticleId = useRef<string | null>(null);
   const saving = useRef(false);
@@ -128,7 +126,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       setDraft((value) => ({ ...value, articleId, slug: result.revision && version === editVersion.current ? result.revision.slug : value.slug }));
       dirty.current = version !== editVersion.current;
       unsavedSince.current = dirty.current ? Date.now() : null;
-      if (checkpoint || result.token === null) checkpointWindowStarted.current = dirty.current ? Date.now() : null;
       setHasUnsavedChanges(dirty.current);
       failedVersion.current = null;
       setStatus(dirty.current ? 'unsaved' : result.token ? 'draftSaved' : 'saved');
@@ -152,14 +149,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     const timer = window.setTimeout(() => void save(false), delay);
     return () => window.clearTimeout(timer);
   }, [busy, hasUnsavedChanges, needsReconciliation, save]);
-
-  useEffect(() => {
-    if (!needsCheckpoint || busy || applyingReview || !validCheckpoint || needsReconciliation ||
-      conflicting.current || failedVersion.current === editVersion.current) return;
-    const since = (checkpointWindowStarted.current ??= Date.now());
-    const timer = window.setTimeout(() => void save(true), Math.max(0, CHECKPOINT_INTERVAL_MS - (Date.now() - since)));
-    return () => window.clearTimeout(timer);
-  }, [applyingReview, busy, needsCheckpoint, needsReconciliation, save, validCheckpoint]);
 
   useEffect(() => {
     const flush = () => {
@@ -232,7 +221,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       return;
     }
     setHead(revision);
-    checkpointWindowStarted.current = null;
     setDraft((current) => ({ ...current, body: revision.body }));
     setHistory((items) => [revision, ...items]);
     setStatus('reviewApplied');

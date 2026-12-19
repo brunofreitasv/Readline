@@ -32,14 +32,14 @@ test('short pauses recover a private draft without filling revision history', as
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(markdown).toHaveValue('Segunda alteração');
 
-  // A long idle period before starting the next edit does not cause an immediate checkpoint.
+  // Autosave stays in the private draft after long idle periods; only an explicit save creates a version.
   await page.clock.install();
   await page.clock.fastForward(600_000);
   await markdown.fill('Terceira alteração');
   await page.clock.fastForward(3100);
   await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
   await expect(history.locator('.studio-history > li')).toHaveCount(1);
-  await page.clock.fastForward(300_000);
-  await expect(page.getByText('Salvo', { exact: true })).toBeVisible();
-  await expect(history.locator('.studio-history > li')).toHaveCount(2);
+  await page.clock.fastForward(600_000);
+  await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
+  await expect(history.locator('.studio-history > li')).toHaveCount(1);
 });
