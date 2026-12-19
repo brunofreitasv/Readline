@@ -267,19 +267,20 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   };
   await setFixture('distribution-preview-failed');
   await page.goto('/studio/articles/' + articleId + '?step=publish');
-  await expect(page.getByText('Falha na distribuição', { exact: true })).toBeVisible();
+  const currentDestination = page.locator('.studio-distribution-list').first().locator('li');
+  await expect(currentDestination.getByText('Falha na distribuição', { exact: true })).toBeVisible();
   const eventCount = (await snapshot()).eventCount;
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: width < 500 ? 844 : 900 });
-    await expect(page.getByRole('button', { name: 'Editar prévia' })).toBeVisible();
+    await expect(currentDestination.getByRole('button', { name: 'Editar prévia' })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
-  await page.getByRole('button', { name: 'Editar prévia' }).click();
-  const hook = page.getByRole('textbox', { name: 'Abertura' });
-  const summary = page.getByRole('textbox', { name: 'Resumo' });
+  await currentDestination.getByRole('button', { name: 'Editar prévia' }).click();
+  const hook = currentDestination.getByRole('textbox', { name: 'Abertura' });
+  const summary = currentDestination.getByRole('textbox', { name: 'Resumo' });
   await hook.fill('Uma abertura com onze palavras para reprovar esta cópia sintética de teste agora');
-  await expect(page.getByText('A abertura deve ter no máximo dez palavras.')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Salvar prévia' })).toBeDisabled();
+  await expect(currentDestination.getByText('A abertura deve ter no máximo dez palavras.')).toBeVisible();
+  await expect(currentDestination.getByRole('button', { name: 'Salvar prévia' })).toBeDisabled();
   expect((await snapshot()).destinations.find(destination => destination.channel_id === 'fixture-x')).toMatchObject({
     status: 'error', error_code: 'INVALID_PREVIEW', preview_version: 0, preview_hash: null, approved_at: null,
     armed_at: null, provider_post_id: null,
@@ -288,22 +289,22 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.setViewportSize({ width: 390, height: 844 });
   await hook.fill('Abertura manual válida');
   await summary.fill('Resumo manual validado para a cópia exata deste canal.');
-  await page.getByRole('button', { name: 'Salvar prévia' }).click();
-  await expect(page.getByText('Prévia salva. Aprove esta versão para enviar ao Buffer.')).toBeVisible();
-  await expect(page.getByText('Abertura manual válida')).toBeVisible();
+  await currentDestination.getByRole('button', { name: 'Salvar prévia' }).click();
+  await expect(currentDestination.getByText('Prévia salva. Aprove esta versão para enviar ao Buffer.')).toBeVisible();
+  await expect(currentDestination.getByText('Abertura manual válida')).toBeVisible();
   let state = await snapshot();
   expect(state.eventCount).toBe(eventCount);
   expect(state.destinations).toHaveLength(1);
   expect(state.destinations[0]).toMatchObject({ status: 'awaiting_approval', error_code: null,
     preview_version: 1, approved_at: null, armed_at: null, provider_post_id: null });
-  const approveEditedPreview = page.getByRole('button', { name: 'Aprovar esta prévia' });
+  const approveEditedPreview = currentDestination.getByRole('button', { name: 'Aprovar esta prévia' });
   await expect(approveEditedPreview).toBeVisible();
   await approveEditedPreview.click();
-  await expect(page.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
+  await expect(currentDestination.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
   await page.reload();
-  await expect(page.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
+  await expect(currentDestination.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
   state = await snapshot();
   expect(state.eventCount).toBe(eventCount);
   expect(state.destinations).toHaveLength(1);
