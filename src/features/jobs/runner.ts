@@ -5,7 +5,7 @@ import { GeminiProvider, ReviewOutputError } from '@/features/ai/gemini';
 import { searchCommunity } from '@/features/ai/search';
 import { REVIEW_LIMITS, type ReviewStepResult, type Usage } from '@/features/ai/contracts';
 import { researchHints, reviewOptions } from '@/features/ai/review-source-hints';
-import { isPublicResearchQuery, type ReviewCheckpointV2 } from '@/features/ai/review';
+import { isPublicResearchQuery, parseFactualClaims, reviewEditPreview, type ReviewCheckpointV2 } from '@/features/ai/review';
 import { mapRevision } from '@/features/articles/repository';
 import type { Revision } from '@/features/articles/types';
 import { createAdminClient } from '@/lib/supabase/admin';
@@ -61,10 +61,12 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   // A pre-upgrade in-flight checkpoint restarts from its immutable source. Its
   // past reservations stay in the usage ledger; do not reinterpret old findings.
   const scope = job.reviewScope ?? 'full';
+  const claimOnly = scope === 'claim';
+  const factualOnly = scope === 'factual' || claimOnly;
   const checkpoint: ReviewCheckpointV2 = job.checkpoint.version === 2
     ? job.checkpoint as ReviewCheckpointV2
-    : { version: 2, nextPhase: scope === 'factual' ? 'claims' : 'editorial',
-      editorialStatus: scope === 'factual' ? 'not_started' : 'pending', factualStatus: scope === 'editorial' ? 'not_started' : 'pending',
+    : { version: 2, nextPhase: factualOnly ? 'claims' : 'editorial',
+      editorialStatus: factualOnly ? 'not_started' : 'pending', factualStatus: scope === 'editorial' ? 'not_started' : 'pending',
       claims: [], cursor: 0, calls: [] };
   const phase = checkpoint.nextPhase;
   const config = readAiConfig();
@@ -114,11 +116,16 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   if (!searchKey && phase !== 'editorial') return completeWithoutSearch();
   const revision = await boundary('review.load_revision', () => getJobRevision(job), 'REVISION_READ_FAILED');
   if (revision.body.length > REVIEW_LIMITS.characters) return reject('INPUT_TOO_LARGE');
+  const claimQuote = claimOnly && typeof job.payload?.claimQuote === 'string' ? job.payload.claimQuote : undefined;
+  if (claimOnly && (!job.reviewFindingId || !claimQuote || !reviewEditPreview(revision.body, {quote: claimQuote, suggestion: ''}).canApply)) {
+    return reject('INVALID_REVIEW_CHECKPOINT');
+  }
+  const extractionRevision = claimQuote ? { ...revision, body: claimQuote } : revision;
   const claim = phase === 'assessment' ? checkpoint.claims[checkpoint.cursor] : undefined;
   if (phase === 'done' || (phase === 'assessment' && !claim)) return reject('INVALID_REVIEW_CHECKPOINT');
 
   const reusable = new Set<string>();
-  if (phase === 'claims' && scope !== 'factual') {
+  if (phase === 'claims' && scope === 'full') {
     let data;
     try {
       data = await boundary('review.prior_claims', async () => {
@@ -144,7 +151,7 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     // A claim with no approved public query is reportable, but not verified.
     result = { findings: [claim], usage: { model: config.model, inputTokens: 0, outputTokens: 0, searchRequests: 0 } };
   } else {
-    const input = claim ? { claim: claim.quote } : { title: revision.title, language: revision.locale, body: revision.body,
+    const input = claim ? { claim: claim.quote } : { title: revision.title, language: revision.locale, body: extractionRevision.body,
       ...(phase === 'claims' && hints.length ? { authorSources: hints } : {}) };
     const estimated = estimateUsage(config, JSON.stringify(input) + (willSearch ? ' '.repeat(80_000) : ''), willSearch);
     let reservation: string;
@@ -159,7 +166,7 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     try {
       const provider = new GeminiProvider(config.apiKey, config.model);
       if (phase === 'editorial') result = await boundary('review.gemini', () => provider.extractEditorial(revision, AbortSignal.timeout(30_000)), 'PROVIDER_UNAVAILABLE');
-      else if (phase === 'claims') result = await boundary('review.gemini', () => provider.extractFactualClaims(revision, AbortSignal.timeout(30_000), hints), 'PROVIDER_UNAVAILABLE');
+      else if (phase === 'claims') result = await boundary('review.gemini', () => provider.extractFactualClaims(extractionRevision, AbortSignal.timeout(30_000), hints), 'PROVIDER_UNAVAILABLE');
       else if (claim && query && searchKey) {
         const sources = await boundary('review.tavily', () => searchCommunity(query, searchKey, AbortSignal.timeout(10_000), hint), 'SEARCH_FAILED');
         searchRequests = 1;
@@ -198,6 +205,10 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     checkpoint.nextPhase = scope === 'full' && searchKey ? 'claims' : 'done';
   } else if (phase === 'claims') {
     checkpoint.claims = result.findings.filter(finding => finding.phase === 'factual').filter(finding => !reusable.has(finding.quote));
+    if (claimQuote) {
+      checkpoint.claims = checkpoint.claims.filter(finding => finding.quote === claimQuote).slice(0, 1);
+      if (!checkpoint.claims.length) checkpoint.claims = parseFactualClaims(claimQuote, [{ quote: claimQuote, searchTopic: null }], revision.locale);
+    }
     checkpoint.cursor = 0;
     checkpoint.nextPhase = checkpoint.claims.length ? 'assessment' : 'done';
     checkpoint.factualStatus = checkpoint.claims.length ? 'pending' : 'completed';

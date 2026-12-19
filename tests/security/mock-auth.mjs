@@ -228,11 +228,12 @@ export async function startMockAuth({
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
-          const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb, role, method, url,
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
+          const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb,
+            token === 'local-test-fixture-admin-key' && path.endsWith('/cache_review_visible_text') ? 'service' : role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {
-            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|review_continuity)$/.test(path) ? 'write' : 'read');
+            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|review_continuity|review_attempts|applied_review_edits|review_coverage|review_coverage_input)$/.test(path) ? 'write' : 'read');
             return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
           }
         } catch (error) {

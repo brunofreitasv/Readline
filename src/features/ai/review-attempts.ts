@@ -3,7 +3,7 @@ import type { ReviewPhaseStatus } from './contracts';
 import { checkpointPhaseStatus } from './review';
 
 export type ReviewPhase = 'editorial' | 'factual';
-export type ReviewScope = 'full' | ReviewPhase;
+export type ReviewScope = 'full' | ReviewPhase | 'claim';
 export type PhaseRef = { jobId: string; status: ReviewPhaseStatus | 'queued' | 'running'; generation: number };
 export type PhaseRefs = Record<ReviewPhase, PhaseRef | null>;
 export type PhaseResults = Record<ReviewPhase | 'legacy', string | null>;

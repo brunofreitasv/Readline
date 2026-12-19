@@ -75,9 +75,9 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
         [article.id, failed ? 'failed' : 'succeeded', failed ? 'REVISION_READ_FAILED' : null]);
       },
       async query(role, sql, params = []) {
-        if (!['owner', 'other', 'anonymous'].includes(role)) throw new Error('Invalid editorial fixture role');
+        if (!['owner', 'other', 'anonymous', 'service'].includes(role)) throw new Error('Invalid editorial fixture role');
         return db.transaction(async (tx) => {
-          await tx.exec(role === 'anonymous' ? 'set local role anon' : 'set local role authenticated');
+          await tx.exec(role === 'service' ? 'set local role service_role' : role === 'anonymous' ? 'set local role anon' : 'set local role authenticated');
           await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [
             role === 'owner' ? ownerId : role === 'other' ? otherId : '',
           ]);
@@ -165,6 +165,13 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     cancel_job: ['select public.cancel_job($1) as value',['job_id']],
     apply_editorial_suggestions: ['select public.apply_editorial_suggestions($1,$2,$3,$4,$5) as value',
       ['revision_id','expected_hash','finding_ids','new_body','new_hash']],
+    apply_review_suggestions: ['select public.apply_review_suggestions($1,$2,$3,$4,$5) as value',
+      ['revision_id','expected_hash','finding_ids','new_body','new_hash']],
+    recheck_review_claim: ['select public.recheck_review_claim($1,$2) as value',['revision_id','finding_id']],
+    owner_applied_review_edits: ['select public.owner_applied_review_edits($1) as value',['revision_id']],
+    owner_review_coverage_input: ['select public.owner_review_coverage_input($1) as value',['revision_id']],
+    owner_review_coverage: ['select public.owner_review_coverage($1) as value',['revision_id']],
+    cache_review_visible_text: ['select public.cache_review_visible_text($1) as value',['snapshots']],
     owner_review_attempts: ['select public.owner_review_attempts($1) as value',['revision_id']],
     retry_review_phase: ['select public.retry_review_phase($1,$2,$3) as value',['revision_id','phase','expected_generation']],
     owner_review_continuity: ['select public.owner_review_continuity($1) as value',['revision_id']],
@@ -181,6 +188,6 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
   const contract = contracts[path.split('/').at(-1)];
   if (!contract) return undefined;
   const [sql, keys] = contract;
-  const [row] = await db.query(role, sql, keys.map(key => args['p_' + key] ?? null));
+  const [row] = await db.query(role, sql, keys.map(key => key === 'snapshots' ? JSON.stringify(args.p_snapshots) : args['p_' + key] ?? null));
   return row.value ?? null;
 }

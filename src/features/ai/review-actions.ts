@@ -8,7 +8,7 @@ import { createClient } from '@/lib/supabase/server';
 import { readAiConfig, readReviewSearchKey } from './budget';
 import { REVIEW_LIMITS, type EditorialCategory, type FactualOutcome, type Finding } from './contracts';
 import { reviewOptions } from './review-source-hints';
-import type { PriorFinding } from './review-continuity';
+import type { AppliedReviewEdit, PriorFinding } from './review-continuity';
 import { applyEditorialEdits } from './review';
 import { resolveReviewAttempts, type PhaseRef, type ReviewPhase } from './review-attempts';
 
@@ -34,12 +34,13 @@ export async function loadReviewAction(revisionId: string) {
   if (sources.length > 1) history.or('job_id.is.null,job_id.not.in.(' + sources.join(',') + ')');
   else if (sources.length === 1) history.or('job_id.is.null,job_id.neq.' + sources[0]);
   // Separate the current sources from the capped history query.
-  const [current, previous, continuity] = await Promise.all([
+  const [current, previous, continuity, provenance] = await Promise.all([
     Promise.all(sources.map(id => selectFindings().eq('job_id', id).order('created_at').order('id'))),
     history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
     client.rpc('owner_review_continuity', { p_revision_id: revisionId }),
+    client.rpc('owner_applied_review_edits', { p_revision_id: revisionId }),
   ]);
-  if (current.some(result => result.error) || previous.error || continuity.error || !Array.isArray(continuity.data)) {
+  if (current.some(result => result.error) || previous.error || continuity.error || provenance.error || !Array.isArray(continuity.data)) {
     throw new Error('REVIEW_READ_FAILED');
   }
   const calls = Array.isArray(job?.checkpoint?.calls) ? job.checkpoint.calls : [];
@@ -58,6 +59,7 @@ export async function loadReviewAction(revisionId: string) {
     enabled,
     searchEnabled,
     continuity: continuity.data as PriorFinding[],
+    appliedEdits: (provenance.data ?? []) as AppliedReviewEdit[],
     active: job?.status === 'queued' || job?.status === 'running',
     editorialStatus: phaseDisplayStatus(attempts.phases.editorial?.status, true),
     factualStatus: phaseDisplayStatus(attempts.phases.factual?.status, searchEnabled),
@@ -126,9 +128,9 @@ export async function applyReviewSuggestionsAction(input: z.input<typeof applySe
   if (revision.hash !== expectedHash) return { ok: false as const, code: 'STALE' };
 
   const { data: findings, error: findingsError } = await client.from('review_findings')
-    .select('id,quote,suggestion,phase,decision').eq('revision_id', revisionId).in('id', findingIds);
+    .select('id,quote,suggestion,phase,outcome,decision').eq('revision_id', revisionId).in('id', findingIds);
   if (findingsError || findings?.length !== findingIds.length) return { ok: false as const, code: 'INVALID_SELECTION' };
-  const edits = findings.flatMap(row => row.phase === 'editorial' && row.decision === null && typeof row.suggestion === 'string'
+  const edits = findings.flatMap(row => (row.phase === 'editorial' || (row.phase === 'factual' && (row.outcome === 'challenged' || row.outcome === 'mixed'))) && row.decision === null && typeof row.suggestion === 'string'
     ? [{ quote: String(row.quote), suggestion: row.suggestion }] : []);
   if (edits.length !== findingIds.length) return { ok: false as const, code: 'INVALID_SELECTION' };
   let body: string;
@@ -139,7 +141,7 @@ export async function applyReviewSuggestionsAction(input: z.input<typeof applySe
   }
 
   const hash = revisionHash({ ...revision, body });
-  const { data: nextId, error } = await client.rpc('apply_editorial_suggestions', {
+  const { data: nextId, error } = await client.rpc(findings.some(row => row.phase === 'factual') ? 'apply_review_suggestions' : 'apply_editorial_suggestions', {
     p_revision_id: revisionId, p_expected_hash: expectedHash, p_finding_ids: findingIds, p_new_body: body, p_new_hash: hash,
   });
   if (error || typeof nextId !== 'string') return { ok: false as const,
@@ -149,4 +151,16 @@ export async function applyReviewSuggestionsAction(input: z.input<typeof applySe
   const { data: saved } = await client.from('article_revisions').select('*').eq('id', nextId).single();
   if (!saved) return { ok: false as const, code: 'REVISION_RELOAD_FAILED' };
   return { ok: true as const, revision: mapRevision(saved) };
+}
+
+export async function recheckClaimAction(revisionId: string, findingId: string): Promise<string> {
+  await requireOwner();
+  if (!z.uuid().safeParse(revisionId).success || !z.uuid().safeParse(findingId).success) throw new Error('INVALID_SELECTION');
+  if (!readReviewSearchKey(readAiConfig())) throw new Error('REVIEW_SEARCH_DISABLED');
+  const client = await createClient();
+  const { data, error } = await client.rpc('recheck_review_claim', {
+    p_revision_id: revisionId, p_finding_id: findingId,
+  });
+  if (error || typeof data !== 'string') throw new Error(error?.message ?? 'QUEUE_FAILED');
+  return data;
 }

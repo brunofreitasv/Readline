@@ -227,3 +227,11 @@ export function checkpointPhaseStatus(
       return 'not_started';
   }
 }
+
+export function reviewEditPreview(body: string, edit: EditorialEdit) {
+  try {
+    return { canApply: true as const, body: applyEditorialEdits(body, [edit]) };
+  } catch {
+    return { canApply: false as const };
+  }
+}

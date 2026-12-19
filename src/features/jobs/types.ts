@@ -18,6 +18,7 @@ type JobFields = {
   ownerId: string;
   status: JobStatus;
   reviewScope?: ReviewScope;
+  reviewFindingId?: string;
   reviewGeneration?: number;
   payload: Record<string, unknown>;
   checkpoint: Record<string, unknown>;

@@ -9,8 +9,8 @@ import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
-import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction } from './review-actions';
-import { applyEditorialEdits, safeEvidenceUrl } from './review';
+import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
+import { applyEditorialEdits, reviewEditPreview, safeEvidenceUrl } from './review';
 import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
@@ -19,6 +19,7 @@ type Props = {
   revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
   onApplyingChange: (applying: boolean) => void;
   onPublicationChange: () => void;
+  revisionNumber?: (id: string) => number | null;
   onPublicationVersion?: (revisionId: string | null) => void;
   step?: EditorStep;
   dirty?: boolean; conflict?: boolean;
@@ -27,7 +28,7 @@ type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
 type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
 
-function EvidenceList({ finding }: { finding: Finding }) {
+function EvidenceList({ finding }: { finding: Pick<Finding, 'evidence'> }) {
   const interfaceLocale = useInterfaceLocale();
   const labels = copy[interfaceLocale];
   return finding.evidence.length > 0 && <ul className="studio-sources">{finding.evidence.map((source) => {
@@ -41,14 +42,14 @@ function EvidenceList({ finding }: { finding: Finding }) {
   })}</ul>;
 }
 
-export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, step = 'review', dirty = false, conflict = false }: Props) {
+export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false }: Props) {
   const locale = useInterfaceLocale();
   const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const state = typeof snapshot === 'object' ? snapshot.state : null;
   const publication = typeof snapshot === 'object' ? snapshot.publication : null;
-  const [message, setMessage] = useState<keyof typeof labels | ''>('');
+  const [message, setMessage] = useState<Exclude<keyof typeof labels, 'reviewedVersion'> | ''>('');
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDiff, setShowDiff] = useState(false);
@@ -93,10 +94,13 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const current = state?.findings.filter(finding => isCurrentReviewFinding(finding, state.results)) ?? [];
   const editorial = current.filter(({ phase }) => phase === 'editorial');
   const factual = current.filter(({ phase }) => phase === 'factual');
-  const prior = state?.continuity ?? [];
+  const scoped = state?.continuity.filter(finding => finding.claimScoped && finding.sourceRevisionId === revision.id) ?? [];
+  const prior = state?.continuity.filter(finding => !scoped.includes(finding)) ?? [];
+  const applied = state?.appliedEdits ?? [];
+  const appliedSourceVersion = applied[0] ? revisionNumber?.(applied[0].sourceRevisionId) : null;
   const legacy = current.filter(({ phase }) => phase === null);
   const historical = state?.findings.filter(finding => !isCurrentReviewFinding(finding, state.results)) ?? [];
-  const edits = editorial.filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
+  const edits = [...editorial, ...factual, ...scoped].filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
     .sort((a, b) => revision.body.indexOf(a.quote) - revision.body.indexOf(b.quote));
   let invalidPreview = false;
   if (showDiff && edits.length) {
@@ -148,17 +152,33 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     } catch { setMessage('copyFailed'); }
   }
 
-  function correction(finding: Finding) {
+  function correction(finding: Finding, currentResult: boolean) {
     const text = finding.suggestion;
     if (!text || !finding.evidence.length || (finding.outcome !== 'challenged' && finding.outcome !== 'mixed')) return null;
     return <div className="studio-inset">
-      <p>{labels.correction}</p><blockquote lang={revision.locale}>{text}</blockquote>
+      <p>{labels.correction}</p>
+      <p>{labels.before}</p><blockquote lang={revision.locale}>{finding.quote}</blockquote>
+      <p>{labels.after}</p><blockquote lang={revision.locale}>{text}</blockquote>
+      {currentResult && finding.decision === null && reviewEditPreview(revision.body, { quote: finding.quote, suggestion: text }).canApply
+        ? <label className="studio-check">
+          <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active || refreshing || dirty || conflict}
+            onChange={event => {
+              const checked = event.target.checked;
+              setSelected(ids => {
+                const next = new Set(ids);
+                if (checked) next.add(finding.id); else next.delete(finding.id);
+                return next;
+              });
+              setShowDiff(false);
+            }} />
+          <span>{labels.selectCorrection}</span>
+        </label> : <p>{labels.manualCorrection}</p>}
       <button type="button" className="studio-button" onClick={() => void copyCorrection(text)}>{labels.copyCorrection}</button>
     </div>;
   }
 
   async function apply() {
-    if (editorBusy || busy || active || refreshing || invalidPreview || !showDiff || !edits.length) return;
+    if (editorBusy || busy || active || refreshing || dirty || conflict || invalidPreview || !showDiff || !edits.length) return;
     onApplyingChange(true);
     try {
       await perform(async () => {
@@ -175,6 +195,26 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     <section className="studio-panel" aria-labelledby="review-heading" hidden={step !== 'review'}>
       <h2 id="review-heading" tabIndex={-1}>{labels.heading}</h2>
       <p className="studio-meta">{labels.intro}</p>
+      {applied.length > 0 && <div className="studio-inset">
+        <h3>{appliedSourceVersion ? labels.reviewedVersion(appliedSourceVersion) : labels.reviewedPrevious}</h3>
+        <p>{labels.appliedNotice}</p>
+        <ol className="studio-findings">{applied.map(edit => <li key={edit.id}>
+          <p>{labels.before}</p><blockquote lang={revision.locale}>{edit.quote}</blockquote>
+          <p>{labels.after}</p><blockquote lang={revision.locale}>{edit.suggestion || labels.removed}</blockquote>
+          <EvidenceList finding={edit} />
+          {edit.phase === 'factual' && <>
+            {edit.recheckStatus && edit.recheckStatus !== 'not_started' && <p className="studio-meta">
+              {labels.claimOnly} · {labels[edit.recheckStatus]}
+            </p>}
+            {edit.canRecheck && <button type="button" className="studio-button"
+              disabled={busy || active || editorBusy || refreshing || dirty || conflict || !state?.searchEnabled}
+              onClick={() => void perform(async () => { await recheckClaimAction(revision.id, edit.id); })}>
+              {labels.recheckClaim}
+            </button>}
+            {!edit.canRecheck && <p>{labels.manualCorrection}</p>}
+          </>}
+        </li>)}</ol>
+      </div>}
       {state?.searchEnabled && <details className="studio-inset">
         <summary>{labels.factualOptions}</summary>
         <p className="studio-meta">{labels.sourceHelp}</p>
@@ -239,18 +279,6 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
                 }} /> <span>{labels.select} <span lang={revision.locale}>{finding.quote}</span></span>
             </label>}
         </li>)}</ol>}
-        {edits.length > 0 && <button type="button" className="studio-button" disabled={editorBusy || busy || active || refreshing}
-          aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>{labels.previewChanges} ({edits.length})</button>}
-        {showDiff && edits.length > 0 && <div className="studio-inset studio-review-diff" id="review-diff">
-          <h4>{labels.previewSelection}</h4>
-          {invalidPreview ? <p role="status">{labels.invalidSelection}</p>
-            : <><ol className="studio-findings">{edits.map(edit => <li key={edit.id}>
-              <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{edit.quote}</del></pre>
-              <p>{labels.after}</p><pre className="studio-plain-preview">{edit.suggestion === '' ? labels.removed : <ins lang={revision.locale}>{edit.suggestion}</ins>}</pre>
-            </li>)}</ol>
-            <button className="studio-button studio-button--primary" type="button" disabled={editorBusy || busy || active || refreshing}
-              onClick={() => void apply()}>{labels.apply}</button></>}
-        </div>}
       </div>
 
       <div className="studio-stack studio-panel-divider">
@@ -261,12 +289,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           : labels.limitedCoverage}</p>
         {state?.observedSearch && <p className="studio-meta">{labels.searchObserved}</p>}
         {retryButton('factual')}
-        {factual.length > 0 && <ol className="studio-findings">{factual.map(finding => <li key={finding.id}>
+        {factual.length + scoped.length > 0 && <ol className="studio-findings">{[...factual, ...scoped].map(finding => <li key={finding.id}>
           <p>{finding.outcome ? labels[finding.outcome] : labels.inconclusive}</p>
           <blockquote lang={revision.locale}>{finding.quote}</blockquote>
           <p lang={revision.locale}>{finding.explanation}</p>
           <EvidenceList finding={finding} />
-          {correction(finding)}
+          {correction(finding, true)}
         </li>)}</ol>}
         {prior.length > 0 && <details className="studio-inset" open={prior.some(f => f.outcome !== 'supported') || undefined}>
           <summary>{labels.priorResults} ({prior.length})</summary>
@@ -275,10 +303,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
             <p>{labels[finding.outcome]}{finding.contextChanged && ' · ' + labels.contextChanged}</p>
             <blockquote lang={revision.locale}>{finding.quote}</blockquote><p lang={revision.locale}>{finding.explanation}</p>
             <EvidenceList finding={finding} />
-            {!finding.contextChanged && correction(finding)}
+            {!finding.contextChanged && correction(finding, false)}
           </li>)}</ol>
         </details>}
       </div>
+      {edits.length > 0 && <button type="button" className="studio-button" disabled={editorBusy || busy || active || refreshing || dirty || conflict}
+        aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>{labels.previewChanges} ({edits.length})</button>}
+      {showDiff && edits.length > 0 && <div className="studio-inset studio-review-diff" id="review-diff">
+        <h4>{labels.previewSelection}</h4>
+        {invalidPreview ? <div role="status"><p>{labels.invalidSelection}</p><p>{labels.manualCorrection}</p></div>
+          : <><ol className="studio-findings">{edits.map(edit => <li key={edit.id}>
+            <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{edit.quote}</del></pre>
+            <p>{labels.after}</p><pre className="studio-plain-preview">{edit.suggestion === '' ? labels.removed : <ins lang={revision.locale}>{edit.suggestion}</ins>}</pre>
+          </li>)}</ol>
+          <button className="studio-button studio-button--primary" type="button" disabled={editorBusy || busy || active || refreshing || dirty || conflict}
+            onClick={() => void apply()}>{labels.apply}</button></>}
+      </div>}
       {legacy.length > 0 && <div className="studio-stack studio-panel-divider">
         <h3>{labels.legacy}</h3>
         <ul className="studio-findings">{legacy.map(finding => <li key={finding.id}>

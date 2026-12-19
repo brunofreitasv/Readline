@@ -237,6 +237,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     setDraft((current) => ({ ...current, body: revision.body }));
     setHistory((items) => [revision, ...items]);
     setStatus('reviewApplied');
+    navigate('review');
+    setOpenReview(true);
   }
 
   async function deleteDraft() {
@@ -321,6 +323,11 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         <h2>{labels.currentVersion}</h2>{head ? <pre className="studio-plain-preview" lang={head.locale}>{head.body}</pre> : <p>{labels.saved}</p>}</div>
     </details>}
     {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
+      revisionNumber={id => {
+        const revisions = history.filter(item => !isArchived(item));
+        const index = revisions.findIndex(item => item.id === id);
+        return index < 0 ? null : revisions.length - index;
+      }}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint}
       conflict={needsReconciliation || status === 'saveConflict'} onPublicationVersion={updatePublishedVersion} />}

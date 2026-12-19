@@ -15,6 +15,7 @@ type JobRow = {
   kind: JobKind;
   status: Job['status'];
   review_scope?: Job['reviewScope'];
+  review_finding_id?: string | null;
   review_generation?: number;
   payload: Job['payload'];
   checkpoint: Job['checkpoint'];
@@ -42,7 +43,8 @@ export function mapJob(row: JobRow): Job {
   }
   if (row.publication_event_id) throw new Error('INVALID_JOB_SUBJECT');
   return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null,
-    ...(row.kind === 'review' ? { reviewScope: row.review_scope ?? 'full', reviewGeneration: row.review_generation } : {}) };
+    ...(row.kind === 'review' ? { reviewScope: row.review_scope ?? 'full', reviewGeneration: row.review_generation,
+      ...(row.review_finding_id ? { reviewFindingId: row.review_finding_id } : {}) } : {}) };
 }
 
 async function ownerClient(owner: Owner) {

@@ -228,3 +228,20 @@ it('runs only factual extraction for a factual retry', async () => {
     status: 'succeeded', checkpoint: expect.objectContaining({ factualStatus: 'completed' }),
   }));
 });
+
+it('extracts only the linked correction during a claim recheck', async () => {
+  const correction = 'O Git foi criado em 2005.';
+  const current = { ...job, reviewScope: 'claim', reviewFindingId: 'origin', payload: { claimQuote: correction } };
+  vi.stubEnv('TAVILY_API_KEY', 'test');
+  m.claimJob.mockResolvedValue(current);
+  m.readRevision.mockResolvedValue({ data: { id: 'rev', title: 'Git', locale: 'pt', body: correction + ' Outra afirmação.' } });
+  const linked = { id: 'linked', quote: correction, phase: 'factual', outcome: 'insufficient' };
+  m.extractFactualClaims.mockResolvedValue({ findings: [{ ...linked, id: 'unrelated', quote: 'Outra afirmação.' }, linked], usage });
+  await runNext();
+  expect(m.extractFactualClaims).toHaveBeenCalledWith(expect.objectContaining({ body: correction }), expect.any(AbortSignal), []);
+  expect(m.finishJobStep).toHaveBeenCalledWith(current, expect.objectContaining({
+    status: 'queued', checkpoint: expect.objectContaining({ claims: [linked] }), findings: [],
+  }));
+  expect(m.extractEditorial).not.toHaveBeenCalled();
+  expect(m.priorClaims).not.toHaveBeenCalledWith('review_prior_claims', expect.anything());
+});
