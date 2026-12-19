@@ -182,6 +182,7 @@ try {
   assert.ok(afterFormatting.some(f => f.id === retained.find(f => f.claimScoped).id
     && f.claimScoped && f.outcome === 'challenged' && !f.contextChanged));
   assert.ok(afterFormatting.some(f => f.quote === 'First.' && f.outcome === 'mixed'));
+  assert.ok(!afterFormatting.some(f => f.id === correctable.id));
   const elsewhere = await save(formatted, 'Changed elsewhere. Updated second.', []);
   const otherEditAfterCheck = await gap(elsewhere);
   assert.equal(otherEditAfterCheck.gap, true);

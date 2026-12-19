@@ -378,7 +378,9 @@ returns table(finding jsonb, reuse_material boolean) language sql stable set sea
       and not exists (
         select 1 from scoped c join public.jobs cj on cj.id=c.job_id
         where c.id=f.id or (
-          public.review_claim_anchor_matches(c.revision_id,t.id,c.quote)
+          -- The persisted correction link preserves identity when formatting changes the raw quote.
+          (public.review_claim_anchor_matches(c.revision_id,t.id,c.quote)
+            or (cj.review_finding_id=f.id and public.review_same_visible(c.revision_id,t.id)))
           and ((c.outcome in ('supported','challenged','mixed') and c.evidence <> '[]'::jsonb) or f.outcome='insufficient')
           and (cj.review_finding_id=f.id or (
             c.quote=f.quote and public.review_claim_anchor_matches(old.id,t.id,f.quote)
