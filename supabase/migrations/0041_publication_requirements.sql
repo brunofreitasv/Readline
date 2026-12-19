@@ -13,13 +13,42 @@ declare
   v_coverage jsonb := public.review_coverage_state(p_revision.id);
   v_latest public.jobs%rowtype;
   v_ids uuid[];
+  v_failed_claims uuid[];
   v_gap boolean;
 begin
   select j.* into v_latest from public.jobs j where j.revision_id = p_revision.id
     and j.owner_id = p_owner and j.kind = 'review' order by j.review_generation desc limit 1;
-  v_gap := (v_coverage->>'gap')::boolean
-    or (v_latest.review_scope is not distinct from 'claim'
-      and public.review_phase_status(v_latest, 'factual') in ('failed', 'cancelled', 'unavailable'));
+  -- A linked claim is rechecked on the revision that accepted its correction.
+  -- Keep each failed attempt until that claim or a newer general check completes.
+  with scoped as (
+    select distinct on (j.review_finding_id) j.id, j.revision_id, j.review_generation,
+      r.created_at as revision_created_at,
+      j.status = 'succeeded' and public.review_phase_status(j, 'factual') = 'completed' as completed
+    from public.jobs j
+    join public.article_revisions r on r.id = j.revision_id
+    where j.owner_id = p_owner and j.kind = 'review' and j.review_scope = 'claim'
+      and j.status not in ('queued', 'running')
+      and r.article_id = p_revision.article_id and r.locale = p_revision.locale and r.source_revision_id is null
+      and (r.id = p_revision.id or public.review_same_visible(r.id, p_revision.id)
+        or public.review_claim_anchor_matches(r.id, p_revision.id, j.payload->>'claimQuote'))
+    order by j.review_finding_id, j.review_generation desc
+  ), general as (
+    select j.*, r.created_at as revision_created_at
+    from public.review_coverage_jobs(p_revision.id) coverage
+    join public.jobs j on j.id = coverage.general_id
+    join public.article_revisions r on r.id = j.revision_id
+    where public.review_phase_status(j, 'factual') = 'completed'
+  )
+  select coalesce(array_agg(scoped.id order by scoped.id), '{}') into v_failed_claims
+  from scoped
+  where not scoped.completed
+    and not exists (
+      select 1 from general where
+        (general.revision_id = scoped.revision_id and general.review_generation > scoped.review_generation)
+        or (general.revision_id <> scoped.revision_id and
+          (general.revision_id = p_revision.id or general.revision_created_at > scoped.revision_created_at))
+    );
+  v_gap := (v_coverage->>'gap')::boolean or cardinality(v_failed_claims) > 0;
 
   select coalesce(array_agg(expected.id order by expected.id), '{}') into v_ids from (
     select f.id from public.review_findings f
@@ -36,7 +65,7 @@ begin
 
   return jsonb_build_object('ids', v_ids, 'gap', v_gap,
     'token', encode(sha256(convert_to(jsonb_build_array(p_revision.id, p_revision.hash, p_lifecycle_token,
-      v_latest.id, v_latest.status, v_latest.review_generation, v_attempts, v_coverage, v_gap, v_ids)::text, 'UTF8')), 'hex'));
+      v_latest.id, v_latest.status, v_latest.review_generation, v_attempts, v_coverage, v_failed_claims, v_gap, v_ids)::text, 'UTF8')), 'hex'));
 end;
 $$;
 

@@ -238,13 +238,15 @@ try {
   await asOwner("select public.enqueue_job('review',$1,'{}') as result", [current]);
   const originalCheck = await claim();
   const secondCorrection = { ...correctable, id: randomUUID() };
-  await finish(originalCheck, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [secondCorrection]);
+  const firstCorrection = { ...correctable, id: randomUUID(), quote: 'First.', suggestion: 'Updated first.' };
+  const doubleCorrected = { ...draft, body: 'Updated first. Updated second.' };
+  await finish(originalCheck, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [firstCorrection, secondCorrection]);
   const correctedAgain = await asOwner('select public.apply_review_suggestions($1,$2,$3,$4,$5) as result',
-    [current, hash({ ...draft, body: 'First. **Second.**' }), [secondCorrection.id], draft.body, hash(draft)]);
+    [current, hash({ ...draft, body: 'First. **Second.**' }), [firstCorrection.id, secondCorrection.id], doubleCorrected.body, hash(doubleCorrected)]);
   await asOwner("select public.enqueue_job('review',$1,'{}') as result", [correctedAgain]);
   const general = await claim();
   const duplicate = { ...correctable, id: randomUUID(), quote: 'Updated second.', suggestion: null };
-  const other = { ...partialWarning, id: randomUUID(), quote: 'First.' };
+  const other = { ...partialWarning, id: randomUUID(), quote: 'Updated first.' };
   await finish(general, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [duplicate, other]);
   await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, secondCorrection.id]);
   const noEvidence = await claim();
@@ -266,6 +268,39 @@ try {
   const afterScoped = await requirements(correctedAgain);
   assert.ok(!afterScoped.ids.includes(duplicate.id));
   assert.ok(afterScoped.ids.includes(other.id));
+  assert.equal(afterScoped.gap, false);
+
+  await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, firstCorrection.id]);
+  const failedClaim = await claim();
+  await finish(failedClaim, 'failed', { ...checkpoint, factualStatus: 'failed', nextPhase: 'done' });
+  assert.equal((await requirements(correctedAgain)).gap, true);
+
+  const editorialOnlyRetry = await asOwner("select public.retry_review_phase($1,'editorial',1) as result", [correctedAgain]);
+  await asOwner('select public.cancel_job($1) as result', [editorialOnlyRetry]);
+  assert.equal((await requirements(correctedAgain)).gap, true);
+
+  await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, secondCorrection.id]);
+  const unrelatedClaim = await claim();
+  await finish(unrelatedClaim, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [
+    { ...duplicate, id: randomUUID(), outcome: 'supported', status: 'supported' },
+  ]);
+  assert.equal((await requirements(correctedAgain)).gap, true);
+
+  await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, firstCorrection.id]);
+  const retriedClaim = await claim();
+  await finish(retriedClaim, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [
+    { ...other, id: randomUUID(), outcome: 'supported', status: 'supported', evidence: duplicate.evidence },
+  ]);
+  assert.equal((await requirements(correctedAgain)).gap, false);
+
+  const lastAttempt = await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, firstCorrection.id]);
+  await asOwner('select public.cancel_job($1) as result', [lastAttempt]);
+  assert.equal((await requirements(correctedAgain)).gap, true);
+  await asOwner("select public.enqueue_job('review',$1,'{}') as result", [correctedAgain]);
+  const freshGeneral = await claim();
+  await finish(freshGeneral, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' });
+  assert.equal((await requirements(correctedAgain)).gap, false);
+
   const repeatedSource = 'Item context.\n\nWrong claim.\n\nItem context.\n\nSame **claim.**\n\nOther context.\n\nOther assertion.\n\nOther context.\n\nOther **assertion.**';
   const repeatedCheckBody = repeatedSource.replace('Wrong claim.', 'Same claim.');
   const shiftedBody = 'Item context.\n\nSame **claim.**\n\nItem context.\n\nSame claim.\n\nOther context.\n\nOther **assertion.**\n\nOther context.\n\nOther assertion.';
