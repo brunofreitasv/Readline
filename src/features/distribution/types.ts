@@ -55,7 +55,10 @@ export type DistributionDestination = SelectedChannel & {
   armedAt: string | null;
   providerStatus: BufferPostStatus | null;
   externalUrl: string | null;
+  dueAt: string | null;
+  sentAt: string | null;
   checkedAt: string | null;
+  canConsult: boolean;
   errorCode: BufferErrorCode | null;
 };
 
@@ -81,3 +84,5 @@ export type BufferSettingsView = {
   runtimeMode: DistributionMode | null;
   observedAt: number;
 };
+
+export type BufferConsultResult = 'updated' | 'unavailable' | 'limited' | 'failed';

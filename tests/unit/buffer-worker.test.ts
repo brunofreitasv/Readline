@@ -15,7 +15,7 @@ const destination: NonNullable<Awaited<ReturnType<BufferWorkerGateway['claimBuff
   channelId: 'channel', channelName: 'channel', service: 'twitter', generation: 2, mode: 'draft',
   requiresApproval: true, approvedAt: now.toISOString(), status: 'ready',
   previewHash: 'a'.repeat(64), previewText: 'Exact approved copy\nhttps://blog.example/pt/artigos/verificacao',
-  armedAt: null, checkedAt: null, providerPostId: null, providerStatus: null, externalUrl: null, errorCode: null,
+  armedAt: null, checkedAt: null, dueAt: null, sentAt: null, canConsult: false, providerPostId: null, providerStatus: null, externalUrl: null, errorCode: null,
   leaseToken: 'lease', leaseStartedAt: now.toISOString(), leaseUntil: expiration, attempts: 1, reconcileAttempts: 0, settingsGeneration: 2,
 };
 
@@ -287,7 +287,7 @@ describe('read-only Buffer status and health', () => {
     client.getPost.mockResolvedValueOnce(sent);
     expect(await reconcileNextBufferPost(draft, gateway, client)).toBe(true);
     expect(client.getPost).toHaveBeenCalledExactlyOnceWith('post');
-    expect(gateway.reconcileBufferDestination).toHaveBeenCalledWith(delayed, { providerPostId: 'post', providerStatus: 'sent', externalUrl: null });
+    expect(gateway.reconcileBufferDestination).toHaveBeenCalledWith(delayed, { providerPostId: 'post', providerStatus: 'sent', externalUrl: null, dueAt: null, sentAt: null });
     expect(client.createPost).not.toHaveBeenCalled();
   });
 
@@ -451,4 +451,16 @@ it('reports a read retry only after the known post retry is persisted', async ()
       stage: 'distribution.reconcile', attempt:4, outcome:'retry', code:'BUFFER_POLL_RETRY',
     }));
   } finally { log.mockRestore(); }
+});
+
+it('carries the actual provider times in accepted receipts', async () => {
+  const { gateway, client, run } = setup();
+  const post = { ...receipt, dueAt: '2026-12-19T01:05:00Z', sentAt: '2026-12-19T01:06:00Z' };
+  client.createPost.mockResolvedValueOnce(post);
+  await run();
+  const persisted = gateway.finishBufferDestination.mock.lastCall?.[1];
+  expect(persisted?.outcome).toBe('accepted');
+  if (persisted?.outcome !== 'accepted') throw new Error('Missing accepted receipt');
+  expect(persisted.dueAt).toBe(post.dueAt);
+  expect(persisted.sentAt).toBe(post.sentAt);
 });

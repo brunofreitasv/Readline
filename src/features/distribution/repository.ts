@@ -61,13 +61,18 @@ export function readPublicationEffects(owner: Owner, articleId: string) {
   });
 }
 
-const articleRetryEligibility = z.object({
-  articleId: z.string(), events: z.array(z.object({ canRetryPreview: z.boolean() })),
+const receiptTimeSchema = z.iso.datetime({ offset: true }).nullable();
+const articleDistributionSchema = z.object({
+  articleId: z.string(),
+  events: z.array(z.object({
+    canRetryPreview: z.boolean(),
+    destinations: z.array(z.object({ dueAt: receiptTimeSchema, sentAt: receiptTimeSchema, canConsult: z.boolean() })),
+  })),
 });
 
 export async function getArticleDistribution(owner: Owner, articleId: string): Promise<ArticleDistribution> {
   const result = await rpc(await ownerClient(owner), 'owner_article_distribution', { p_article_id: articleId });
-  const eligibility = articleRetryEligibility.safeParse(result);
+  const eligibility = articleDistributionSchema.safeParse(result);
   if (!eligibility.success || eligibility.data.articleId !== articleId) throw new Error('INVALID_BUFFER_STORE_RESPONSE');
   return result as ArticleDistribution;
 }
@@ -188,6 +193,7 @@ const armDecision = z.discriminatedUnion('allowed', [
     leaseStartedAt: z.string().datetime({ offset: true }), checkedAt: z.string().nullable(),
     attempts: z.number().int(), reconcileAttempts: z.number().int(), settingsGeneration: z.number().int(),
     providerPostId: z.null(), providerStatus: z.null(), externalUrl: z.null(), errorCode: z.null(),
+    dueAt: z.null(), sentAt: z.null(), canConsult: z.literal(false),
   }) }),
 ]);
 
@@ -214,12 +220,18 @@ export async function deferBufferDestination(destination: DestinationLeaseKey, e
   return boolean(await admin('defer_buffer_destination', { ...destinationKey(destination), p_error_code: errorCode, p_delay_seconds: delaySeconds }));
 }
 
-export type BufferDestinationReceipt = { providerPostId: string; providerStatus: BufferPostStatus; externalUrl?: string | null };
+export type BufferDestinationReceipt = {
+  providerPostId: string;
+  providerStatus: BufferPostStatus;
+  externalUrl?: string | null;
+  dueAt: string | null;
+  sentAt: string | null;
+};
 export type BufferDestinationOutcome = ({ outcome: 'accepted' } & BufferDestinationReceipt) | { outcome: 'rejected' | 'uncertain' };
 
 function receiptArgs(receipt: BufferDestinationReceipt | null) {
   return { p_provider_post_id: receipt?.providerPostId ?? null, p_provider_status: receipt?.providerStatus ?? null,
-    p_external_url: receipt?.externalUrl ?? null };
+    p_external_url: receipt?.externalUrl ?? null, p_due_at: receipt?.dueAt ?? null, p_sent_at: receipt?.sentAt ?? null };
 }
 
 export async function finishBufferDestination(destination: DestinationLeaseKey, result: BufferDestinationOutcome): Promise<boolean> {
@@ -229,6 +241,17 @@ export async function finishBufferDestination(destination: DestinationLeaseKey, 
 
 export async function claimBufferReconciliation(): Promise<BufferDestinationLease | null> {
   return await admin('claim_buffer_reconciliation') as BufferDestinationLease | null;
+}
+
+type BufferConsultationClaim = { result: 'claimed'; destination: BufferDestinationLease }
+  | { result: 'unavailable' | 'limited' };
+
+export async function claimBufferConsultation(owner: Owner, eventId: string, channelId: string): Promise<BufferConsultationClaim> {
+  const claim = await admin('claim_buffer_consultation', { p_owner_id: owner.id, p_event_id: eventId, p_channel_id: channelId }) as BufferConsultationClaim;
+  if (claim?.result === 'unavailable' || claim?.result === 'limited') return claim;
+  if (claim?.result === 'claimed' && claim.destination?.ownerId === owner.id && claim.destination.eventId === eventId
+    && claim.destination.channelId === channelId && claim.destination.providerPostId && claim.destination.leaseToken) return claim;
+  throw new Error('INVALID_BUFFER_STORE_RESPONSE');
 }
 
 export async function reconcileBufferDestination(destination: DestinationLeaseKey, receipt: BufferDestinationReceipt | null): Promise<boolean> {

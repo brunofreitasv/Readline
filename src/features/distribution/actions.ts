@@ -6,7 +6,10 @@ import { isSameOriginRequest } from '@/lib/security/same-origin';
 import { BufferClient, type BufferAccount } from './buffer-client';
 import { readBufferConfig } from './config';
 import { lostBufferBinding, lostBufferBindingFromError, mapBufferChannelHealth, mapBufferProviderHealth } from './health';
-import { approveBufferPreview, getArticleDistribution, getBufferSettings, retryBufferPreview, setBufferSettings, storeBufferHealth } from './repository';
+import { approveBufferPreview, claimBufferConsultation, getArticleDistribution, getBufferSettings, reconcileBufferDestination,
+  retryBufferPreview, setBufferSettings, storeBufferHealth } from './repository';
+import type { BufferConsultResult } from './types';
+import { consultClaimedBufferPost } from './worker';
 import { bufferSettingsView } from './settings-view-model';
 
 const opaqueId = z.string().regex(/^[a-zA-Z0-9_.:@-]{1,128}$/);
@@ -155,6 +158,21 @@ export async function readArticleDistributionAction(articleId: string) {
     const distribution = await getArticleDistribution(owner, articleId);
     return { ok: true as const, distribution, runtimeMode: config?.mode ?? null };
   } catch (error) { return failure(error); }
+}
+
+export async function consultBufferAction(eventId: string, channelId: string): Promise<BufferConsultResult> {
+  const owner = await authorize();
+  if (!owner || !uuid.safeParse(eventId).success || !verifiedId.safeParse(channelId).success) return 'unavailable';
+  const config = readBufferConfig();
+  if (!config) return 'unavailable';
+
+  try {
+    const claim = await claimBufferConsultation(owner, eventId, channelId);
+    if (claim.result !== 'claimed') return claim.result;
+    return await consultClaimedBufferPost(claim.destination, { reconcileBufferDestination, storeBufferHealth }, new BufferClient(config));
+  } catch {
+    return 'failed';
+  }
 }
 
 export async function approveBufferPreviewAction(input: { eventId: string; channelId: string; previewHash: string }) {

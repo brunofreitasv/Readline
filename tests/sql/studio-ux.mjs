@@ -400,6 +400,76 @@ try {
   const shiftedLease = await claim();
   const shiftedReuse = await asWorker('select public.review_prior_claims($1,$2) as result', [shiftedLease.id,shiftedLease.lease_token]);
   assert.ok(!shiftedReuse.some(f => f.quote === checkedOccurrence.quote || f.quote === independent.quote));
+  // Build two exact armed destinations for one published event without signing in to Buffer.
+  const receiptEvent = eventsAfterDoubleClick[0].event_id;
+  const [armX, armLinkedIn] = [randomUUID(), randomUUID()];
+  const dueAt = '2026-12-19T01:05:00Z';
+  const sentAt = '2026-12-19T01:06:00Z';
+  await db.query("insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at) values ($1,'test-in','linkedin','LinkedIn test','healthy',true,true,now())", [owner]);
+  await db.query("update public.buffer_settings set provider_health='healthy',checked_at=now() where owner_id=$1", [owner]);
+  await db.query("update public.buffer_destinations set status='armed',preview_text='Exact X copy',preview_hash=repeat('a',64),armed_at=now(),arm_token=$2 where event_id=$1 and channel_id='test-x'", [receiptEvent, armX]);
+  await db.query("insert into public.buffer_destinations(event_id,owner_id,account_id,organization_id,channel_id,service,channel_name,generation,mode,requires_approval,status,preview_text,preview_hash,armed_at,arm_token) values ($1,$2,'account','org','test-in','linkedin','LinkedIn test',1,'draft',false,'armed','Exact LinkedIn copy',repeat('b',64),now(),$3)", [receiptEvent, owner, armLinkedIn]);
+  const consultSql = 'select public.claim_buffer_consultation($1,$2,$3) as result';
+  const consult = channel => asWorker(consultSql, [owner, receiptEvent, channel]);
+  const finishReceipt = (channel, arm, outcome, postId, status, due) => asWorker(
+    'select public.finish_buffer_destination($1,$2,$3,$4,$5,$6,null,$7,null) as result',
+    [receiptEvent, channel, arm, outcome, postId, status, due]);
+  const getReceipt = async channel => (await asOwner('select public.owner_article_distribution($1) as result', [article]))
+    .events.find(e => e.eventId === receiptEvent).destinations.find(d => d.channelId === channel);
+  assert.equal(await finishReceipt('test-x', armX, 'accepted', 'x-post', 'scheduled', dueAt), true);
+  assert.equal(await finishReceipt('test-in', armLinkedIn, 'uncertain', null, null, null), true);
+  assert.equal((await getReceipt('test-in')).status, 'uncertain');
+  assert.deepEqual(await consult('test-in'), { result: 'unavailable' });
+  assert.equal(await finishReceipt('test-in', armLinkedIn, 'accepted', 'in-post', 'draft', null), true);
+  assert.equal(Date.parse((await getReceipt('test-x')).dueAt), Date.parse(dueAt));
+  assert.equal((await getReceipt('test-x')).sentAt, null);
+  assert.equal('providerPostId' in await getReceipt('test-x'), false);
+  await assert.rejects(asOwner(consultSql, [owner, receiptEvent, 'test-x']), { code: '42501' });
+  assert.deepEqual(await asWorker(consultSql, [nonOwner, receiptEvent, 'test-x']), { result: 'unavailable' });
+  assert.deepEqual(await consult('test-x'), { result: 'limited' });
+  await db.query("update public.buffer_destinations set checked_at=now()-interval '1 minute' where event_id=$1", [receiptEvent]);
+  await db.query("update public.buffer_settings set enabled=false where owner_id=$1", [owner]);
+  assert.deepEqual(await consult('test-x'), { result: 'unavailable' });
+  assert.equal((await getReceipt('test-x')).canConsult, false);
+  await db.query("update public.buffer_settings set enabled=true,rate_limited_until=now()+interval '1 minute' where owner_id=$1", [owner]);
+  assert.deepEqual(await consult('test-x'), { result: 'limited' });
+  await db.query("update public.buffer_settings set rate_limited_until=null where owner_id=$1", [owner]);
+  const [lookup, duplicateLookup] = await Promise.all([consult('test-x'), consult('test-x')]);
+  assert.equal(lookup.result, 'claimed');
+  assert.equal(duplicateLookup.result, 'limited');
+  assert.equal(lookup.destination.channelId, 'test-x');
+  assert.equal(lookup.destination.providerPostId, 'x-post');
+  const [{ claimed: otherChannelClaimed }] = (await db.query("select lease_token is not null as claimed from public.buffer_destinations where event_id=$1 and channel_id='test-in'", [receiptEvent])).rows;
+  assert.equal(otherChannelClaimed, false);
+  const beforeReceiptFailure = await getReceipt('test-x');
+  const reconcileReceipt = (lease, id, status, due, sent) => asWorker(
+    'select public.reconcile_buffer_destination($1,$2,$3,$4,$5,null,$6,$7) as result',
+    [receiptEvent, 'test-x', lease, id, status, due, sent]);
+  assert.equal(await reconcileReceipt(lookup.destination.leaseToken, 'in-post', 'sent', null, sentAt), false);
+  assert.equal(await reconcileReceipt(lookup.destination.leaseToken, null, null, null, null), true);
+  const afterFailure = await getReceipt('test-x');
+  assert.equal(afterFailure.checkedAt, beforeReceiptFailure.checkedAt);
+  assert.equal(afterFailure.dueAt, beforeReceiptFailure.dueAt);
+  assert.equal(afterFailure.status, 'scheduled');
+  assert.deepEqual(await consult('test-x'), { result: 'limited' });
+  await db.query("update public.buffer_destinations set reconcile_at=now()-interval '1 second' where event_id=$1 and channel_id='test-x'", [receiptEvent]);
+  const workerLookup = await asWorker('select public.claim_buffer_reconciliation() as result');
+  assert.equal(workerLookup.channelId, 'test-x');
+  assert.deepEqual(await consult('test-x'), { result: 'limited' });
+  // A worker still using the old RPC signature has no timestamps to replace.
+  assert.equal(await asWorker('select public.reconcile_buffer_destination($1,$2,$3,$4,$5,null) as result',
+    [receiptEvent, 'test-x', workerLookup.leaseToken, 'x-post', 'scheduled']), true);
+  assert.equal(Date.parse((await getReceipt('test-x')).dueAt), Date.parse(dueAt));
+  await db.query("update public.buffer_destinations set reconcile_at=now()-interval '1 second' where event_id=$1 and channel_id='test-x'", [receiptEvent]);
+  const sentLease = await asWorker('select public.claim_buffer_reconciliation() as result');
+  assert.equal(await reconcileReceipt(sentLease.leaseToken, 'x-post', 'sent', dueAt, sentAt), true);
+  const sent = await getReceipt('test-x');
+  assert.equal(sent.status, 'sent');
+  assert.equal(Date.parse(sent.sentAt), Date.parse(sentAt));
+  assert.equal(Date.parse(sent.dueAt), Date.parse(dueAt));
+  assert.ok(Date.parse(sent.checkedAt) > Date.parse(beforeReceiptFailure.checkedAt));
+  assert.equal(sent.canConsult, false);
+  assert.equal((await getReceipt('test-in')).status, 'draft');
   console.log('Studio review attempt checks passed');
 } finally {
   await db.close();

@@ -4,9 +4,9 @@ import { BufferError } from '@/features/distribution/buffer-client';
 import type { DistributionSettings } from '@/features/distribution/types';
 
 const mocks = vi.hoisted(() => ({
-  origin: vi.fn(), owner: vi.fn(), config: vi.fn(), discover: vi.fn(),
+  origin: vi.fn(), owner: vi.fn(), config: vi.fn(), discover: vi.fn(), createPost: vi.fn(), getPost: vi.fn(),
   getBufferSettings: vi.fn(), setBufferSettings: vi.fn(), getArticleDistribution: vi.fn(),
-  approveBufferPreview: vi.fn(), retryBufferPreview: vi.fn(), storeBufferHealth: vi.fn(),
+  approveBufferPreview: vi.fn(), retryBufferPreview: vi.fn(), storeBufferHealth: vi.fn(), claimBufferConsultation: vi.fn(), reconcileBufferDestination: vi.fn(),
 }));
 vi.mock('@/lib/security/same-origin', () => ({ isSameOriginRequest: mocks.origin }));
 vi.mock('@/features/auth/owner', () => ({ requireOwner: mocks.owner }));
@@ -14,7 +14,7 @@ vi.mock('@/features/distribution/config', () => ({ readBufferConfig: mocks.confi
 vi.mock('@/features/distribution/repository', () => mocks);
 vi.mock(import('@/features/distribution/buffer-client'), async (original) => ({
   ...await original(),
-  BufferClient: class { discover = mocks.discover; } as never,
+  BufferClient: class { discover = mocks.discover; createPost = mocks.createPost; getPost = mocks.getPost; } as never,
 }));
 const owner = { id: '82d04f99-18be-4dc0-a33c-c49751855830' };
 const settings: DistributionSettings = {
@@ -151,4 +151,66 @@ it('permits only a current pre-send preview retry accepted by the owner RPC', as
   expect(mocks.retryBufferPreview).toHaveBeenCalledWith(owner, owner.id);
   mocks.retryBufferPreview.mockResolvedValue(true);
   await expect(retryBufferPreviewAction(owner.id)).resolves.toEqual({ ok: true });
+});
+
+it('consults only the claimed post, while an ordinary reload only reads Readline', async () => {
+  const { consultBufferAction } = await import('@/features/distribution/actions');
+  const channelId = settings.channels[0].channelId;
+  const channel = {
+    id: channelId, service: 'twitter', isDisconnected: false, isLocked: false, isQueuePaused: false,
+    allowedActions: ['readUpdates'],
+  };
+  const post = { id: 'confirmed-post', channelId, status: 'scheduled', dueAt: '2026-12-19T01:05:00Z', sentAt: null, externalLink: null };
+  const claimed = {
+    ownerId: owner.id, eventId: owner.id, channelId, accountId: settings.accountId,
+    organizationId: settings.organizationId, service: 'twitter', providerPostId: post.id, providerStatus: post.status,
+  };
+  mocks.getBufferSettings.mockResolvedValue({ ...settings, enabled: true });
+  mocks.discover.mockResolvedValue({ id: settings.accountId, organizations: [{ id: settings.organizationId, channels: [channel] }] });
+  mocks.getPost.mockResolvedValue(post);
+  mocks.claimBufferConsultation.mockResolvedValue({ result: 'claimed', destination: claimed });
+  mocks.reconcileBufferDestination.mockResolvedValue(true);
+
+  await readArticleDistributionAction(owner.id);
+  expect(mocks.getPost).not.toHaveBeenCalled();
+  await expect(consultBufferAction(owner.id, channelId)).resolves.toBe('updated');
+  expect(mocks.claimBufferConsultation).toHaveBeenCalledExactlyOnceWith(owner, owner.id, channelId);
+  expect(mocks.getPost).toHaveBeenCalledExactlyOnceWith(post.id);
+  expect(mocks.reconcileBufferDestination).toHaveBeenCalledExactlyOnceWith(claimed, expect.objectContaining({ dueAt: post.dueAt }));
+  expect(mocks.createPost).not.toHaveBeenCalled();
+});
+
+it('keeps a failed consultation on the reconciliation path and never creates a post', async () => {
+  const { consultBufferAction } = await import('@/features/distribution/actions');
+  const channelId = settings.channels[0].channelId;
+  const claimed = {
+    ownerId: owner.id, eventId: owner.id, channelId, accountId: settings.accountId,
+    organizationId: settings.organizationId, service: 'twitter', providerPostId: 'confirmed-post', providerStatus: 'scheduled',
+  };
+  mocks.getBufferSettings.mockResolvedValue({ ...settings, enabled: true });
+  mocks.discover.mockResolvedValue({ id: settings.accountId, organizations: [{ id: settings.organizationId, channels: [{
+    id: channelId, service: 'twitter', isDisconnected: false, isLocked: false, isQueuePaused: false, allowedActions: ['readUpdates'],
+  }] }] });
+  mocks.claimBufferConsultation.mockResolvedValue({ result: 'claimed', destination: claimed });
+  mocks.getPost.mockRejectedValue(new BufferError('unavailable'));
+  mocks.reconcileBufferDestination.mockResolvedValue(true);
+  await expect(consultBufferAction(owner.id, channelId)).resolves.toBe('failed');
+  expect(mocks.reconcileBufferDestination).toHaveBeenCalledExactlyOnceWith(claimed, null);
+  expect(mocks.createPost).not.toHaveBeenCalled();
+});
+
+it.each(['limited', 'unavailable'] as const)('does not access Buffer when the reservation is %s', async result => {
+  const { consultBufferAction } = await import('@/features/distribution/actions');
+  mocks.claimBufferConsultation.mockResolvedValue({ result });
+  await expect(consultBufferAction(owner.id, settings.channels[0].channelId)).resolves.toBe(result);
+  expect(mocks.discover).not.toHaveBeenCalled();
+  expect(mocks.createPost).not.toHaveBeenCalled();
+});
+
+it('blocks cross-origin consultation before authorization or reservation', async () => {
+  const { consultBufferAction } = await import('@/features/distribution/actions');
+  mocks.origin.mockResolvedValue(false);
+  await expect(consultBufferAction(owner.id, settings.channels[0].channelId)).resolves.toBe('unavailable');
+  expect(mocks.owner).not.toHaveBeenCalled();
+  expect(mocks.claimBufferConsultation).not.toHaveBeenCalled();
 });

@@ -1,5 +1,6 @@
 import type { ChannelService } from './types';
-import { interfaceLanguageTag, type InterfaceLocale } from '@/features/interface-language/locale';
+import type { InterfaceLocale } from '@/features/interface-language/locale';
+import { formatStudioTime } from '@/lib/studio-time';
 
 export const bufferDashboard = 'https://publish.buffer.com/';
 export const channelServiceLabels: Record<ChannelService, string> = {
@@ -113,7 +114,18 @@ const english = {
   "Distribuição": "Distribution",
   "Andamento da distribuição": "Distribution status",
   "Consultando distribuição…": "Checking distribution…",
-  "Atualizar status": "Refresh status",
+  "Recarregar dados do Readline": "Reload Readline data",
+  "Consultar Buffer": "Check Buffer",
+  "Consultando Buffer…": "Checking Buffer…",
+  "Recibo do Buffer atualizado.": "Buffer receipt updated.",
+  "Consulta indisponível para este canal.": "Buffer lookup is unavailable for this channel.",
+  "Aguarde antes de consultar o Buffer novamente.": "Wait before checking Buffer again.",
+  "Não foi possível consultar o Buffer. O último recibo foi mantido.": "Could not check Buffer. The last receipt is still shown.",
+  "Última consulta bem-sucedida": "Last successful check",
+  "Previsto em": "Scheduled for",
+  "Confirmado em": "Confirmed at",
+  "Ainda não publicado no canal.": "Not yet published on the channel.",
+  "Sem identificador confirmado. Procure o item pelo canal no Buffer.": "No confirmed identifier. Find the item by channel in Buffer.",
   "Ainda não verificado": "Not checked yet",
 } as const;
 
@@ -124,10 +136,5 @@ export function distributionCopy(locale: InterfaceLocale) {
 }
 
 export function formatDistributionCheck(value: string | null, locale: InterfaceLocale = 'pt'): string {
-  const timestamp = value ? Date.parse(value) : NaN;
-  return Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat(interfaceLanguageTag(locale), {
-      timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
-    }).format(timestamp)
-    : distributionCopy(locale)('Ainda não verificado');
+  return (value ? formatStudioTime(value, locale) : '') || distributionCopy(locale)('Ainda não verificado');
 }

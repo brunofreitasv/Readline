@@ -2,6 +2,7 @@ import { createElement, type ComponentProps, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { InterfaceLocaleProvider } from '@/features/interface-language/provider';
+import { formatStudioTime } from '@/lib/studio-time';
 import { BufferSettingsPanel } from '@/features/distribution/settings-panel';
 import { ArticleDistributionStatus } from '@/features/distribution/article-panel';
 import { PublicationConsequences } from '@/features/publishing/approval-panel';
@@ -35,6 +36,7 @@ const settings: DistributionSettings = {
 const destination: DistributionDestination = {
   mode: 'draft', generation: 3, accountId: 'account', organizationId: 'org', channelId: 'draft',
   service: 'twitter', channelName: 'Pessoal', eventId: 'event', requiresApproval: true,
+  canConsult: false, dueAt: null, sentAt: null,
   status: 'awaiting_approval', providerStatus: null, previewText: 'Exact copy https://example.com/pt/artigos/article',
   previewHash: 'a'.repeat(64), approvedAt: null, armedAt: null, checkedAt: null, externalUrl: null, errorCode: null,
 };
@@ -139,4 +141,34 @@ it('keeps the unclear external outcome warning visible in English', () => {
   }));
   expect(html).toContain('Uncertain outcome. Check Buffer before publishing again.');
   expect(html).not.toContain('Approve this preview');
+});
+
+it('shows only recorded times as expected or confirmed in Brasília', () => {
+  expect(formatStudioTime('2026-12-19T01:05:00Z', 'pt')).toContain('22h05');
+  const destinations = [
+    { ...destination, channelId: 'schedule', status: 'scheduled', providerStatus: 'scheduled', dueAt: '2026-12-19T01:05:00Z' },
+    { ...destination, channelId: 'sent', status: 'sent', providerStatus: 'sent', sentAt: '2026-12-19T02:06:00Z' },
+    { ...destination, channelId: 'disabled', status: 'skipped' },
+    { ...destination, channelId: 'retired', status: 'retired' },
+  ] satisfies DistributionDestination[];
+  const html = article([{ ...event, destinations }]);
+  for (const text of ['Previsto em', '18/12/2026', '22h05', 'Brasília', 'Confirmado em', '23h06', 'Não distribuído', 'Distribuição encerrada']) {
+    expect(html).toContain(text);
+  }
+});
+
+it('offers provider consultation only for eligible cards and guides unknown receipts to Buffer', () => {
+  const destinations = [
+    { ...destination, status: 'awaiting_approval', providerStatus: 'needs_approval', canConsult: true, checkedAt: '2026-12-19T01:05:00Z' },
+    { ...destination, channelId: 'sending', status: 'sending', providerStatus: 'sending', canConsult: true },
+    { ...destination, channelId: 'uncertain', status: 'uncertain' },
+  ] satisfies DistributionDestination[];
+  const html = renderToStaticMarkup(createElement(ArticleDistributionStatus, {
+    distribution: { articleId: 'article', events: [{ ...event, destinations }] },
+    published: true, runtimeMode: 'draft', onApprove: () => {}, approving: null, onConsult: () => {},
+  }));
+  expect(html.match(/Consultar Buffer/g)).toHaveLength(1);
+  expect(html).toContain('Última consulta bem-sucedida');
+  expect(html).toContain('Sem identificador confirmado');
+  expect(html).toContain('https://publish.buffer.com/');
 });

@@ -7,6 +7,7 @@ import { bufferPublicationUrlPolicy, type BufferConfig } from './config';
 import { previewMatchesPublicationOrigin } from './event-schema';
 import { lostBufferBinding, lostBufferBindingFromError, mapBufferChannelHealth, mapBufferProviderHealth } from './health';
 import type { BufferDestinationLease, BufferDestinationOutcome, BufferDestinationReceipt, BufferHealthObservation } from './repository';
+import type { BufferConsultResult } from './types';
 
 type Repository = typeof import('./repository');
 type Gateway = Pick<Repository, 'claimBufferDestination' | 'armBufferDestinationV2' | 'deferBufferDestination'
@@ -68,7 +69,7 @@ function isExactArm(claimed: BufferDestinationLease, armed: BufferDestinationLea
 }
 
 const receiptFields = (post: BufferPostReceipt): BufferDestinationReceipt => ({
-  providerPostId: post.id, providerStatus: post.status, externalUrl: post.externalLink,
+  providerPostId: post.id, providerStatus: post.status, externalUrl: post.externalLink, dueAt: post.dueAt, sentAt: post.sentAt,
 });
 
 function reportDistribution(job: BufferDestinationLease | null, stage: DiagnosticEvent['stage'],
@@ -207,16 +208,27 @@ async function dispatchBufferDestination(
 export function reconcileNextBufferPost(
   config: BufferConfig, gateway: BufferWorkerGateway, client: BufferWorkerClient, clock: Clock = utcNow,
 ): Promise<boolean> {
-  return withDiagnosticReports(() => reconcileBufferPost(config, gateway, client, clock));
+  return withDiagnosticReports(async () => {
+    if (!config.apiKey) return false;
+    const claimed = await gateway.claimBufferReconciliation();
+    if (!claimed) return false;
+    await reconcileClaimedBufferPost(claimed, gateway, client, clock);
+    return true;
+  });
 }
 
-async function reconcileBufferPost(
-  config: BufferConfig, gateway: BufferWorkerGateway, client: BufferWorkerClient, clock: Clock,
-): Promise<boolean> {
-  if (!config.apiKey) return false;
-  const claimed = await gateway.claimBufferReconciliation();
-  if (!claimed) return false;
+type ReconciliationGateway = Pick<Gateway, 'storeBufferHealth' | 'reconcileBufferDestination'>;
+type ReconciliationClient = Pick<BufferWorkerClient, 'discover' | 'getPost'>;
 
+export function consultClaimedBufferPost(
+  claimed: BufferDestinationLease, gateway: ReconciliationGateway, client: ReconciliationClient,
+): Promise<BufferConsultResult> {
+  return withDiagnosticReports(() => reconcileClaimedBufferPost(claimed, gateway, client, utcNow));
+}
+
+async function reconcileClaimedBufferPost(
+  claimed: BufferDestinationLease, gateway: ReconciliationGateway, client: ReconciliationClient, clock: Clock,
+): Promise<BufferConsultResult> {
   const reconcileStart = performance.now();
   let observed: BufferDestinationReceipt | null = null;
   let bindingHealth: BufferHealthObservation | null = null;
@@ -266,7 +278,9 @@ async function reconcileBufferPost(
     reportDistribution(claimed, 'distribution.reconcile', 'ok', 'OK', reconcileStart);
   }
   if (results.some(result => result.status === 'rejected')) throw new Error('BUFFER_WORKER_FAILED');
-  return true;
+  if (storedReceipt?.status !== 'fulfilled' || !storedReceipt.value) return 'failed';
+  if (observed) return 'updated';
+  return bindingHealth?.health === 'rate_limited' ? 'limited' : 'failed';
 }
 
 export function refreshBufferHealth(
