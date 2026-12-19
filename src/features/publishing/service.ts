@@ -221,8 +221,15 @@ async function releasePublication(
   const releaseStart = performance.now();
   const validationDuration = releaseStart - started;
   try {
-    const { data, error } = await createAdminClient().rpc('approve_and_publish_review_v5', {
+    const { data: attestation, error: attestationError } = await createAdminClient().rpc('attest_publication_effects', {
       p_owner_id: owner.id,
+      p_revision_id: revisionId,
+      p_expected_effects_token: effectsToken,
+      p_runtime_mode: readBufferConfig()?.mode ?? null,
+    });
+    if (attestationError) raise(attestationError);
+    if (typeof attestation !== 'string' || !UUID.test(attestation)) throw new PublicationError('EFFECTS_STALE');
+    const { data, error } = await supabase.rpc('approve_and_publish_review_v5', {
       p_revision_id: revisionId,
       p_expected_hash: expectedHash,
       p_acknowledged_finding_ids: ids,
@@ -232,7 +239,7 @@ async function releasePublication(
       p_acknowledged_gap: acknowledgedGap,
       p_expected_requirements_token: requirementsToken,
       p_expected_effects_token: effectsToken,
-      p_runtime_mode: readBufferConfig()?.mode ?? null,
+      p_effects_attestation: attestation,
     });
     if (error) raise(error);
     if (typeof data !== 'string') throw new PublicationError('PUBLICATION_FAILED');

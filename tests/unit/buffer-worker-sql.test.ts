@@ -118,7 +118,7 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
     };
     const publish = async (revision: typeof first) => {
       await sql.owner();
-      await sql.publish(revision);
+      await sql.publishAttested(revision, 'draft');
       await tick(); // Preview and dispatch may run in different worker slots.
       await tick();
     };

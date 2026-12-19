@@ -90,14 +90,17 @@ test('editorial fixture publishes without Buffer and reads distribution only as 
   assert.equal((await rpc('owner_publication_effects', effectsArgs)).status, 403);
   const effects = await value('owner_publication_effects', effectsArgs, service);
   assert.deepEqual(effects.channels, []);
+  const attestationArgs = { p_owner_id: ownerId, p_revision_id: revision, p_expected_effects_token: effects.token, p_runtime_mode: null };
+  assert.equal((await rpc('attest_publication_effects', attestationArgs)).status, 403);
+  const attestation = await value('attest_publication_effects', attestationArgs, service);
   const confirmation = {
-    p_owner_id: ownerId, p_expected_effects_token: effects.token, p_runtime_mode: null,
+    p_expected_effects_token: effects.token, p_effects_attestation: attestation,
     p_acknowledged_gap: requirements.gap, p_expected_requirements_token: requirements.token,
     p_revision_id: revision, p_expected_hash: hash, p_acknowledged_finding_ids: [],
     p_expected_review_job_id: null, p_expected_review_status: null, p_expected_lifecycle_token: lifecycle.lifecycleToken,
   };
-  assert.equal((await rpc('approve_and_publish_review_v5', confirmation)).status, 403);
-  await value('approve_and_publish_review_v5', confirmation, service);
+  assert.equal((await rpc('approve_and_publish_review_v5', confirmation, service)).status, 403);
+  await value('approve_and_publish_review_v5', confirmation);
   const args = { p_article_id: articleId };
   const distribution = await value('owner_article_distribution', args);
   assert.equal(distribution.articleId, articleId);

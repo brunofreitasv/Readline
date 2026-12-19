@@ -26,9 +26,9 @@ try {
   await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Fixture','fixture','First. **Second.**',repeat('a',64))", [revision, article]);
   await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [article, revision]);
 
-  const rpc = (role, statement, params = []) => db.transaction(async tx => {
+  const rpc = (role, statement, params = [], userId = owner) => db.transaction(async tx => {
     await tx.exec('set local role ' + role);
-    if (role === 'authenticated') await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [owner]);
+    if (role === 'authenticated') await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [userId]);
     return (await tx.query(statement, params)).rows[0]?.result;
   });
   const asOwner = (...args) => rpc('authenticated', ...args);
@@ -56,7 +56,8 @@ try {
   assert.equal(styleFailure.gap, false);
   await assert.rejects(rpc('anon', 'select public.owner_publication_requirements($1) as result', [revision]), { code: '42501' });
   const effectsSql = 'select public.owner_publication_effects($1,$2,$3) as result';
-  const releaseSql = 'select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as result';
+  const attestSql = 'select public.attest_publication_effects($1,$2,$3,$4) as result';
+  const releaseSql = 'select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as result';
   const effects = (id, mode) => asWorker(effectsSql, [owner, id, mode]);
   assert.deepEqual((await effects(article, null)).channels, []);
   await assert.rejects(rpc('anon', effectsSql, [owner, article, 'draft']), { code: '42501' });
@@ -69,8 +70,9 @@ try {
   assert.equal(first.channels[0].effect, 'draft');
   assert.deepEqual((await effects(article, 'live')).channels, []);
   const initialLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
-  const release = (req, ids, gap, job, status, lifecycle = initialLifecycle.lifecycleToken, effectToken = first.token, mode = 'draft') =>
-    asWorker(releaseSql, [owner, revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token, effectToken, mode]);
+  const attest = (effectToken, mode, id = revision) => asWorker(attestSql, [owner, id, effectToken, mode]);
+  const release = async (req, ids, gap, job, status, lifecycle = initialLifecycle.lifecycleToken, effectToken = first.token, mode = 'draft') =>
+    asOwner(releaseSql, [revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token, effectToken, await attest(effectToken, mode)]);
 
   await enqueue();
   const editorialLease = await claim();
@@ -184,12 +186,29 @@ try {
   await db.query("update public.buffer_channels set name='X test' where owner_id=$1", [owner]);
   assert.equal((await db.query('select count(*)::int n from public.publication_outbox')).rows[0].n, 0);
   const releaseArgs = [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded',
-    initialLifecycle.lifecycleToken, true, req.token, first.token, 'draft'];
-  await assert.rejects(asOwner(releaseSql, [owner, ...releaseArgs]), { code: '42501' });
-  await assert.rejects(asWorker(releaseSql, [nonOwner, ...releaseArgs]), { message: 'UNAUTHORIZED' });
-  const published = await release(req, requiredIds, true, unavailableLease.id, 'succeeded');
+    initialLifecycle.lifecycleToken, true, req.token, first.token];
+  await assert.rejects(asOwner(attestSql, [owner, revision, first.token, 'live']), { code: '42501' });
+  await assert.rejects(asWorker(attestSql, [nonOwner, revision, first.token, 'draft']), { message: 'UNAUTHORIZED' });
+  await assert.rejects(asWorker('select * from public.publication_effect_attestations'), { code: '42501' });
+  await assert.rejects(asOwner('select * from public.publication_effect_attestations'), { code: '42501' });
+  await assert.rejects(asOwner(releaseSql, [...releaseArgs, randomUUID()]), { message: 'EFFECTS_STALE' });
+  const wrongRevision = await attest(first.token, 'draft', editorialOnly[1]);
+  await assert.rejects(asOwner(releaseSql, [...releaseArgs, wrongRevision]), { message: 'EFFECTS_STALE' });
+  const wrongEffects = await attest('f'.repeat(64), 'draft');
+  await assert.rejects(asOwner(releaseSql, [...releaseArgs, wrongEffects]), { message: 'EFFECTS_STALE' });
+  const expired = await attest(first.token, 'draft');
+  await db.query("update public.publication_effect_attestations set expires_at=clock_timestamp()-interval '1 second' where id=$1", [expired]);
+  await assert.rejects(asOwner(releaseSql, [...releaseArgs, expired]), { message: 'EFFECTS_STALE' });
+  const valid = await attest(first.token, 'draft');
+  assert.equal((await db.query('select id from public.publication_effect_attestations where id=$1', [expired])).rows.length, 0);
+  await assert.rejects(asWorker(releaseSql, [...releaseArgs, valid]), { code: '42501' });
+  await assert.rejects(rpc('anon', releaseSql, [...releaseArgs, valid]), { code: '42501' });
+  await assert.rejects(rpc('authenticated', releaseSql, [...releaseArgs, valid], nonOwner), { message: 'UNAUTHORIZED' });
+  assert.equal((await db.query('select count(*)::int n from public.publication_outbox')).rows[0].n, 0);
+  const published = await asOwner(releaseSql, [...releaseArgs, valid]);
   assert.ok(published);
-  assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded'), published);
+  assert.equal((await db.query('select id from public.publication_effect_attestations where id=$1', [valid])).rows.length, 0);
+  assert.equal(await asOwner(releaseSql, [...releaseArgs, valid]), published);
   assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live'), published);
   const eventsAfterDoubleClick = (await db.query('select * from public.publication_outbox where article_id=$1', [article])).rows;
   assert.equal(eventsAfterDoubleClick.length, 1);

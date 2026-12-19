@@ -23,7 +23,17 @@ export function sqlBufferFixture(db, owner) {
     const lifecycle = await value('select public.owner_publication_lifecycle($1) as v', [r.articleId]);
     return value("select public.approve_and_publish_review_v3($1,$2,'{}',$3,$4,$5) as v", [r.revisionId, r.hash, review?.id ?? null, review?.status ?? null, lifecycle.lifecycleToken]);
   };
-  return { value, role, save, publish, owner: () => role('authenticated', owner), service: () => role('service_role'),
+  const publishAttested = async (r, mode) => {
+    const lifecycle = await value('select public.owner_publication_lifecycle($1) as v', [r.articleId]);
+    const requirements = await value('select public.owner_publication_requirements($1) as v', [r.revisionId]);
+    await role('service_role');
+    const effects = await value('select public.owner_publication_effects($1,$2,$3) as v', [owner, r.articleId, mode]);
+    const attestation = await value('select public.attest_publication_effects($1,$2,$3,$4) as v', [owner, r.revisionId, effects.token, mode]);
+    await role('authenticated', owner);
+    return value("select public.approve_and_publish_review_v5($1,$2,$3,null,null,$4,$5,$6,$7,$8) as v",
+      [r.revisionId, r.hash, requirements.ids, lifecycle.lifecycleToken, requirements.gap, requirements.token, effects.token, attestation]);
+  };
+  return { value, role, save, publish, publishAttested, owner: () => role('authenticated', owner), service: () => role('service_role'),
     settings: () => value('select public.owner_buffer_settings() as v'),
     set: (generation, enabled, mode, ids = channels.map(c => c.channelId)) =>
       value('select public.owner_set_buffer_settings($1,$2,$3,$4,null) as v', [generation, enabled, mode, ids]),

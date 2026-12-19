@@ -83,8 +83,10 @@ export async function checkSingleLanguageRestore(db, owner) {
       [revision])).rows;
     await db.exec('set local role service_role');
     const [{effects}] = (await db.query('select public.owner_publication_effects($1,$2,null) effects',[owner,articleId])).rows;
-    await db.query("select public.approve_and_publish_review_v5($1,$2,$3,$4,null,null,$5,false,$6,$7,null)",
-      [owner,revision,hash,[],lifecycle.lifecycleToken,requirements.token,effects.token]);
+    const [{attestation}] = (await db.query('select public.attest_publication_effects($1,$2,$3,null) attestation',[owner,revision,effects.token])).rows;
+    await ownerRole();
+    await db.query("select public.approve_and_publish_review_v5($1,$2,$3,null,null,$4,false,$5,$6,$7)",
+      [revision,hash,[],lifecycle.lifecycleToken,requirements.token,effects.token,attestation]);
     await db.exec('reset role; savepoint expected_cleanup_failure');
     await assert.rejects(db.exec(cleanup),/Restore must not enqueue publication events/);
   } finally {await db.exec('rollback');}
