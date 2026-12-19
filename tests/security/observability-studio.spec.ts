@@ -47,8 +47,19 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
     const publication = history.getByRole('combobox').nth(1);
     const publicationCount = await publication.locator('option').count();
     if (publicationCount) {
-      await expect(publication).toHaveValue(/.+/);
-      await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toHaveCount(0);
+      const versions = (await publication.locator('option').allTextContents()).map(label => Number(label.match(/\d+/)?.[0]));
+      const latest = Math.max(...versions);
+      const currentLabel = `Publicação ${latest}`;
+      await expect(publication.locator('option:checked')).toHaveText(currentLabel);
+      await expect.poll(async () => (await history.locator('li').count()) +
+        (await history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.').count())).toBeGreaterThan(0);
+      await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
+      if (versions.length > 1) {
+        const prior = Math.max(...versions.filter(version => version < latest));
+        await publication.selectOption({ label: `Publicação ${prior}` });
+        await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
+        await publication.selectOption({ label: currentLabel });
+      }
     } else {
       await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
     }
