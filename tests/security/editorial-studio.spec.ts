@@ -105,10 +105,18 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(navigationBox!.y);
   expect(navigationBox!.y).toBeGreaterThanOrEqual(0);
   expect(navigationBox!.y + navigationBox!.height).toBeLessThanOrEqual(900);
+  await body.evaluate(element => (element as HTMLTextAreaElement).blur());
   await body.focus();
   const focusedFieldTop = await body.evaluate(element => element.getBoundingClientRect().top);
   const stickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
   expect(focusedFieldTop).toBeGreaterThanOrEqual(stickyBottom);
+  await page.evaluate(() => { history.pushState(null, '', '?source=fixture&step=review'); dispatchEvent(new PopStateEvent('popstate')); });
+  const reviewHeading = page.locator('#review-heading');
+  await expect(reviewHeading).toBeVisible();
+  await reviewHeading.evaluate(element => element.scrollIntoView({ behavior: 'instant', block: 'start' }));
+  const reviewHeadingTop = await reviewHeading.evaluate(element => element.getBoundingClientRect().top);
+  const reviewStickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
+  expect(reviewHeadingTop).toBeGreaterThanOrEqual(reviewStickyBottom);
   await expect(page.getByRole('button', { name: /Continuar para revisão|Salvar versão e continuar/ }).first()).toBeInViewport();
   await expect(page.getByRole('link', { name: 'Revisar', exact: true })).toBeInViewport();
   expect(await page.locator('.studio-article-preview').count()).toBe(1);

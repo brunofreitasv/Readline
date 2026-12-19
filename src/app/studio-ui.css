@@ -524,7 +524,7 @@
 .studio-editor-header > div { min-width: 0; overflow-wrap: anywhere; }
 .studio-step-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 0; background: var(--editorial-surface); }
 .studio-step-nav a[aria-current='step'] { border-color: var(--editorial-accent); color: var(--editorial-accent); font-weight: 650; }
-.studio-main:has(.studio-editor-sticky) :focus { scroll-margin-block-start: calc(var(--studio-sticky-height, 0px) + 12px); }
+.studio-main:has(.studio-editor-sticky) * { scroll-margin-block-start: calc(var(--studio-sticky-height, 0px) + 12px); }
 .studio-editing-title { display: inline-block; max-width: min(45vw, 34rem); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .studio-write-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .studio-writing-toggle { display: none; }

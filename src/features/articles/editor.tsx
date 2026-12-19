@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ReviewPanel } from '@/features/ai/review-panel';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
@@ -73,6 +73,16 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const revisionTime = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
     dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
   });
+  function keepFocusedControlVisible(event: FocusEvent<HTMLElement>) {
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || stickyHeaderRef.current?.contains(target)) return;
+    requestAnimationFrame(() => {
+      const stickyBottom = stickyHeaderRef.current?.getBoundingClientRect().bottom ?? 0;
+      if (target.isConnected && document.activeElement === target && target.getBoundingClientRect().top < stickyBottom + 12) {
+        target.scrollIntoView({ behavior: 'instant', block: 'start' });
+      }
+    });
+  }
   const router = useRouter();
   const { step, navigate } = useStudioStep();
   const titleRef = useRef<HTMLHeadingElement>(null);
@@ -281,7 +291,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     const index = originalVersions.findIndex((revision) => revision.id === id);
     return index < 0 ? id.slice(0, 8) : labels.revisionNumber.replace('{number}', String(index + 1));
   };
-  return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1}>
+  return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1} onFocusCapture={keepFocusedControlVisible}>
     <div className="studio-editor-sticky" ref={stickyHeaderRef}>
     <header className="studio-editor-header">
       <div><h1 ref={titleRef} tabIndex={-1}>{labels.heading}</h1>
