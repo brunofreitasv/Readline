@@ -43,8 +43,9 @@ export async function checkFactualReviewContinuity(db, { owner, other }) {
     assert.deepEqual(pending.ids, [warning]);
     assert.equal(pending.gap, true);
     const pendingLifecycle = await one('select public.owner_publication_lifecycle($1) as value',[article]);
-    await fails(() => one('select public.approve_and_publish_review_v4($1,$2,$3,null,null,$4,true,$5) as value',
-      [edited,hash,[],pendingLifecycle.lifecycleToken,pending.token]), /FINDINGS_UNACKNOWLEDGED/);
+    const effects = await one('select public.owner_publication_effects($1,null) as value', [article]);
+    await fails(() => one('select public.approve_and_publish_review_v5($1,$2,$3,null,null,$4,true,$5,$6,null) as value',
+      [edited,hash,[],pendingLifecycle.lifecycleToken,pending.token,effects.token]), /FINDINGS_UNACKNOWLEDGED/);
     await db.query('select public.cancel_job($1)',[job.id]);
     const followup = await one("select public.enqueue_job('review',$1) as value", [edited]);
     const prior = (id, lease) => one('select public.review_prior_claims($1,$2) as value', [id,lease]);
@@ -62,8 +63,8 @@ export async function checkFactualReviewContinuity(db, { owner, other }) {
     const cancelled = await requirements();
     assert.deepEqual(cancelled.ids, [warning]);
     assert.equal(cancelled.gap, true);
-    const publish = (ids, acknowledgedGap) => one("select public.approve_and_publish_review_v4($1,$2,$3,$4,'cancelled',$5,$6,$7) as value",
-      [edited,hash,ids,followup.id,lifecycle.lifecycleToken,acknowledgedGap,cancelled.token]);
+    const publish = (ids, acknowledgedGap) => one("select public.approve_and_publish_review_v5($1,$2,$3,$4,'cancelled',$5,$6,$7,$8,null) as value",
+      [edited,hash,ids,followup.id,lifecycle.lifecycleToken,acknowledgedGap,cancelled.token,effects.token]);
     await fails(() => publish([], true), /FINDINGS_UNACKNOWLEDGED/);
     await fails(() => publish([warning], false), /FINDINGS_UNACKNOWLEDGED/);
     const live = await publish([warning], true);

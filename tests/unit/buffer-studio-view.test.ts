@@ -4,9 +4,26 @@ import { expect, it, vi } from 'vitest';
 import { InterfaceLocaleProvider } from '@/features/interface-language/provider';
 import { BufferSettingsPanel } from '@/features/distribution/settings-panel';
 import { ArticleDistributionStatus } from '@/features/distribution/article-panel';
+import { PublicationConsequences } from '@/features/publishing/approval-panel';
 import type { ArticleDistribution, DistributionDestination, DistributionSettings } from '@/features/distribution/types';
 
 vi.mock('@/features/distribution/actions', () => ({}));
+vi.mock('@/features/publishing/actions', () => ({}));
+
+it('announces the exact effect for each channel before confirming publication', () => {
+  const show = (channels: ComponentProps<typeof PublicationConsequences>['channels']) =>
+    renderToStaticMarkup(createElement(PublicationConsequences, { channels }));
+  expect(show([])).toContain('Somente blog');
+  for (const [effect, message] of [
+    ['draft', 'Criar rascunho no Buffer, sem postar'],
+    ['queue', 'Colocar na fila de publicação automática do Buffer'],
+    ['approve', 'Gerar nova prévia. Enviar só após sua aprovação neste canal'],
+  ] as const) {
+    const html = show([{ channelId: 'test-x', name: 'X de teste', effect }]);
+    expect(html).toContain('X de teste');
+    expect(html).toContain(message);
+  }
+});
 
 const now = new Date().toISOString();
 const settings: DistributionSettings = {

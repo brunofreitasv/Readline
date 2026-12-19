@@ -2,6 +2,16 @@ import type { InterfaceLocale } from '@/features/interface-language/locale';
 
 const pt = {
   published: "Publicado no blog.",
+  effectsStale: "A distribuição mudou. Confira o que vai acontecer antes de confirmar novamente.",
+  blog: "Blog",
+  blogEffect: "Publicar esta versão agora",
+  distribution: "Distribuição",
+  blogOnly: "Somente blog",
+  draft: "Criar rascunho no Buffer, sem postar",
+  queue: "Colocar na fila de publicação automática do Buffer",
+  approve: "Gerar nova prévia. Enviar só após sua aprovação neste canal",
+  publishAndDraft: "Publicar no blog e criar rascunho",
+  publishAndQueue: "Publicar no blog e colocar na fila do Buffer",
   activeReview: "Aguarde ou cancele a revisão para publicar",
   saveBeforePublish: "Salve o texto e confira a versão antes de publicar.",
   confirmFindings: "Confirme os riscos factuais antes de publicar.",
@@ -36,6 +46,16 @@ const pt = {
 
 const en: typeof pt = {
   published: "Published on the blog.",
+  effectsStale: "Distribution changed. Review what will happen before confirming again.",
+  blog: "Blog",
+  blogEffect: "Publish this revision now",
+  distribution: "Distribution",
+  blogOnly: "Blog only",
+  draft: "Create a Buffer draft without posting",
+  queue: "Add to the automatic posting queue in Buffer",
+  approve: "Generate a new preview. Send only after you approve it for this channel",
+  publishAndDraft: "Publish to the blog and create a draft",
+  publishAndQueue: "Publish to the blog and add to the Buffer queue",
   activeReview: "Wait or cancel the review before publishing",
   saveBeforePublish: "Save the text and check the revision before publishing.",
   confirmFindings: "Confirm the factual risks before publishing.",

@@ -11,6 +11,10 @@ import { latestJob } from '@/features/jobs/queue';
 import { jobStatusLabels, type JobStatus } from '@/features/jobs/types';
 import type { Owner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
+import { renderMarkdown } from '@/lib/markdown';
+import { readPublicationEffects } from '@/features/distribution/repository';
+import { readBufferConfig } from '@/features/distribution/config';
+import { publicationEffectsSchema, type PublicationEffects } from './publication-effects';
 
 const SHA256 = /^[0-9a-f]{64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -23,6 +27,8 @@ export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 
   results?: PhaseResults;
   lifecycleToken: string;
   requirements: PublicationRequirements;
+  effects: PublicationEffects;
+  renderedBody: string;
   coverage: ReviewCoverage;
   findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null; sourceRevisionId?: string; contextChanged?: boolean }>;
   publishedRevisionId: string | null;
@@ -38,7 +44,7 @@ export class PublicationError extends Error {
 
 function raise(error: { message?: string; code?: string }): never {
   const message = error.message ?? '';
-  const code = ['REVIEW_STALE', 'REVIEW_ACTIVE', 'PUBLICATION_STALE', 'STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'ORIGINAL_ONLY', 'NOT_FOUND', 'INVALID_LOCALE', 'PUBLICATION_SOURCE_CONFLICT'].find((value) => message.includes(value))
+  const code = ['EFFECTS_STALE', 'REVIEW_STALE', 'REVIEW_ACTIVE', 'PUBLICATION_STALE', 'STALE', 'UNAUTHORIZED', 'FINDINGS_UNACKNOWLEDGED', 'ORIGINAL_ONLY', 'NOT_FOUND', 'INVALID_LOCALE', 'PUBLICATION_SOURCE_CONFLICT'].find((value) => message.includes(value))
     ?? (error.code === '42501' ? 'UNAUTHORIZED' : 'PUBLICATION_FAILED');
   throw new PublicationError(code);
 }
@@ -89,8 +95,15 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   if (!requirements.success || !requirements.data.ids.every(id => visibleIds.has(id))) {
     throw new PublicationError('PUBLICATION_FAILED');
   }
+  const { data: distribution, error: effectsError } = await readPublicationEffects(supabase, revision.article_id);
+  if (effectsError) raise(effectsError);
+  const effects = publicationEffectsSchema.safeParse(distribution);
+  if (!effects.success) throw new PublicationError('PUBLICATION_FAILED');
+  const renderedBody = await renderMarkdown(revision.body);
   return {
     id: revision.id,
+    effects: effects.data,
+    renderedBody,
     requirements: requirements.data,
     coverage,
     articleId: revision.article_id,
@@ -123,8 +136,9 @@ export function approveAndPublish(
   lifecycleToken: string,
   acknowledgedGap: boolean,
   requirementsToken: string,
+  effectsToken: string,
 ): Promise<{ publicationId: string }> {
-  return withDiagnosticReports(() => releasePublication(owner, revisionId, expectedHash, acknowledgedFindingIds, review, lifecycleToken, acknowledgedGap, requirementsToken));
+  return withDiagnosticReports(() => releasePublication(owner, revisionId, expectedHash, acknowledgedFindingIds, review, lifecycleToken, acknowledgedGap, requirementsToken, effectsToken));
 }
 
 async function verifyRevisionOwner(
@@ -162,6 +176,7 @@ async function releasePublication(
   lifecycleToken: string,
   acknowledgedGap: boolean,
   requirementsToken: string,
+  effectsToken: string,
 ): Promise<{ publicationId: string }> {
   const started = performance.now();
   const { runId } = createDiagnosticIds();
@@ -182,6 +197,7 @@ async function releasePublication(
   let supabase: Awaited<ReturnType<typeof createClient>>;
   try {
     if (typeof lifecycleToken !== 'string' || !SHA256.test(lifecycleToken)) throw new PublicationError('PUBLICATION_STALE');
+    if (typeof effectsToken !== 'string' || !SHA256.test(effectsToken)) throw new PublicationError('EFFECTS_STALE');
     if (typeof requirementsToken !== 'string' || !SHA256.test(requirementsToken)) throw new PublicationError('REVIEW_STALE');
     if (typeof acknowledgedGap !== 'boolean' || !Array.isArray(acknowledgedFindingIds)) {
       throw new PublicationError('FINDINGS_UNACKNOWLEDGED');
@@ -204,7 +220,7 @@ async function releasePublication(
   const releaseStart = performance.now();
   const validationDuration = releaseStart - started;
   try {
-    const { data, error } = await supabase.rpc('approve_and_publish_review_v4', {
+    const { data, error } = await supabase.rpc('approve_and_publish_review_v5', {
       p_revision_id: revisionId,
       p_expected_hash: expectedHash,
       p_acknowledged_finding_ids: ids,
@@ -213,6 +229,8 @@ async function releasePublication(
       p_expected_lifecycle_token: lifecycleToken,
       p_acknowledged_gap: acknowledgedGap,
       p_expected_requirements_token: requirementsToken,
+      p_expected_effects_token: effectsToken,
+      p_runtime_mode: readBufferConfig()?.mode ?? null,
     });
     if (error) raise(error);
     if (typeof data !== 'string') throw new PublicationError('PUBLICATION_FAILED');

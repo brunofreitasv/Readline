@@ -68,6 +68,21 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
+      async selectDraftBufferChannel() {
+        await db.query(`insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation)
+          values($1,true,'draft','fixture-account','fixture-org',1)
+          on conflict(owner_id) do update set enabled=true,mode='draft',account_id='fixture-account',
+            organization_id='fixture-org',generation=buffer_settings.generation+1`, [ownerId]);
+        await db.query(`insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at,selected)
+          values($1,'fixture-x','twitter','X de teste','healthy',true,true,now(),true) on conflict(owner_id,channel_id) do nothing`, [ownerId]);
+      },
+      async rejectDistribution() {
+        if (!article) throw new Error('Article fixture required');
+        await db.query(`update public.buffer_destinations d set status='error', error_code='PROVIDER_REJECTED',
+          preview_text='Cópia de teste', preview_hash=repeat('a',64), arm_token=gen_random_uuid(), armed_at=clock_timestamp(), attempts=1
+          from public.publication_outbox o where o.event_id=d.event_id and o.article_id=$1
+            and d.status='pending' and not d.requires_approval and public.publication_event_is_current(o.event_id)`, [article.article_id]);
+      },
       async setReviewReadFailure(failed) {
         if (!article) throw new Error('Article fixture required');
         await db.query(`update public.jobs set status=$2, error_code=$3
@@ -177,9 +192,10 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     owner_review_continuity: ['select public.owner_review_continuity($1) as value',['revision_id']],
     owner_publication_lifecycle: ['select public.owner_publication_lifecycle($1) as value',['article_id']],
     owner_publication_requirements: ['select public.owner_publication_requirements($1) as value',['revision_id']],
-    approve_and_publish_review_v4: ['select public.approve_and_publish_review_v4($1,$2,$3,$4,$5,$6,$7,$8) as value',
+    owner_publication_effects: ['select public.owner_publication_effects($1,$2) as value',['article_id','runtime_mode']],
+    approve_and_publish_review_v5: ['select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
       ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token',
-        'acknowledged_gap','expected_requirements_token']],
+        'acknowledged_gap','expected_requirements_token','expected_effects_token','runtime_mode']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
     save_working_article: ['select public.save_working_article($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',

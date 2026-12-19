@@ -55,10 +55,19 @@ try {
   assert.deepEqual(styleFailure.ids, []);
   assert.equal(styleFailure.gap, false);
   await assert.rejects(rpc('anon', 'select public.owner_publication_requirements($1) as result', [revision]), { code: '42501' });
+  const effects = (id, mode) => asOwner('select public.owner_publication_effects($1,$2) as result', [id, mode]);
+  assert.deepEqual((await effects(article, null)).channels, []);
+  await assert.rejects(rpc('anon', 'select public.owner_publication_effects($1,$2) as result', [article, 'draft']), { code: '42501' });
+  await assert.rejects(asWorker('select public.owner_publication_effects($1,$2) as result', [article, 'draft']), { code: '42501' });
+  await db.query("insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation) values ($1,true,'draft','account','org',1)", [owner]);
+  await db.query("insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at,selected) values ($1,'test-x','twitter','X test','healthy',true,true,now(),true)", [owner]);
+  const first = await effects(article, 'draft');
+  assert.equal(first.channels[0].effect, 'draft');
+  assert.deepEqual((await effects(article, 'live')).channels, []);
   const initialLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
-  const release = (req, ids, gap, job, status, lifecycle = initialLifecycle.lifecycleToken) =>
-    asOwner('select public.approve_and_publish_review_v4($1,$2,$3,$4,$5,$6,$7,$8) as result',
-      [revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token]);
+  const release = (req, ids, gap, job, status, lifecycle = initialLifecycle.lifecycleToken, effectToken = first.token, mode = 'draft') =>
+    asOwner('select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as result',
+      [revision, 'a'.repeat(64), ids, job, status, lifecycle, gap, req.token, effectToken, mode]);
 
   await enqueue();
   const editorialLease = await claim();
@@ -161,14 +170,42 @@ try {
   await assert.rejects(asOwner('select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as result',
     [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken]), { code: '42501' });
   assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 0);
+  const changedModeAccepted = await release(req, requiredIds, true, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live')
+    .then(() => true, error => {
+      assert.equal(error.message, 'EFFECTS_STALE');
+      return false;
+    });
+  assert.equal(changedModeAccepted, false);
+  await db.query("update public.buffer_channels set name='Changed X' where owner_id=$1", [owner]);
+  await assert.rejects(release(req, requiredIds, true, unavailableLease.id, 'succeeded'), { message: 'EFFECTS_STALE' });
+  await db.query("update public.buffer_channels set name='X test' where owner_id=$1", [owner]);
+  assert.equal((await db.query('select count(*)::int n from public.publication_outbox')).rows[0].n, 0);
   const published = await release(req, requiredIds, true, unavailableLease.id, 'succeeded');
   assert.ok(published);
   assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded'), published);
+  assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live'), published);
+  const eventsAfterDoubleClick = (await db.query('select * from public.publication_outbox where article_id=$1', [article])).rows;
+  assert.equal(eventsAfterDoubleClick.length, 1);
+  const firstDestination = (await db.query('select channel_id,mode,requires_approval from public.buffer_destinations where event_id=$1', [eventsAfterDoubleClick[0].event_id])).rows;
+  assert.deepEqual(firstDestination, [{channel_id:'test-x',mode:'draft',requires_approval:false}]);
   const liveLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
-  assert.equal(await release(await requirements(revision), requiredIds, true, unavailableLease.id, 'succeeded', liveLifecycle.lifecycleToken), published);
+  assert.equal(await release(await requirements(revision), requiredIds, true, unavailableLease.id, 'succeeded', liveLifecycle.lifecycleToken, (await effects(article, 'draft')).token), published);
   assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 1);
   assert.deepEqual((await db.query('select acknowledged_finding_ids, acknowledged_gap from public.publication_approvals')).rows,
     [{ acknowledged_finding_ids: requiredIds, acknowledged_gap: true }]);
+
+  await asOwner("select public.unpublish_article($1,'pt') as result", [article]);
+  await db.query("update public.buffer_settings set mode='live', generation=generation+1 where owner_id=$1", [owner]);
+  const republished = await effects(article, 'live');
+  assert.equal(republished.channels[0].effect, 'approve');
+  assert.equal((await effects(editorialOnly[0], 'live')).channels[0].effect, 'queue');
+  await assert.rejects(asOwner('select public.approve_and_publish_review_v4($1,$2,$3,$4,$5,$6,$7,$8) as result',
+    [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, true, req.token]), { code: '42501' });
+  await assert.rejects(release(req, requiredIds, true, unavailableLease.id, 'succeeded'), { message: 'PUBLICATION_STALE' });
+  const withdrawn = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
+  assert.ok(await release(await requirements(revision), requiredIds, true, unavailableLease.id, 'succeeded', withdrawn.lifecycleToken, republished.token, 'live'));
+  const latestDestinations = (await db.query("select d.mode,d.requires_approval from public.buffer_destinations d join public.publication_outbox o using(event_id) where o.article_id=$1 and o.publication_version=2", [article])).rows;
+  assert.deepEqual(latestDestinations, [{mode:'live',requires_approval:true}]);
 
   const correctable = { ...factualFinding, id: randomUUID(), quote: '**Second.**', suggestion: 'Updated second.',
     evidence: [{ relation: 'challenges', provenance: 'tavily_snippet', excerpt: 'The source provides a contradictory statement.',

@@ -20,6 +20,8 @@ const original: Revision = {
 };
 
 const noRequirements = {
+  effects: { token: 'c'.repeat(64), channels: [] },
+  renderedBody: '<p>Texto original.</p>',
   requirements: { ids: [], gap: false, token: 'b'.repeat(64) },
   coverage: { gap: false, checkedRevisionId: null, claimOnly: false },
 };

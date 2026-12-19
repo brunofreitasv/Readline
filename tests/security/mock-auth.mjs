@@ -213,6 +213,11 @@ export async function startMockAuth({
       }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
         const { mode } = await readBody(request);
+        if (mode === 'distribution-draft' || mode === 'distribution-rejected') {
+          if (mode === 'distribution-draft') await editorialDb.selectDraftBufferChannel();
+          else await editorialDb.rejectDistribution();
+          return json(response, 200, { mode });
+        }
         if (![null, 'error', 'missing', 'revision-failed'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
         if (mode === 'revision-failed' || reviewDetailsFault === 'revision-failed') {
           await editorialDb.setReviewReadFailure(mode === 'revision-failed');
@@ -228,12 +233,12 @@ export async function startMockAuth({
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v4|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb,
             token === 'local-test-fixture-admin-key' && path.endsWith('/cache_review_visible_text') ? 'service' : role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {
-            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|review_continuity|review_attempts|applied_review_edits|review_coverage|review_coverage_input)$/.test(path) ? 'write' : 'read');
+            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|publication_effects|publication_requirements|review_continuity|review_attempts|applied_review_edits|review_coverage|review_coverage_input)$/.test(path) ? 'write' : 'read');
             return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
           }
         } catch (error) {
@@ -460,6 +465,7 @@ export async function startFixtureApp({ signal, httpsSite = false, editorial = f
     WORKER_SECRET: 'local-test-fixture-worker',
     NEXT_TELEMETRY_DISABLED: '1',
     ...(process.env.READLINE_EDITORIAL_ARTICLE === '1' ? {
+      BUFFER_API_KEY: 'synthetic-no-network',
       GEMINI_API_KEY: 'synthetic-no-network', GEMINI_MODEL: 'gemini-2.5-flash', AI_MONTHLY_BUDGET_MICROUSD: '1000',
       AI_INPUT_MICROUSD_PER_MILLION: '1', AI_OUTPUT_MICROUSD_PER_MILLION: '1',
     } : {}),

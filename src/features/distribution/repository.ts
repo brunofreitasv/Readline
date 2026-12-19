@@ -6,6 +6,7 @@ import { mapJob } from '@/features/jobs/queue';
 import type { DistributionPreviewLeasedJob } from '@/features/jobs/types';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { createClient } from '@/lib/supabase/server';
+import { readBufferConfig } from './config';
 import type { ArticleDistribution, BufferPostStatus, BufferProviderHealth, DistributionChannel, DistributionDestination,
   DistributionMode, DistributionSettings, SelectedChannel } from './types';
 
@@ -52,6 +53,10 @@ export async function setBufferSettings(owner: Owner, update: {
     p_expected_generation: update.expectedGeneration, p_enabled: update.enabled, p_mode: update.mode,
     p_channel_ids: update.channelIds, p_key_expiry: update.keyExpiry,
   }) as DistributionSettings;
+}
+
+export function readPublicationEffects(client: Awaited<ReturnType<typeof createClient>>, articleId: string) {
+  return client.rpc('owner_publication_effects', { p_article_id: articleId, p_runtime_mode: readBufferConfig()?.mode ?? null });
 }
 
 const articleRetryEligibility = z.object({

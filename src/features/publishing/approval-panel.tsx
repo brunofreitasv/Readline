@@ -8,22 +8,46 @@ import { approveAndPublishAction, unpublishAction } from '@/features/publishing/
 import { ArticleDistributionPanel } from '@/features/distribution/article-panel';
 import type { PublicationPreview } from '@/features/publishing/service';
 import { publishGate } from './publish-gate';
+import type { PublicationEffects } from './publication-effects';
+
+export function PublicationConsequences({ channels }: Pick<PublicationEffects, 'channels'>) {
+  const labels = copy[useInterfaceLocale()];
+  return <div className="studio-flow studio-panel-divider">
+    <div>
+      <h3>{labels.blog}</h3>
+      <p>{labels.blogEffect}</p>
+    </div>
+    <div>
+      <h3>{labels.distribution}</h3>
+      {channels.length ? <ul className="studio-distribution-list">{channels.map(channel => <li key={channel.channelId}>
+        <strong>{channel.name}</strong>
+        <p>{labels[channel.effect]}</p>
+      </li>)}</ul> : <p>{labels.blogOnly}</p>}
+    </div>
+  </div>;
+}
 
 export function ApprovalPanel({ preview, publishDisabled = false, reviewActive = false, dirty = false, conflict = false, onPublicationChange, onFindingsChange }: {
   preview: PublicationPreview; publishDisabled?: boolean; reviewActive?: boolean; dirty?: boolean; conflict?: boolean;
   onPublicationChange: () => void; onFindingsChange: () => Promise<void>;
 }) {
   const labels = copy[useInterfaceLocale()];
-  const token = JSON.stringify([preview.lifecycleToken, editorialSnapshotKey(preview)]);
+  const token = JSON.stringify([preview.lifecycleToken, preview.effects.token, editorialSnapshotKey(preview)]);
   const [ack, setAck] = useState({ token, ids: new Set<string>(), gap: false });
   if (ack.token !== token) setAck({ token, ids: new Set(), gap: false });
   const required = preview.requirements;
   const findings = preview.findings.filter(finding => required.ids.includes(finding.id));
   const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
-  const publishedRevision = preview.publishedRevisionId;
+  const [confirmed, setConfirmed] = useState<{ revisionId: string; lifecycleToken: string } | null>(null);
+  const justPublished = confirmed?.revisionId === preview.id && confirmed.lifecycleToken === preview.lifecycleToken;
+  const publishedRevision = justPublished ? preview.id : preview.publishedRevisionId;
+  const publishedSlug = justPublished ? preview.slug : preview.publishedSlug;
   const changing = publishedRevision !== preview.id;
   const hasLive = publishedRevision || preview.hasHistoricalPublication || preview.publicationSourceConflict;
+  const firstEffect = preview.effects.channels[0]?.effect;
+  const publishLabel = preview.wasPublished ? labels.publishUpdate
+    : firstEffect === 'draft' ? labels.publishAndDraft : firstEffect === 'queue' ? labels.publishAndQueue : labels.publish;
   const allAcknowledged = ack.token === token && ack.ids.size === required.ids.length && (!required.gap || ack.gap);
   const gate = publishGate({ conflict: conflict || Boolean(preview.publicationSourceConflict), dirty,
     active: reviewActive, pending: changing && !allAcknowledged, live: publishedRevision === preview.id });
@@ -34,16 +58,19 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
     setMessage('');
     try {
       const result = await approveAndPublishAction({ revisionId: preview.id, expectedHash: preview.hash, review: preview.review, lifecycleToken: preview.lifecycleToken,
-        acknowledgedFindingIds: required.ids.filter(id => ack.ids.has(id)), acknowledgedGap: ack.gap, requirementsToken: required.token });
+        acknowledgedFindingIds: required.ids.filter(id => ack.ids.has(id)), acknowledgedGap: ack.gap,
+        requirementsToken: required.token, effectsToken: preview.effects.token });
       if (result.ok) {
+        setConfirmed({ revisionId: preview.id, lifecycleToken: preview.lifecycleToken });
         setMessage('published');
         await onFindingsChange();
         onPublicationChange();
         return;
       }
-      if (['FINDINGS_UNACKNOWLEDGED', 'REVIEW_STALE', 'REVIEW_ACTIVE', 'PUBLICATION_STALE', 'PUBLICATION_SOURCE_CONFLICT'].includes(result.code)) {
+      if (['EFFECTS_STALE', 'FINDINGS_UNACKNOWLEDGED', 'REVIEW_STALE', 'REVIEW_ACTIVE', 'PUBLICATION_STALE', 'PUBLICATION_SOURCE_CONFLICT'].includes(result.code)) {
         setAck({ token, ids: new Set(), gap: false });
         setMessage(result.code === 'REVIEW_ACTIVE' ? 'activeReview'
+          : result.code === 'EFFECTS_STALE' ? 'effectsStale'
           : result.code === 'PUBLICATION_STALE' ? 'publicationStale'
           : result.code === 'PUBLICATION_SOURCE_CONFLICT' ? 'sourceConflict'
           : 'staleReview');
@@ -66,7 +93,11 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
     try {
       const result = await unpublishAction({ articleId: preview.articleId, locale: preview.locale });
       setMessage(result.ok ? 'withdrawn' : 'withdrawFailed');
-      if (result.ok) { await onFindingsChange(); onPublicationChange(); }
+      if (result.ok) {
+        setConfirmed(null);
+        await onFindingsChange();
+        onPublicationChange();
+      }
     } catch {
       setMessage('withdrawFailed');
     } finally {
@@ -83,7 +114,7 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
         <p className="studio-meta">{labels.language} {preview.locale.toUpperCase()} · URL: {articlePath}/{preview.slug}</p>
         <h3 lang={preview.locale}>{preview.title}</h3>
         <p>Tags: {preview.tags.length ? preview.tags.join(', ') : labels.noTags}</p>
-        <pre className="studio-plain-preview" lang={preview.locale}>{preview.body}</pre>
+        <article className="markdown studio-article-preview" lang={preview.locale} dangerouslySetInnerHTML={{ __html: preview.renderedBody }} />
       </details>
       {gate === 'wait' && <p className="studio-feedback" role="status">{labels.activeReview}</p>}
       {gate === 'save' && <p className="studio-feedback" role="status">{labels.saveBeforePublish}</p>}
@@ -113,13 +144,14 @@ export function ApprovalPanel({ preview, publishDisabled = false, reviewActive =
       {publishedRevision && <p className="studio-meta">{!changing
         ? labels.statusLive : labels.statusOlder}</p>}
       {preview.publicationSourceConflict && <p className="studio-feedback" role="status">{labels.blocked}</p>}
+      {changing && <PublicationConsequences channels={preview.effects.channels} />}
       <div className="studio-actions studio-panel-divider">
         {changing && <button className="studio-button studio-button--primary" type="button"
           disabled={operation !== null || publishDisabled || gate !== 'ready' || !allAcknowledged}
           onClick={() => void publish()}>
-          {operation === 'publish' ? labels.publishing : preview.wasPublished ? labels.publishUpdate : labels.publish}
+          {operation === 'publish' ? labels.publishing : publishLabel}
         </button>}
-        {publishedRevision && preview.publishedSlug && <a className="studio-button" href={`${articlePath}/${preview.publishedSlug}`}>{labels.viewArticle}</a>}
+        {publishedRevision && publishedSlug && <a className="studio-button" href={`${articlePath}/${publishedSlug}`}>{labels.viewArticle}</a>}
         {hasLive && <button className="studio-button studio-button--danger" type="button" disabled={operation !== null || publishDisabled}
           onClick={() => void withdraw()}>{labels.withdraw}</button>}
       </div>

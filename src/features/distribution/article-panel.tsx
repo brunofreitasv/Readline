@@ -172,7 +172,7 @@ export function ArticleDistributionPanel({ articleId, published }: {
   }
 
   return <div className="studio-distribution studio-panel-divider" aria-labelledby="article-distribution-title">
-    <h3 id="article-distribution-title">{t("Distribuição")}</h3>
+    <h3 id="article-distribution-title">{t("Andamento da distribuição")}</h3>
     {!current && !error && <p className="studio-meta" role="status">{t("Consultando distribuição…")}</p>}
     {current && <ArticleDistributionStatus distribution={current.distribution} runtimeMode={current.runtimeMode}
       published={published} onApprove={destination => void approve(destination)} approving={error ? 'unavailable' : approving}

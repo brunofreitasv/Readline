@@ -117,7 +117,10 @@ test('failed review links directly to the single article diagnostics panel', asy
   }
 });
 
-test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context }) => {
+test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
+  const setDistribution = async (mode: 'distribution-draft' | 'distribution-rejected') => {
+    expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } })).ok()).toBe(true);
+  };
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
@@ -160,12 +163,16 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(editor).toHaveValue('Primeira edição.  A informação não tem fonte suficiente.');
 
+  await setDistribution('distribution-draft');
+  await page.reload();
+
   // A second client changes the review token while the first has no review.
   const second = await context.newPage();
   await second.goto('/studio/articles/' + articleId);
   await second.getByRole('link', { name: 'Revisar', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
-  const publish = page.getByRole('button', { name: 'Publicar', exact: true });
+  await expect(page.getByText('Criar rascunho no Buffer, sem postar')).toBeVisible();
+  const publish = page.getByRole('button', { name: 'Publicar no blog e criar rascunho', exact: true });
   const gap = page.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ });
   const inheritedWarning = page.getByRole('checkbox', { name: /Apontamento factual anterior: A informação/ });
   await expect(inheritedWarning).toBeVisible();
@@ -178,7 +185,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await second.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(second.getByText('Aguarde ou cancele a revisão para publicar', { exact: true })).toBeVisible();
   await expect(second.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ })).toHaveCount(0);
-  await expect(second.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
+  await expect(second.getByRole('button', { name: 'Publicar no blog e criar rascunho', exact: true })).toBeDisabled();
   await second.getByRole('link', { name: 'Revisar', exact: true }).click();
   await second.getByRole('button', { name: 'Cancelar revisão' }).click();
   await expect(second.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
@@ -191,13 +198,20 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(publish).toBeEnabled();
   await publish.click();
   await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Não há canais de distribuição para esta publicação.', { exact: true })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Ver artigo' })).toHaveAttribute('href', '/pt/artigos/fixture-private');
+  const publicLink = page.getByRole('link', { name: 'Ver artigo' });
+  await expect(publicLink).toHaveAttribute('href', '/pt/artigos/fixture-private');
+  await setDistribution('distribution-rejected');
+  await page.reload();
+  await expect(page.getByText('Falha na distribuição', { exact: true })).toBeVisible();
+  await expect(publicLink).toBeVisible();
+  await expect(publish).toHaveCount(0);
+  expect((await request.get('/pt/artigos/fixture-private')).status()).toBe(200);
 
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await editor.fill('Primeira edição atualizada.');
   await page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
+  await expect(page.getByText('Gerar nova prévia. Enviar só após sua aprovação neste canal')).toBeVisible();
   const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });
   await expect(update).toBeDisabled();
   await gap.check();
@@ -217,7 +231,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(update).toBeEnabled();
   await update.click();
   await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();
-  await expect(page.getByText('Não há canais de distribuição para esta publicação.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Na fila', { exact: true })).toBeVisible();
 
   await page.goto('/pt/artigos/fixture-private');
   await expect(page.getByText('Primeira edição atualizada.', { exact: true }).last()).toBeVisible();

@@ -111,6 +111,7 @@ const english = {
   "Não foi possível colocar a geração da prévia na fila.": "Could not queue preview generation.",
   "Não foi possível confirmar a nova tentativa.": "Could not confirm the retry.",
   "Distribuição": "Distribution",
+  "Andamento da distribuição": "Distribution status",
   "Consultando distribuição…": "Checking distribution…",
   "Atualizar status": "Refresh status",
   "Ainda não verificado": "Not checked yet",
