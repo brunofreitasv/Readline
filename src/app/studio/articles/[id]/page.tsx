@@ -33,7 +33,7 @@ export default async function ArticlePage({ params }: { params: Promise<{ id: st
     : current
     ? { articleId: current.articleId, locale: current.locale, title: current.title, slug: current.slug, body: current.body, tags: current.tags, sourceRevisionId: current.sourceRevisionId }
     : { articleId: id === 'new' ? '' : id, locale: sourceLocale, title: '', slug: '', body: '', tags: [], sourceRevisionId: null };
-  return <ArticleEditor initial={initial} workingToken={working?.token ?? null}
+  return <ArticleEditor initial={initial} workingToken={working?.token ?? null} savedAt={working?.saved_at ?? null}
     recoveredConflict={!!working && working.base_revision_id !== (current?.id ?? null)} current={current} history={history}
     archivedEditions={id !== 'new' ? <ArticleEditionArchive articleId={id} /> : null}
     articleDiagnostics={id !== 'new' ? <ArticleDiagnostics key={id} articleId={id} /> : null} />;

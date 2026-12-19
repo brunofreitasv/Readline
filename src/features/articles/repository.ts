@@ -39,18 +39,18 @@ export async function saveWorkingArticle(input: RevisionInput, expectedHeadId: s
     p_expected_head_id: expectedHeadId, p_expected_token: expectedToken, p_checkpoint: checkpoint,
   });
   if (error) throw new ArticleError(error.message);
-  const result = data as { token: string | null; revisionId: string | null } | null;
+  const result = data as { token: string | null; revisionId: string | null; savedAt: string | null } | null;
   if (!result) throw new ArticleError('SAVE_FAILED');
   const revision = result.revisionId ? await readSavedRevision(client, result.revisionId) : null;
-  return { token: result.token, revision };
+  return { token: result.token, revision, savedAt: result.savedAt };
 }
 
 export async function getWorkingArticle(articleId: string) {
   const client = await createClient();
   const { data, error } = await client.from('article_working_drafts')
-    .select('token,base_revision_id,title,slug,body,tags').eq('article_id', articleId).maybeSingle();
+    .select('token,base_revision_id,title,slug,body,tags,saved_at').eq('article_id', articleId).maybeSingle();
   if (error) throw new ArticleError('DRAFT_READ_FAILED');
-  return data as { token: string; base_revision_id: string | null; title: string; slug: string; body: string; tags: string[] } | null;
+  return data as { token: string; base_revision_id: string | null; title: string; slug: string; body: string; tags: string[]; saved_at: string | null } | null;
 }
 
 export async function saveRevision(owner: Owner, input: RevisionInput, expectedHeadId: string | null): Promise<Revision> {

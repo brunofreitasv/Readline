@@ -41,12 +41,34 @@ describe('one editable original', () => {
       initial: { ...original, articleId: '', locale: 'pt', title: '', body: '', slug: '' }, current: null, history: [],
     }));
     expect(html).toContain('Idioma original');
+    expect(html).toContain('Nenhuma alteração');
+    expect(html).toContain('Salvar versão');
+    expect(html).not.toContain('Salvar versão e revisar');
     expect(html).toMatch(/<option value="pt" selected="">Português/);
     expect(html).toMatch(/<option value="en">Inglês/);
     const existing = renderToStaticMarkup(createElement(ArticleEditor, { initial: original, current: original, history: [] }));
     expect(existing).not.toContain('Idioma original:');
     expect(existing).not.toContain('<select');
     expect(existing).not.toMatch(/Preparar publicação|revisão das duas versões|Usar este idioma como original/);
+  });
+
+  it('restores the timestamp for a saved draft without starting an AI review', () => {
+    const html = renderToStaticMarkup(createElement(ArticleEditor, {
+      initial: { ...original, articleId: original.articleId, title: 'Draft title' }, current: original, history: [],
+      workingToken: 'token', savedAt: '2026-12-19T21:44:00.000Z',
+    }));
+    expect(html).toContain('Rascunho salvo às 18h44');
+    expect(html).not.toContain('Revisão em andamento');
+  });
+
+  it('shows the untitled legacy draft state and keeps version save disabled without a title', () => {
+    const html = renderToStaticMarkup(createElement(ArticleEditor, {
+      initial: { ...original, title: '', slug: '', articleId: original.articleId }, current: original, history: [],
+      workingToken: 'token', savedAt: null,
+    }));
+    expect(html).toContain('Rascunho sem título salvo');
+    expect(html).toContain('Inclua um título para salvar uma versão.');
+    expect(html).toMatch(/<button[^>]+disabled=""[^>]*>Salvar versão/);
   });
 
   it('does not mount translation actions or job state even for an existing active legacy edition', () => {

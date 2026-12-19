@@ -97,6 +97,8 @@ export async function startMockAuth({
   let alternateEdition = null;
   let reviewDetailsFault = null;
   let diagnosticsFault = false;
+  let delayNextDraftSave = false;
+  let failNextDraftSave = false;
   const editorialDb = editorial || articleFixture ? await startEditorialDb(ownerId, otherId, articleFixture ? draft : null) : null;
 
   function issueSession(role, options = {}) {
@@ -213,6 +215,14 @@ export async function startMockAuth({
       }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
         const { mode } = await readBody(request);
+        if (mode === 'delay-next-draft-save') {
+          delayNextDraftSave = true;
+          return json(response, 200, { mode });
+        }
+        if (mode === 'fail-next-draft-save') {
+          failNextDraftSave = true;
+          return json(response, 200, { mode });
+        }
         if (mode === 'distribution-snapshot') {
           return json(response, 200, { mode, snapshot: await editorialDb.distributionSnapshot() });
         }
@@ -240,6 +250,11 @@ export async function startMockAuth({
         return json(response, 500, { message: 'Synthetic publication effects read error.' });
       }
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
+        if (method === 'POST' && path.endsWith('/save_working_article') && failNextDraftSave) {
+          failNextDraftSave = false;
+          await readBody(request);
+          return json(response, 503, { message: 'Synthetic connection loss.' });
+        }
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
           const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article)$/.test(path);
@@ -248,6 +263,10 @@ export async function startMockAuth({
             token === 'local-test-fixture-admin-key' && serviceRpc ? 'service' : role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {
+            if (path.endsWith('/save_working_article') && delayNextDraftSave) {
+              delayNextDraftSave = false;
+              await new Promise(resolve => setTimeout(resolve, 900));
+            }
             record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|publication_effects|publication_requirements|review_continuity|review_attempts|applied_review_edits|review_coverage|review_coverage_input)$/.test(path) ? 'write' : 'read');
             return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
           }

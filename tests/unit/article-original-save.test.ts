@@ -41,8 +41,8 @@ describe('original article edits', () => {
 
   it('preserves an explicit source URL edit and the expected head', async () => {
     setup();
-    m.rpc.mockResolvedValue({ data: { revisionId: original.id, token: null }, error: null });
-    expect((await saveWorkingArticleAction(input, original.id, null, true)).ok).toBe(true);
+    m.rpc.mockResolvedValue({ data: { revisionId: original.id, token: null, savedAt: null }, error: null });
+    expect(await saveWorkingArticleAction(input, original.id, null, true)).toMatchObject({ ok: true, savedAt: null });
     expect(m.rpc).toHaveBeenCalledOnce();
     expect(m.rpc).toHaveBeenCalledWith('save_working_article', expect.objectContaining({
       p_slug: 'new-url', p_locale: 'en', p_expected_head_id: original.id, p_checkpoint: true,
@@ -51,11 +51,24 @@ describe('original article edits', () => {
 
   it('does not normalize a partially typed slug until a checkpoint', async () => {
     setup();
-    m.rpc.mockResolvedValue({ data: { revisionId: null, token: original.id }, error: null });
-    expect((await saveWorkingArticleAction(input, original.id, null, false)).ok).toBe(true);
+    const savedAt = '2026-12-19T21:44:00.000Z';
+    m.rpc.mockResolvedValue({ data: { revisionId: null, token: original.id, savedAt }, error: null });
+    expect(await saveWorkingArticleAction(input, original.id, null, false)).toMatchObject({ ok: true, savedAt, token: original.id });
     expect(m.rpc).toHaveBeenCalledWith('save_working_article', expect.objectContaining({
       p_slug: input.slug, p_expected_head_id: original.id, p_checkpoint: false,
     }));
+  });
+
+  it('returns the persisted save time when reopening a working draft', async () => {
+    const savedAt = '2026-12-19T21:44:00.000Z';
+    m.from.mockImplementation(() => {
+      const query = { select: vi.fn(() => query), eq: vi.fn(() => query), maybeSingle: async () => ({ data: { token: original.id,
+        base_revision_id: original.id, title: 'Guide', slug: 'guide', body: original.body, tags: [], saved_at: savedAt }, error: null }) };
+      return query;
+    });
+    const { getWorkingArticle } = await import('@/features/articles/repository');
+    expect(await getWorkingArticle(input.articleId)).toMatchObject({ saved_at: savedAt });
+    expect(m.from).toHaveBeenCalledWith('article_working_drafts');
   });
 
   it('keeps an archived target read-only even when a review suggests a change', async () => {

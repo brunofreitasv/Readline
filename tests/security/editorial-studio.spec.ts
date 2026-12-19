@@ -26,7 +26,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     expect((await page.goto('/studio/distribution/' + revisionId))?.status()).toBe(404);
     await page.goto('/studio/articles/' + articleId + '?step=review');
     await expect(page.getByRole('heading', { name: 'Revisar artigo' })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'Solicitar revisão' })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Revisar com IA' })).toHaveCount(1);
     await expect(page.getByRole('heading', { name: 'Revisão editorial' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Checagem factual' })).toBeVisible();
     await expect(page.getByText(/Preparar LinkedIn e Substack/)).toHaveCount(0);
@@ -191,7 +191,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(publish).toBeDisabled();
   await gap.check();
   await expect(publish).toBeEnabled();
-  await second.getByRole('button', { name: 'Solicitar revisão' }).click();
+  await second.getByRole('button', { name: 'Revisar com IA' }).click();
   await second.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(second.getByText('Aguarde ou cancele a revisão para publicar', { exact: true })).toBeVisible();
   await expect(second.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ })).toHaveCount(0);
@@ -236,7 +236,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
 
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await editor.fill('Primeira edição atualizada.');
-  await page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(page.getByText('Gerar nova prévia. Enviar só após sua aprovação neste canal')).toBeVisible();
   const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });

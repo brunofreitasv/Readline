@@ -2,7 +2,7 @@
 
 import { requireOwner } from '@/features/auth/owner';
 import { ArticleError, saveWorkingArticle, softDeleteArticle } from './repository';
-import type { RevisionInput } from './types';
+import type { Revision, RevisionInput } from './types';
 import { renderMarkdown } from '@/lib/markdown';
 import { isSameOriginRequest } from '@/lib/security/same-origin';
 import { z } from 'zod';
@@ -12,8 +12,12 @@ const workingInput = z.object({
   body: z.string().max(100000), tags: z.array(z.string().max(200)).max(100), sourceRevisionId: z.null(),
 });
 
+type SaveWorkingArticleResult =
+  | { ok: true; token: string | null; revision: Revision | null; savedAt: string | null }
+  | { ok: false; code: 'FAILED' | 'CONFLICT' };
+
 export async function saveWorkingArticleAction(input: RevisionInput, expectedHeadId: string | null,
-  expectedToken: string | null, checkpoint: boolean) {
+  expectedToken: string | null, checkpoint: boolean): Promise<SaveWorkingArticleResult> {
   if (!(await isSameOriginRequest())) return { ok: false, code: 'FAILED' } as const;
   await requireOwner();
   const parsed = workingInput.safeParse(input);

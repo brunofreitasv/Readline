@@ -364,25 +364,25 @@ test.describe('owner Studio shell', () => {
     const title = `Rascunho de teste ${randomUUID()}`;
     await page.goto('/studio/articles/new');
     const main = page.getByRole('main');
-    const save = main.getByRole('button', { name: 'Salvar versão e revisar', exact: true });
-    const status = main.getByRole('status').filter({ hasText: /^(Salvo|Alterações pendentes|Salvando…)$/ });
+    const save = main.getByRole('button', { name: 'Salvar versão', exact: true });
+    const status = main.getByRole('status').filter({ hasText: /^(Nenhuma alteração|Versão salva|Alterações locais|Salvando rascunho…)$/ });
     await expect(save).toBeDisabled();
-    await expect(status).toHaveText('Salvo');
+    await expect(status).toHaveText('Nenhuma alteração');
     await main.getByRole('textbox', { name: 'Título' }).fill(title);
     await expect(save).toBeEnabled();
     await expect(save).toHaveClass(/studio-button--primary/);
-    await expect(status).toHaveText('Alterações pendentes');
+    await expect(status).toHaveText('Alterações locais');
 
     try {
       await main.getByRole('textbox', { name: 'Markdown' }).fill('Um rascunho para verificar **Markdown**.');
       await save.click();
-      await expect(status).toHaveText('Salvo');
+      await expect(status).toHaveText('Versão salva');
       await expect(save).toBeDisabled();
       await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
       await expect(main.getByRole('region', { name: 'Prévia', exact: true })).toContainText('Um rascunho para verificar Markdown.');
       await expect(save).not.toHaveClass(/studio-button--primary/);
       await expect(main.getByRole('button', { name: 'Remover artigo' })).toHaveClass(/studio-button--danger/);
-      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
+      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar versão', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
       await expect(main.getByRole('textbox', { name: 'Markdown' })).toHaveCSS('font-family', /JetBrains Mono/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } finally {

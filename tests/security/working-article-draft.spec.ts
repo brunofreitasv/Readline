@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('short pauses recover a private draft without filling revision history', async ({ page, context }) => {
+test('draft saves keep time receipts, avoid revisions, and require explicit version and AI actions', async ({ page, context, request }) => {
   test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires the migrated loopback fixture');
   await context.route('**/*', route => ['http://localhost:3039', 'http://127.0.0.1:54389'].includes(new URL(route.request().url()).origin)
     ? route.continue() : route.abort());
@@ -8,38 +8,72 @@ test('short pauses recover a private draft without filling revision history', as
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
   await page.getByRole('link', { name: 'Novo artigo' }).click();
+  await page.clock.install({ time: new Date('2026-12-19T21:44:00.000Z') });
+  expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode: 'delay-next-draft-save' } })).ok()).toBe(true);
   await page.getByLabel('Título').fill('Meu rascunho privado');
   const markdown = page.getByRole('textbox', { name: 'Markdown', exact: true });
+  const saveStatus = page.locator('.studio-save-status');
   await markdown.fill('Primeira alteração');
-  await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
+  await page.clock.fastForward(3100);
+  await expect(saveStatus).toHaveText('Salvando rascunho…');
+  await markdown.fill('Texto mais novo durante a resposta lenta');
+  await page.waitForTimeout(1000);
+  await expect(saveStatus).toHaveText('Alterações locais');
+  await page.clock.fastForward(3100);
+  await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
   await expect(page).toHaveURL(/\/studio\/articles\/[\da-f-]{36}$/);
-  await markdown.fill('Segunda alteração');
-  await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
+  await expect(markdown).toHaveValue('Texto mais novo durante a resposta lenta');
   await expect(page.getByText('Histórico de revisões', { exact: true })).toHaveCount(0);
+  expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode: 'fail-next-draft-save' } })).ok()).toBe(true);
+  await markdown.fill('Texto preservado após perda de conexão');
+  await page.clock.fastForward(3100);
+  await expect(saveStatus).toHaveText('Não foi possível salvar o rascunho. Tente novamente.');
+  await page.getByRole('button', { name: 'Tentar salvar novamente' }).click();
+  await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
+  await expect(markdown).toHaveValue('Texto preservado após perda de conexão');
+  const savedStatus = await saveStatus.textContent();
   const draftUrl = page.url();
   await page.getByRole('link', { name: 'Artigos', exact: true }).click();
   await page.getByRole('link', { name: 'Meu rascunho privado', exact: true }).click();
   await expect(page).toHaveURL(draftUrl);
   await page.reload();
-  await expect(markdown).toHaveValue('Segunda alteração');
+  await expect(markdown).toHaveValue('Texto mais novo durante a resposta lenta');
+  await expect(saveStatus).toHaveText(savedStatus!);
   await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Salvar versão e revisar' }).click();
+  await page.getByRole('button', { name: 'Salvar versão' }).evaluate(button => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  });
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Revisar artigo' })).toBeVisible();
   const history = page.locator('details').filter({ has: page.getByText('Histórico de revisões', { exact: true }) }).first();
   await history.locator('summary').first().click();
   await expect(history.locator('.studio-history > li')).toHaveCount(1);
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
-  await expect(markdown).toHaveValue('Segunda alteração');
+  await markdown.fill('Salvar versão sem iniciar a revisão');
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar versão e continuar' }).click();
+  await expect(page).toHaveURL(/step=review/);
+  await expect(saveStatus).toHaveText('Versão salva');
+  await expect(page.getByRole('button', { name: 'Revisar com IA' })).toBeVisible();
+  await expect(page.getByText('Não solicitada', { exact: true })).toBeVisible();
+  await expect(history.locator('.studio-history > li')).toHaveCount(2);
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await markdown.fill('Salvar antes de permanecer em Publicar');
+  await page.getByRole('link', { name: 'Publicar', exact: true }).click();
+  await page.getByRole('button', { name: 'Salvar versão e continuar' }).click();
+  await expect(page).toHaveURL(/step=publish/);
+  await expect(saveStatus).toHaveText('Versão salva');
+  await expect(history.locator('.studio-history > li')).toHaveCount(3);
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
 
   // Autosave stays in the private draft after long idle periods; only an explicit save creates a version.
-  await page.clock.install();
   await page.clock.fastForward(600_000);
   await markdown.fill('Terceira alteração');
   await page.clock.fastForward(3100);
-  await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
-  await expect(history.locator('.studio-history > li')).toHaveCount(1);
+  await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
+  await expect(history.locator('.studio-history > li')).toHaveCount(3);
   await page.clock.fastForward(600_000);
-  await expect(page.getByText('Rascunho salvo.', { exact: true })).toBeVisible();
-  await expect(history.locator('.studio-history > li')).toHaveCount(1);
+  await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
+  await expect(history.locator('.studio-history > li')).toHaveCount(3);
 });

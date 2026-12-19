@@ -15,6 +15,7 @@ import { withoutSupersededFindings } from './review-continuity';
 import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
+import { publishGate } from '@/features/publishing/publish-gate';
 
 type Props = {
   revision: Revision; editorBusy: boolean; onRevision: (revision: Revision) => void;
@@ -62,6 +63,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const activeJobId = state?.active ? state.job?.id : null;
   const active = Boolean(state?.active);
   const failureCode = state?.job?.status === 'failed' ? state.job.errorCode : null;
+  const draftGate = publishGate({ conflict, dirty, active: editorBusy || busy || active, pending: false, live: false });
 
   const refresh = useCallback(async () => {
     const version = ++request.current;
@@ -243,7 +245,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         </label>
       </details>}
       <div className="studio-actions">
-        <button className="studio-button" type="button" disabled={busy || editorBusy || active || refreshing || !state?.enabled}
+        <button className="studio-button" type="button" disabled={draftGate !== 'ready' || refreshing || !state?.enabled}
           onClick={() => void perform(async () => {
             const result = await requestReviewAction(revision.id, { sources: sourceHints, recheck });
             if (!result.ok) throw new Error(result.code);

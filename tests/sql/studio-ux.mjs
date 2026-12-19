@@ -35,6 +35,29 @@ try {
   const asOwner = (...args) => rpc('authenticated', ...args);
   const asWorker = (...args) => rpc('service_role', ...args);
   const state = () => asOwner('select public.owner_review_attempts($1) as result', [revision]);
+  const [draftArticle, draftRevision] = [randomUUID(), randomUUID()];
+  await db.query("insert into public.articles(id,owner_id,source_locale) values ($1,$2,'pt')", [draftArticle, owner]);
+  await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Draft','draft','Original',repeat('c',64))", [draftRevision, draftArticle]);
+  await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)", [draftArticle, draftRevision]);
+  const saveDraft = (body, token = null, checkpoint = false) => asOwner(
+    'select public.save_working_article($1,\'pt\',\'Draft\',\'draft\',$2,\'{}\',repeat(\'d\',64),$3,$4,$5) as result',
+    [draftArticle, body, draftRevision, token, checkpoint]);
+  const draftCount = async () => Number((await db.query('select count(*) as count from public.article_revisions where article_id=$1', [draftArticle])).rows[0].count);
+  const firstDraftSave = await saveDraft('First autosave');
+  const firstSavedAt = (await db.query('select saved_at::text from public.article_working_drafts where article_id=$1', [draftArticle])).rows[0].saved_at;
+  assert.ok(firstSavedAt);
+  assert.equal(Date.parse(firstDraftSave.savedAt), Date.parse(firstSavedAt));
+  const versionsBeforeAutosave = await draftCount();
+  const secondDraftSave = await saveDraft('Delayed newer autosave', firstDraftSave.token);
+  const secondSavedAt = (await db.query('select saved_at::text from public.article_working_drafts where article_id=$1', [draftArticle])).rows[0].saved_at;
+  assert.ok(secondSavedAt);
+  assert.equal(Date.parse(secondDraftSave.savedAt), Date.parse(secondSavedAt));
+  assert.equal(await draftCount(), versionsBeforeAutosave);
+  const reviewRequestsAfterSave = Number((await db.query("select count(*) as count from public.jobs where kind='review' and revision_id=$1", [draftRevision])).rows[0].count);
+  assert.equal(reviewRequestsAfterSave, 0);
+  const explicitVersion = await saveDraft('Saved explicit version', secondDraftSave.token, true);
+  assert.equal(explicitVersion.savedAt, null);
+  assert.equal(await draftCount(), versionsBeforeAutosave + 1);
   const enqueue = () => asOwner("select public.enqueue_job('review',$1,'{}') as result", [revision]);
   const claim = () => asWorker('select public.claim_job() as result');
   const finish = (job, status, checkpoint, findings = []) => asWorker(

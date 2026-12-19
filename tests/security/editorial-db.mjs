@@ -180,7 +180,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     if (path === '/rest/v1/articles') return db.query(role, `select a.*,
       coalesce((select jsonb_agg(jsonb_build_object('locale', h.locale, 'article_revisions', jsonb_build_object('title',r.title)))
         from public.article_heads h join public.article_revisions r on r.id=h.revision_id where h.article_id=a.id), '[]'::jsonb) as article_heads,
-      -- Keep mutable drafts separate from immutable revision history.\n      (select jsonb_build_object('title', w.title) from public.article_working_drafts w where w.article_id=a.id) as article_working_drafts
+      (select jsonb_build_object('title', w.title, 'saved_at', w.saved_at) from public.article_working_drafts w where w.article_id=a.id) as article_working_drafts
       from public.articles a where a.deleted_at is null order by a.updated_at desc`);
     if (path === '/rest/v1/article_heads') return db.query(role, `select h.*,to_jsonb(r) as revision from public.article_heads h
       join public.article_revisions r on r.id=h.revision_id where h.article_id=$1 and h.locale=$2`, [eq('article_id'),eq('locale')]);

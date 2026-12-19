@@ -24,7 +24,7 @@ for (const locale of ['pt', 'en'] as const) {
       await page.getByRole('textbox', { name: 'Slug', exact: true }).fill(slug);
       const markdown = page.getByRole('textbox', { name: 'Markdown', exact: true });
       await markdown.fill(liveBody);
-      await page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }).click();
+      await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
       await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
       articleId = page.url().split('/').pop()!;
       await expect(language).toHaveCount(0);
@@ -52,7 +52,7 @@ for (const locale of ['pt', 'en'] as const) {
       await expect(markdown).toHaveValue(liveBody);
 
       await markdown.fill(draftBody);
-      await expect(page.getByText('Salvo', { exact: true })).toBeVisible();
+      await expect(page.locator('.studio-save-status')).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
       await expect(publish).toBeEnabled();
       const response = await page.request.get(publicPath + slug);
       expect(response.ok()).toBe(true);
