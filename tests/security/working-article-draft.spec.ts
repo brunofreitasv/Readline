@@ -8,7 +8,8 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
   await page.getByRole('link', { name: 'Novo artigo' }).click();
-  await page.clock.install({ time: new Date('2026-12-19T21:44:00.000Z') });
+  // Keep the router cache on the same timeline as the initial navigation.
+  await page.clock.install();
   expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode: 'delay-next-draft-save' } })).ok()).toBe(true);
   await page.getByLabel('Título').fill('Meu rascunho privado');
   const markdown = page.getByRole('textbox', { name: 'Markdown', exact: true });
