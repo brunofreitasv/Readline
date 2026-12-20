@@ -422,10 +422,10 @@ test.describe('owner Studio shell', () => {
       ]);
       if (heads.error) throw heads.error;
       await page.goto(`/studio/articles/${articleId}`);
-      await page.getByText('Histórico de revisões', { exact: true }).click();
+      await page.getByText('Histórico de versões', { exact: true }).click();
       const archived = page.getByRole('listitem').filter({ hasText: 'Previous translation' });
-      await archived.getByText('Ver revisão', { exact: true }).click();
-      const archivedMarkdown = archived.getByRole('textbox', { name: 'Markdown desta revisão' });
+      await archived.getByText('Ver versão', { exact: true }).click();
+      const archivedMarkdown = archived.getByRole('textbox', { name: 'Markdown desta versão' });
       await expect(archivedMarkdown).toHaveValue('A previous English draft.');
       await expect(archivedMarkdown).not.toBeEditable();
       await expect(archived.getByRole('button', { name: 'Copiar Markdown' })).toBeVisible();

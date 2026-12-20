@@ -24,7 +24,7 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
   await expect(page).toHaveURL(/\/studio\/articles\/[\da-f-]{36}$/);
   await expect(markdown).toHaveValue('Texto mais novo durante a resposta lenta');
-  await expect(page.getByText('Histórico de revisões', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Histórico de versões', { exact: true })).toHaveCount(0);
   expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode: 'fail-next-draft-save' } })).ok()).toBe(true);
   await markdown.fill('Texto preservado após perda de conexão');
   await page.clock.fastForward(3100);
@@ -47,10 +47,12 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   });
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Revisar artigo' })).toBeVisible();
-  const history = page.locator('details').filter({ has: page.getByText('Histórico de revisões', { exact: true }) }).first();
-  await history.locator('summary').first().click();
-  await expect(history.locator('.studio-history > li')).toHaveCount(1);
+  const history = page.getByText('Histórico de versões', { exact: true });
+  const versions = history.locator('..').locator('.studio-history > li');
+  await expect(history).toBeHidden();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await history.click();
+  await expect(versions).toHaveCount(1);
   await markdown.fill('Salvar versão sem iniciar a revisão');
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await page.getByRole('button', { name: 'Salvar versão e continuar' }).click();
@@ -58,25 +60,27 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await expect(saveStatus).toHaveText('Versão salva');
   await expect(page.getByRole('button', { name: 'Revisar com IA' })).toBeVisible();
   await expect(page.getByText('Não solicitada', { exact: true })).toBeVisible();
-  await expect(history.locator('.studio-history > li')).toHaveCount(2);
+  await expect(history).toBeHidden();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await expect(versions).toHaveCount(2);
   await markdown.fill('Salvar antes de permanecer em Publicar');
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   await page.getByRole('button', { name: 'Salvar versão e continuar' }).click();
   await expect(page).toHaveURL(/step=publish/);
   await expect(saveStatus).toHaveText('Versão salva');
-  await expect(history.locator('.studio-history > li')).toHaveCount(3);
+  await expect(history).toBeHidden();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await expect(versions).toHaveCount(3);
 
   // Autosave stays in the private draft after long idle periods; only an explicit save creates a version.
   await page.clock.fastForward(600_000);
   await markdown.fill('Terceira alteração');
   await page.clock.fastForward(3100);
   await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
-  await expect(history.locator('.studio-history > li')).toHaveCount(3);
+  await expect(versions).toHaveCount(3);
   await page.clock.fastForward(600_000);
   await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
-  await expect(history.locator('.studio-history > li')).toHaveCount(3);
+  await expect(versions).toHaveCount(3);
 });
 
 test('two tabs reconcile the current working draft and retry against a newer token', async ({ page, context }) => {
@@ -143,6 +147,6 @@ test('two tabs reconcile the current working draft and retry against a newer tok
   await expect(secondStatus).toHaveText('Versão salva');
   await second.reload();
   await expect(secondBody).toHaveValue('Meu texto em conflito');
-  await second.getByText('Histórico de revisões', { exact: true }).click();
+  await second.getByText('Histórico de versões', { exact: true }).click();
   await expect(second.locator('.studio-history > li')).toHaveCount(2);
 });

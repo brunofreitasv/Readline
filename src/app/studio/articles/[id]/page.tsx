@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { ArticleEditionArchive } from '@/features/articles/edition-archive';
 import { ArticleEditor } from '@/features/articles/editor';
-import { ArticleDiagnostics } from '@/features/observability/diagnostic-timeline';
 import type { Locale } from '@/features/articles/types';
 import { getArticleDraftSnapshot, getHistory } from '@/features/articles/repository';
 
@@ -28,6 +27,5 @@ export default async function ArticlePage({ params }: { params: Promise<{ id: st
   ]);
   const history = [...originalHistory, ...alternateHistory].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return <ArticleEditor {...draft} history={history}
-    archivedEditions={id !== 'new' ? <ArticleEditionArchive articleId={id} /> : null}
-    articleDiagnostics={id !== 'new' ? <ArticleDiagnostics key={id} articleId={id} /> : null} />;
+    archivedEditions={id !== 'new' ? <ArticleEditionArchive articleId={id} /> : null} />;
 }

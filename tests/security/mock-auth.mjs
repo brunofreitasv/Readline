@@ -504,6 +504,9 @@ export async function startFixtureApp({ signal, httpsSite = false, editorial = f
       BUFFER_API_KEY: 'synthetic-no-network',
       GEMINI_API_KEY: 'synthetic-no-network', GEMINI_MODEL: 'gemini-2.5-flash', AI_MONTHLY_BUDGET_MICROUSD: '1000',
       AI_INPUT_MICROUSD_PER_MILLION: '1', AI_OUTPUT_MICROUSD_PER_MILLION: '1',
+      ...(process.env.READLINE_TEST_SOURCE_FORM === '1' ? {
+        TAVILY_API_KEY: 'synthetic-no-network', AI_SEARCH_MICROUSD_PER_REQUEST: '1',
+      } : {}),
     } : {}),
   };
   const next = fileURLToPath(new URL('../../node_modules/next/dist/bin/next', import.meta.url));

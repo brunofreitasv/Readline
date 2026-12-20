@@ -15,9 +15,9 @@ it('reads stripped SQL rows and preserves the exact timestamp in the pagination 
     diagnosticId, runId, revisionId, createdAt, stage: 'review.gemini',
     outcome: 'failed', code: 'PROVIDER_UNAVAILABLE', providerBody: 'SHOULD_NOT_REACH_STUDIO',
   }], error: null });
-  const result = await readStudioDiagnostics({ articleId, scope: 'editorial', before: { at: createdAt, id: diagnosticId } });
+  const result = await readStudioDiagnostics({ articleId, scope: 'review', before: { at: createdAt, id: diagnosticId } });
   expect(rpc.mock.lastCall).toEqual(['owner_operational_diagnostics', {
-    p_article_id: articleId, p_workflow: 'editorial', p_before_at: createdAt, p_before_id: diagnosticId, p_limit: 21,
+    p_article_id: articleId, p_workflow: 'review', p_before_at: createdAt, p_before_id: diagnosticId, p_limit: 21,
   }]);
   expect(result).toEqual({
     ok: true, hasMore: false, rows: [{
@@ -29,10 +29,16 @@ it('reads stripped SQL rows and preserves the exact timestamp in the pagination 
 
 it('never exposes a raw RPC failure and validates the client-supplied scope', async () => {
   rpc.mockResolvedValueOnce({ data: null, error: new Error('SHOULD_NOT_REACH_STUDIO') });
-  await expect(readStudioDiagnostics({ articleId, scope: 'editorial' })).resolves.toEqual({ ok: false });
+  await expect(readStudioDiagnostics({ articleId, scope: 'review' })).resolves.toEqual({ ok: false });
   rpc.mockClear();
-  await expect(readStudioDiagnostics({ articleId, scope: 'editorial', eventId: diagnosticId })).resolves.toEqual({ ok: false });
+  await expect(readStudioDiagnostics({ articleId, scope: 'review', eventId: diagnosticId })).resolves.toEqual({ ok: false });
   expect(rpc).not.toHaveBeenCalled();
+});
+
+it('reads only publication events for the Blog section of publishing diagnostics', async () => {
+  rpc.mockResolvedValueOnce({ data: [], error: null });
+  await readStudioDiagnostics({ articleId, scope: 'publication' });
+  expect(rpc.mock.lastCall?.[1]).toMatchObject({ p_workflow: 'publication' });
 });
 
 it('passes the selected publication event through to the diagnostics query', async () => {

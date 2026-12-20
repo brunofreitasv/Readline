@@ -12,9 +12,10 @@ import type { ArticleDraftSnapshot, Revision } from './types';
 import { deleteDraftAction, loadArticleDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 import { publishGate } from '@/features/publishing/publish-gate';
 import { ArticlePreview } from './article-preview';
+import { ArticleDiagnostics } from '@/features/observability/diagnostic-timeline';
 
 type Props = Pick<ArticleDraftSnapshot, 'initial' | 'current'> & Partial<Omit<ArticleDraftSnapshot, 'initial' | 'current'>> & {
-  history: Revision[]; archivedEditions?: ReactNode; articleDiagnostics?: ReactNode;
+  history: Revision[]; archivedEditions?: ReactNode;
 };
 const AUTOSAVE_IDLE_MS = 3000;
 const MAX_UNSAVED_MS = 15000;
@@ -68,7 +69,7 @@ function HistoryRevisionDetails({ revision, archived }: { revision: Revision; ar
   </details>;
 }
 
-export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, articleDiagnostics, workingToken = null, savedAt: initialSavedAt = null, recoveredConflict = false }: Props) {
+export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, workingToken = null, savedAt: initialSavedAt = null, recoveredConflict = false }: Props) {
   const interfaceLocale = useInterfaceLocale();
   const labels = copy[interfaceLocale];
   const revisionTime = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
@@ -409,6 +410,15 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       <button className="studio-button" type="button" aria-pressed={writingView === 'preview'} onClick={() => toggleWritingView('preview')}>{labels.preview}</button>
     </div>
     </div>
+    {archivedEditions}
+    {history.length > 0 && <details className="studio-panel studio-history-details">
+      <summary>{labels.history}</summary>
+      <ol className="studio-history">{history.map((revision) => <li key={revision.id}>
+        <span><span lang={revision.locale}>{revision.title}</span> · {revision.locale.toUpperCase()} · <time className="studio-meta" dateTime={revision.createdAt}>{revisionTime.format(new Date(revision.createdAt))} UTC</time></span>
+        {!isArchived(revision) && <button className="studio-button" type="button" disabled={applyingReview || busy || needsReconciliation || revision.id === head?.id} onClick={() => restore(revision)}>{labels.restore}</button>}
+        <HistoryRevisionDetails revision={revision} archived={isArchived(revision)} />
+      </li>)}</ol>
+    </details>}
     </section>
     {status === 'saveFailed' && !needsReconciliation && <button className="studio-button" type="button" disabled={busy || applyingReview}
       onClick={() => void save(retryCheckpoint.current)}>{labels.retrySave}</button>}
@@ -423,15 +433,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint}
       conflict={needsReconciliation} onPublicationVersion={updatePublishedVersion} />}
-    {archivedEditions}
-    {history.length > 0 && <details className="studio-panel studio-history-details">
-      <summary>{labels.history}</summary>
-      <ol className="studio-history">{history.map((revision) => <li key={revision.id}>
-        <span><span lang={revision.locale}>{revision.title}</span> · {revision.locale.toUpperCase()} · <time className="studio-meta" dateTime={revision.createdAt}>{revisionTime.format(new Date(revision.createdAt))} UTC</time></span>
-        {!isArchived(revision) && <button className="studio-button" type="button" disabled={applyingReview || busy || needsReconciliation || revision.id === head?.id} onClick={() => restore(revision)}>{labels.restore}</button>}
-        <HistoryRevisionDetails revision={revision} archived={isArchived(revision)} />
-      </li>)}</ol>
-    </details>}
-    {articleDiagnostics}
+    {draft.articleId && step !== 'write' && <ArticleDiagnostics
+      key={draft.articleId + ':' + step} articleId={draft.articleId} step={step} />}
   </main>;
 }

@@ -17,15 +17,23 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
   await page.goto('/studio/articles/' + articleId);
-  const summary = page.getByText('Diagnósticos do artigo', { exact: true });
+  const versions = page.getByText('Histórico de versões', { exact: true });
+  const reviewSummary = page.getByText('Diagnósticos de revisão', { exact: true });
+  const publishSummary = page.getByText('Diagnósticos de publicação e distribuição', { exact: true });
+  const tab = (name: string) => page.getByRole('link', { name, exact: true });
+  await expect(versions).toBeVisible();
+  await expect(reviewSummary).toBeHidden();
+  await expect(publishSummary).toBeHidden();
+  await tab('Revisar').click();
+  await expect(versions).toBeHidden();
+  await expect(publishSummary).toBeHidden();
+  const summary = reviewSummary;
   await expect(summary).toHaveCount(1);
-  await expect(summary).not.toHaveAttribute('open', '');
   await expect(page.getByText('Histórico operacional', { exact: true })).toHaveCount(0);
   const history = summary.locator('..');
-  const area = history.getByRole('combobox', { name: 'Área do diagnóstico' });
-  await expect(area).toHaveCount(0);
+  await expect(history).toHaveJSProperty('open', false);
   await summary.click();
-  await expect(area).toHaveValue('editorial');
+  await expect(history.getByRole('combobox')).toHaveCount(0);
   await expect(history.locator('li')).toHaveCount(20);
   await expect(history.getByRole('textbox')).toHaveCount(0);
   await history.getByRole('button', { name: 'Copiar ID' }).first().click();
@@ -42,32 +50,43 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
     await history.getByRole('button', { name: 'Recarregar diagnósticos' }).click();
     await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toBeVisible();
     await fault(false);
-    await area.selectOption('distribution');
-    await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
-    const publication = history.getByRole('combobox').nth(1);
-    const publicationCount = await publication.locator('option').count();
-    if (publicationCount) {
+    await tab('Publicar').click();
+    await expect(versions).toBeHidden();
+    await expect(reviewSummary).toBeHidden();
+    await publishSummary.click();
+    const distribution = publishSummary.locator('..').getByRole('region', { name: 'Distribuição', exact: true });
+    await expect(publishSummary.locator('..').getByRole('region', { name: 'Blog', exact: true })).toBeVisible();
+    await expect(distribution.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
+    const publication = distribution.getByRole('combobox', { name: 'Publicação' });
+    const empty = distribution.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.');
+    await expect(publication.or(empty).first()).toBeVisible();
+    if (await publication.count()) {
       const versions = (await publication.locator('option').allTextContents()).map(label => Number(label.match(/\d+/)?.[0]));
       const latest = Math.max(...versions);
       const currentLabel = `Publicação ${latest}`;
       await expect(publication.locator('option:checked')).toHaveText(currentLabel);
-      await expect.poll(async () => (await history.locator('li').count()) +
-        (await history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.').count())).toBeGreaterThan(0);
-      await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
+      await expect.poll(async () => (await distribution.locator('li').count()) +
+        (await distribution.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.').count())).toBeGreaterThan(0);
+      await expect(distribution.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
       if (versions.length > 1) {
         const prior = Math.max(...versions.filter(version => version < latest));
         await publication.selectOption({ label: `Publicação ${prior}` });
-        await expect(history.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
+        await expect(distribution.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
         await publication.selectOption({ label: currentLabel });
       }
     } else {
-      await expect(history.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
+      await expect(distribution.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.')).toBeVisible();
     }
   } finally {
     await fault(false);
   }
-  await area.selectOption('editorial');
+  await tab('Revisar').click();
+  await reviewSummary.click();
   await expect(history.locator('li')).toHaveCount(20);
+  await tab('Escrever').click();
+  await expect(versions).toBeVisible();
+  await expect(reviewSummary).toBeHidden();
+  await expect(publishSummary).toBeHidden();
   await page.goto('/studio/metrics?window=7d');
   await expect(page.getByRole('link', { name: '7d' })).toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('rowheader', { name: 'Consultar Gemini' })).toBeVisible();

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { diagnosticCodeLabel, isKnownDiagnosticCode } from '@/features/observability/studio-labels';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { EvidenceList } from './review-evidence';
@@ -42,6 +42,8 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDiff, setShowDiff] = useState(false);
+  const sourceFieldId = useId();
+  const sourceHelpId = sourceFieldId + '-help';
   const [sourceHints, setSourceHints] = useState('');
   const [recheck, setRecheck] = useState(false);
   const request = useRef(0);
@@ -217,18 +219,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           </>}
         </li>)}</ol>
       </div>}
-      {state?.searchEnabled && <details className="studio-inset">
+      {state?.searchEnabled && <details className="studio-inset studio-history-details">
         <summary>{labels.factualOptions}</summary>
-        <p className="studio-meta">{labels.sourceHelp}</p>
-        <label>{labels.sources}
-          <textarea value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
-            disabled={busy || active || editorBusy || refreshing} />
-        </label>
-        <label className="studio-check">
-          <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
-            disabled={busy || active || editorBusy || refreshing} />
-          <span>{labels.recheck}</span>
-        </label>
+        <div className="studio-stack">
+          <p id={sourceHelpId}>{labels.sourceHelp}</p>
+          <div className="studio-field">
+            <label htmlFor={sourceFieldId}>{labels.sources}</label>
+            <textarea id={sourceFieldId} aria-describedby={sourceHelpId} className="studio-control"
+              value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
+              disabled={busy || active || editorBusy || refreshing} />
+          </div>
+          <label className="studio-check">
+            <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
+              disabled={busy || active || editorBusy || refreshing} />
+            <span>{labels.recheck}</span>
+          </label>
+        </div>
       </details>}
       <div className="studio-actions">
         <button className="studio-button" type="button" disabled={draftGate !== 'ready' || refreshing || !state?.enabled}

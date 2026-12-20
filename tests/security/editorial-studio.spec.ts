@@ -44,6 +44,43 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
+for (const width of [390, 1440]) {
+  test(`factual source hints use the Studio form layout at ${width}px`, async ({ page }, testInfo) => {
+    test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1' || process.env.READLINE_TEST_SOURCE_FORM !== '1',
+      'Requires the migrated article fixture with synthetic search enabled');
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto('/login');
+    await page.getByRole('button', { name: 'Entrar com Google' }).click();
+    await expect(page).toHaveURL('/studio');
+    await page.goto(`/studio/articles/${articleId}?step=review`);
+    const summary = page.getByText('Opções de checagem factual', { exact: true });
+    await summary.click();
+    const field = page.getByRole('textbox', { name: 'Fontes para uma nova revisão' });
+    await expect(field).toHaveAccessibleDescription(/Até três fontes opcionais/);
+    const layout = await field.evaluate(element => {
+      const label = (element as HTMLTextAreaElement).labels?.[0];
+      const help = document.getElementById(element.getAttribute('aria-describedby') ?? '');
+      if (!label || !help) throw new Error('Missing source field label or instructions');
+      return {
+        gapAfterHelp: label.getBoundingClientRect().top - help.getBoundingClientRect().bottom,
+        gapAfterLabel: element.getBoundingClientRect().top - label.getBoundingClientRect().bottom,
+        font: getComputedStyle(element).fontFamily,
+        studioFont: getComputedStyle(help).fontFamily,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    expect(layout.gapAfterHelp).toBeGreaterThanOrEqual(12);
+    expect(layout.gapAfterLabel).toBeGreaterThanOrEqual(4);
+    expect(layout.font).toBe(layout.studioFont);
+    expect(layout.overflow).toBe(false);
+    await field.fill('https://example.test/source');
+    await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+    await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+    await expect(field).toHaveValue('https://example.test/source');
+    await summary.locator('..').screenshot({ path: testInfo.outputPath('factual-source-form.png') });
+  });
+}
+
 test('studio steps preserve the draft when browser history restores the prior step', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
@@ -95,30 +132,23 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   await page.keyboard.press('Enter');
   await expect.poll(() => body.evaluate(element => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).selectionEnd])).toEqual([3, 6]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  let headerBox = await page.locator('.studio-editor-header').boundingBox();
-  let navigationBox = await page.locator('.studio-step-nav').boundingBox();
-  expect(headerBox).not.toBeNull();
-  expect(navigationBox).not.toBeNull();
-  expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(navigationBox!.y);
-  expect(navigationBox!.y).toBeGreaterThanOrEqual(0);
-  expect(navigationBox!.y + navigationBox!.height).toBeLessThanOrEqual(844);
+  const scrollAndCheckStickyLayout = async () => {
+    await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+    await expect.poll(() => page.locator('.studio-editor-sticky').evaluate(sticky => {
+      // Read both boxes in one frame; pending font/layout updates can move the whole header.
+      const header = sticky.querySelector('.studio-editor-header')!.getBoundingClientRect();
+      const navigation = sticky.querySelector('.studio-step-nav')!.getBoundingClientRect();
+      return header.bottom <= navigation.top && navigation.top >= 0 && navigation.bottom <= innerHeight;
+    })).toBe(true);
+  };
+  await scrollAndCheckStickyLayout();
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
-  const header = page.locator('.studio-editor-header');
-  const navigation = page.locator('.studio-step-nav');
-  headerBox = await header.boundingBox();
-  navigationBox = await navigation.boundingBox();
-  expect(headerBox).not.toBeNull();
-  expect(navigationBox).not.toBeNull();
-  expect(headerBox!.y + headerBox!.height).toBeLessThanOrEqual(navigationBox!.y);
-  expect(navigationBox!.y).toBeGreaterThanOrEqual(0);
-  expect(navigationBox!.y + navigationBox!.height).toBeLessThanOrEqual(900);
+  await scrollAndCheckStickyLayout();
   await body.evaluate(element => (element as HTMLTextAreaElement).blur());
   await body.focus();
-  const focusedFieldTop = await body.evaluate(element => element.getBoundingClientRect().top);
-  const stickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
-  expect(focusedFieldTop).toBeGreaterThanOrEqual(stickyBottom);
+  await expect.poll(() => body.evaluate(element =>
+    element.getBoundingClientRect().top >= document.querySelector('.studio-editor-sticky')!.getBoundingClientRect().bottom,
+  )).toBe(true);
   await expect(save).toBeInViewport();
   await expect(page.getByRole('link', { name: 'Revisar', exact: true })).toBeInViewport();
   expect(await page.locator('.studio-article-preview').count()).toBe(1);
@@ -176,7 +206,7 @@ test('failed review links directly to the single article diagnostics panel', asy
     const panel = page.locator('#article-diagnostics');
     await expect(panel).toHaveJSProperty('open', false);
     await expect(page.getByText('Não foi possível carregar a revisão', { exact: false })).toBeVisible();
-    await page.getByRole('link', { name: 'Ver diagnósticos do artigo' }).click();
+    await page.getByRole('link', { name: 'Ver diagnósticos de revisão' }).click();
     await expect(panel).toHaveJSProperty('open', true);
     await expect(panel.locator('summary')).toBeFocused();
     await expect(panel.getByText('O provedor limitou as solicitações')).toBeVisible();
@@ -288,16 +318,17 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await apply.click();
   await expect(page.getByText('Sugestões salvas em uma nova revisão')).toBeVisible();
   await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
-  await page.getByText('Histórico de revisões', { exact: true }).click();
+  await expect(page.getByText('Histórico de versões', { exact: true })).toBeHidden();
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await page.getByText('Histórico de versões', { exact: true }).click();
   const previousRevision = page.locator('.studio-history > li').nth(1);
   const historyHeading = previousRevision.getByRole('heading', { name: 'Apontamentos e fontes desta revisão' });
   await expect(historyHeading).toHaveCount(0);
-  await previousRevision.getByText('Ver revisão', { exact: true }).click();
+  await previousRevision.getByText('Ver versão', { exact: true }).click();
   await expect(historyHeading).toBeVisible();
   await expect(previousRevision.getByText(/Trecho retornado pelo Tavily/)).toBeVisible();
   await expect(previousRevision.getByRole('button', { name: 'Revisar com IA' })).toHaveCount(0);
-  await page.getByText('Histórico de revisões', { exact: true }).click();
-  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await page.getByText('Histórico de versões', { exact: true }).click();
   await expect(editor).toHaveValue('Primeira edição.  A informação não tem fonte suficiente.');
 
   await setFixture('distribution-draft');

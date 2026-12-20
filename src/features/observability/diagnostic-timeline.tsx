@@ -12,33 +12,52 @@ import type { DiagnosticsInput, StudioDiagnostic } from './studio-read';
 
 type DiagnosticScope = DiagnosticsInput['scope'];
 
-export function ArticleDiagnostics({ articleId, events: suppliedEvents }: { articleId: string; events?: DistributionEvent[] }) {
+export function ArticleDiagnostics({ articleId, step }: { articleId: string; step: 'review' | 'publish' }) {
   const t = timelineCopy(useInterfaceLocale());
   const [open, setOpen] = useState(false);
-  const [scope, setScope] = useState<DiagnosticScope>('editorial');
-  const [readEvents, setReadEvents] = useState<DistributionEvent[]>([]);
-  useEffect(() => {
-    if (suppliedEvents || !open) return;
-    let active = true;
-    void readArticleDistributionShared(articleId).then(result => {
-      if (active && result.ok) setReadEvents(result.distribution.events);
-    });
-    return () => { active = false; };
-  }, [articleId, open, suppliedEvents]);
-  const events = suppliedEvents ?? readEvents;
-  return <details id="article-diagnostics" className="studio-panel studio-history-details" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{t.title}</summary>
-    {open && <div className="studio-stack">
-      <label className="studio-field">
-        <span className="studio-meta">{t.filter}</span>
-        <select className="studio-control" value={scope} onChange={event => setScope(event.currentTarget.value === 'distribution' ? 'distribution' : 'editorial')}>
-          <option value="editorial">{t.editorial}</option>
-          <option value="distribution">{t.distribution}</option>
-        </select>
-      </label>
-      <DiagnosticList key={scope} articleId={articleId} scope={scope} events={events} />
+  return <details id={step === 'review' ? 'article-diagnostics' : 'article-publishing-diagnostics'}
+    className="studio-panel studio-history-details" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{step === 'review' ? t.reviewTitle : t.publishTitle}</summary>
+    {open && <div className="studio-flow">
+      {step === 'review' ? <div className="studio-stack">
+        <DiagnosticList articleId={articleId} scope="review" events={[]} />
+      </div> : <>
+        <section className="studio-stack" aria-label={t.blog}>
+          <h3>{t.blog}</h3>
+          <DiagnosticList articleId={articleId} scope="publication" events={[]} />
+        </section>
+        <section className="studio-stack studio-panel-divider" aria-label={t.distribution}>
+          <h3>{t.distribution}</h3>
+          <DistributionDiagnostics articleId={articleId} />
+        </section>
+      </>}
     </div>}
   </details>;
+}
+
+function DistributionDiagnostics({ articleId }: { articleId: string }) {
+  const t = timelineCopy(useInterfaceLocale());
+  const [events, setEvents] = useState<DistributionEvent[] | null>(null);
+  const [error, setError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let active = true;
+    void readArticleDistributionShared(articleId).then(result => {
+      if (!active) return;
+      if (result.ok) setEvents(result.distribution.events);
+      else setError(true);
+    }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [articleId, attempt]);
+  if (error) return <>
+    <p className="studio-feedback" role="status">{t.error}</p>
+    <button className="studio-button" type="button" onClick={() => {
+      setError(false);
+      setAttempt(value => value + 1);
+    }}>{t.retry}</button>
+  </>;
+  if (!events) return <p className="studio-meta" role="status">{t.loading}</p>;
+  return <DiagnosticList articleId={articleId} scope="distribution" events={events} />;
 }
 
 function DiagnosticList({ articleId, scope, events }: { articleId: string; scope: DiagnosticScope; events: DistributionEvent[] }) {
@@ -51,7 +70,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   const [loading, setLoading] = useState(false);
   const [copyState, setCopyState] = useState<{ id: string; copied: boolean } | null>(null);
   const [eventId, setEventId] = useState(() => currentDiagnosticEventId(events));
-  const selectedEventId = eventId || currentDiagnosticEventId(events);
+  const selectedEventId = eventId || currentDiagnosticEventId(events) || events[0]?.eventId || '';
 
   async function copyId(id: string) {
     try {
@@ -97,7 +116,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
 
   return <>
     {first && <p className="studio-meta">{activeError ? t.status : t.latest}: {diagnosticStageLabel(first.stage, locale)} · {t.outcomes[first.outcome]}</p>}
-    {scope === 'distribution' && <label className="studio-field"><span className="studio-meta">{t.publication}</span>
+    {scope === 'distribution' && events.length > 0 && <label className="studio-field"><span className="studio-meta">{t.publication}</span>
       <select className="studio-control" value={selectedEventId} onChange={event => {
         generation.current++; busy.current = false;
         setRows([]); setLoaded(false); setMore(false); setError(false); setLoading(false);
