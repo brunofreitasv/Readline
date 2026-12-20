@@ -52,3 +52,16 @@ test('requires the risk set to match the reviewed factual outcomes', () => {
     ...complete, requirements: { ...complete.requirements, ids: [finding.id, editorial.id, supported.id] },
   })).toBe(false);
 });
+
+test('advisory evidence and resolved contradictions do not require acknowledgements', () => {
+  const earlier = { id: 'earlier', quote: 'Corrected claim.', phase: 'factual' as const,
+    outcome: 'challenged' as const, sourceRevisionId: 'previous', contextChanged: true };
+  const advisory = { ...finding, outcome: 'insufficient' as const };
+  const opened = { ...finding, id: 'open', quote: 'Unresolved claim.', outcome: 'challenged' as const };
+  const details = { job, findings: [advisory, opened], continuity: [earlier] };
+  const exact = { review: job, findings: [advisory, opened, earlier],
+    requirements: { ...requirements, ids: [opened.id], incomplete: false } };
+  expect(coherentReviewSnapshot(details, exact)).toBe(true);
+  expect(coherentReviewSnapshot(details, { ...exact, requirements: { ...exact.requirements, ids: [advisory.id] } })).toBe(false);
+  expect(coherentReviewSnapshot(details, { ...exact, requirements: { ...exact.requirements, ids: [opened.id, opened.id] } })).toBe(false);
+});

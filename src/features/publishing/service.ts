@@ -31,7 +31,7 @@ export type PublicationPreview = Pick<Revision, 'id' | 'articleId' | 'locale' | 
   effects: PublicationEffects;
   renderedBody: string;
   coverage: ReviewCoverage;
-  findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null; sourceRevisionId?: string; contextChanged?: boolean }>;
+  findings: Array<{ id: string; quote: string; phase: 'editorial' | 'factual' | null; outcome?: 'supported' | 'challenged' | 'mixed' | 'insufficient' | 'suggestion' | null; sourceRevisionId?: string; contextChanged?: boolean }>;
   publishedRevisionId: string | null;
   publishedSlug: string | null;
   wasPublished: boolean;
@@ -69,7 +69,7 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   const sources = [...new Set(Object.values(attempts.results).filter((id): id is string => Boolean(id)))];
   const current = await Promise.all(sources.map(async jobId => {
     const { data, error } = await supabase.from('review_findings')
-      .select('id,quote,phase').eq('revision_id', revision.id).eq('job_id', jobId);
+      .select('id,quote,phase,outcome').eq('revision_id', revision.id).eq('job_id', jobId);
     if (error) raise(error);
     return (data ?? []) as PublicationPreview['findings'];
   }));
@@ -80,8 +80,8 @@ export async function getPublicationPreview(owner: Owner, revisionId: string): P
   if (inheritedError || !Array.isArray(inherited)) raise(inheritedError ?? { message: 'PUBLICATION_FAILED' });
   const continuity = inherited as PriorFinding[];
   const findings = [...withoutSupersededFindings(currentFindings, continuity),
-    ...continuity.filter(isPriorWarning).map(({ id, quote, phase, sourceRevisionId, contextChanged }) =>
-      ({ id, quote, phase, sourceRevisionId, contextChanged }))];
+    ...continuity.filter(isPriorWarning).map(({ id, quote, phase, outcome, sourceRevisionId, contextChanged }) =>
+      ({ id, quote, phase, outcome, sourceRevisionId, contextChanged }))];
   const { data: lifecycle, error: lifecycleError } = await supabase.rpc('owner_publication_lifecycle', { p_article_id: revision.article_id });
   if (lifecycleError) raise(lifecycleError);
   if (typeof lifecycle?.lifecycleToken !== 'string' || !SHA256.test(lifecycle.lifecycleToken)

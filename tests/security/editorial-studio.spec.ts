@@ -209,8 +209,9 @@ test('cannot approve a preview whose full review is missing or failed; retries r
       await expect(page.getByRole('group', { name: 'Confirmações factuais' })).toHaveCount(0);
       await setFault(null);
       await page.getByRole('button', { name: 'Atualizar revisão e prévia' }).click();
-      await expect(page.getByRole('checkbox', { name: /Apontamento factual: A informação/ })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
+      await expect(page.getByText(/Algumas afirmações não têm evidência suficiente/)).toBeVisible();
+      await expect(page.getByRole('checkbox', { name: /Publicar apesar/ })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeEnabled();
     }
   } finally {
     await setFault(null);
@@ -340,7 +341,8 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(page.getByText('Evidência insuficiente', { exact: true })).toBeVisible();
   await expect(page.getByText(/Trecho retornado pelo Tavily; página integral não verificada/)).toBeVisible();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
-  await expect(page.getByRole('checkbox', { name: /Apontamento factual: A informação/ })).toBeVisible();
+  await expect(page.getByText(/Algumas afirmações não têm evidência suficiente/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Publicar apesar/ })).toHaveCount(0);
   await expect(page.getByRole('checkbox', { name: /Primeira frase|Segunda frase/ })).toHaveCount(0);
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'Markdown', exact: true });
@@ -398,13 +400,8 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(page.getByRole('heading', { name: 'Publicar artigo', exact: true })).toBeFocused();
   await expect(page.getByText('Criar rascunho no Buffer, sem postar')).toBeVisible();
   const publish = page.getByRole('button', { name: 'Publicar no blog e criar rascunho', exact: true });
-  const gap = page.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ });
-  const inheritedWarning = page.getByRole('checkbox', { name: /Apontamento factual anterior: A informação/ });
-  await expect(inheritedWarning).toBeVisible();
-  await expect(publish).toBeDisabled();
-  await inheritedWarning.check();
-  await expect(publish).toBeDisabled();
-  await gap.check();
+  await expect(page.getByText(/Algumas afirmações não têm evidência suficiente/)).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: /Publicar apesar/ })).toHaveCount(0);
   await expect(publish).toBeEnabled();
   await second.getByRole('button', { name: 'Revisar com IA' }).click();
   await second.getByRole('link', { name: 'Publicar', exact: true }).click();
@@ -416,10 +413,6 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(second.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
   await publish.click();
   await expect(page.getByText(/A revisão mudou. Confira/)).toBeVisible();
-  await expect(publish).toBeDisabled();
-  await inheritedWarning.check();
-  await expect(publish).toBeDisabled();
-  await gap.check();
   await expect(publish).toBeEnabled();
   const publicLink = page.getByRole('link', { name: 'Ver artigo' });
   await setFixture('distribution-live');
@@ -429,8 +422,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(publicLink).toHaveCount(0);
   await setFixture('distribution-draft');
   await page.reload();
-  await inheritedWarning.check();
-  await gap.check();
+  await expect(publish).toBeEnabled();
 
   await setFixture('effects-read-failed');
   try {
@@ -455,8 +447,6 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(page.getByText('Gerar nova prévia. Enviar só após sua aprovação neste canal')).toBeVisible();
   const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });
-  await expect(update).toBeDisabled();
-  await gap.check();
   await expect(update).toBeEnabled();
   // The preview was approved against a live original. A concurrent
   // withdrawal must not be undone by submitting that earlier preview.
@@ -468,8 +458,6 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await update.click();
   await expect(page.getByText(/A publicação no blog mudou/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Ver artigo' })).toHaveCount(0);
-  await expect(update).toBeDisabled();
-  await gap.check();
   await expect(update).toBeEnabled();
   await update.click();
   await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();

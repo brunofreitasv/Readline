@@ -112,16 +112,39 @@ describe('one editable original', () => {
     expect(html).not.toContain('Esta versão não passou por checagem factual.');
   });
 
-  it('reports a failed scoped attempt alongside its factual acknowledgement', () => {
+  it('warns about a failed scoped attempt without requiring acknowledgment', () => {
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
       checks: [{ id: 'claim', suggestion: 'Git começou em 2005.', recheckStatus: 'failed' }],
       preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [],
         publishedRevisionId: null, publishedSlug: null, wasPublished: false,
-        requirements: { ...noRequirements.requirements, gap: true } },
+        requirements: { ...noRequirements.requirements, incomplete: true } },
     }));
     expect(html).toContain('Checagem limitada à afirmação corrigida · Não concluída');
     expect(html).toContain('Git começou em 2005.');
-    expect(html).toContain('Estou ciente de que a checagem factual');
+    expect(html).toContain('A checagem factual desta versão está incompleta.');
+    expect(html).not.toContain('type="checkbox"');
+    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
+  });
+
+  it('shows nonblocking evidence warnings but requires confirmation for an unresolved contradiction', () => {
+    const findings = [
+      { id: 'contradiction', quote: 'Claim contradicted.', phase: 'factual' as const, outcome: 'challenged' as const },
+      { id: 'unknown', quote: 'Claim without evidence.', phase: 'factual' as const, outcome: 'insufficient' as const },
+      { id: 'mixed', quote: 'Claim with mixed sources.', phase: 'factual' as const, outcome: 'mixed' as const },
+    ];
+    const preview = { ...original, review: null, lifecycleToken: 'a'.repeat(64),
+      ...noRequirements, findings, publishedRevisionId: null, publishedSlug: null, wasPublished: false };
+    const advisoryHtml = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, preview }));
+    expect(advisoryHtml).toContain('Algumas afirmações não têm evidência suficiente.');
+    expect(advisoryHtml).toContain('Há afirmações com evidências divergentes ou ressalvas.');
+    expect(advisoryHtml).not.toContain('type="checkbox"');
+    expect(advisoryHtml).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
+    const contradictedHtml = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
+      preview: { ...preview, requirements: { ...preview.requirements, ids: ['contradiction'] } },
+    }));
+    expect(contradictedHtml.match(/type="checkbox"/g)).toHaveLength(1);
+    expect(contradictedHtml).toContain('Publicar apesar desta contradição');
+    expect(contradictedHtml).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button" disabled="">Publicar/);
   });
 
   it('keeps article-level withdrawal for an older live edition without exposing an edition editor', () => {

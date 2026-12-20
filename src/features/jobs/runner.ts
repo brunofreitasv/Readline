@@ -125,7 +125,7 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
   if (phase === 'done' || (phase === 'assessment' && !claim)) return reject('INVALID_REVIEW_CHECKPOINT');
 
   const reusable = new Set<string>();
-  if (phase === 'claims' && scope === 'full') {
+  if (phase === 'claims' && (scope === 'full' || scope === 'factual')) {
     let data;
     try {
       data = await boundary('review.prior_claims', async () => {

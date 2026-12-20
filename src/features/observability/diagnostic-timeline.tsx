@@ -1,12 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { formatStudioTime } from '@/lib/studio-time';
 import type { DistributionEvent } from '@/features/distribution/types';
 import { readArticleDistributionShared } from '@/features/distribution/article-panel';
 import { readStudioDiagnosticsAction } from './studio-actions';
-import { activeDiagnosticError, currentDiagnosticEventId, formatDiagnosticRetry, summarizeDiagnosticRun, timelineCopy } from './studio-copy';
+import { activeDiagnosticError, currentDiagnosticEventId, formatDiagnosticRetry, groupReviewDiagnostics, summarizeDiagnosticRun, timelineCopy } from './studio-copy';
 import { diagnosticCodeLabel, diagnosticStageLabel, isKnownDiagnosticCode } from './studio-labels';
 import type { DiagnosticsInput, StudioDiagnostic } from './studio-read';
 
@@ -64,6 +64,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   const locale = useInterfaceLocale();
   const t = timelineCopy(locale);
   const [rows, setRows] = useState<StudioDiagnostic[]>([]);
+  const groupNameId = useId();
   const [loaded, setLoaded] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState(false);
@@ -114,25 +115,13 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
     return () => window.clearTimeout(timer);
   }, [load]);
 
-  return <>
-    {first && <p className="studio-meta">{activeError ? t.status : t.latest}: {diagnosticStageLabel(first.stage, locale)} · {t.outcomes[first.outcome]}</p>}
-    {scope === 'distribution' && events.length > 0 && <label className="studio-field"><span className="studio-meta">{t.publication}</span>
-      <select className="studio-control" value={selectedEventId} onChange={event => {
-        generation.current++; busy.current = false;
-        setRows([]); setLoaded(false); setMore(false); setError(false); setLoading(false);
-        setEventId(event.currentTarget.value);
-      }}>
-        {events.map(item => <option key={item.eventId} value={item.eventId}>{t.publication} {item.publicationVersion}</option>)}
-      </select></label>}
-    {loading && <p className="studio-meta" role="status">{t.loading}</p>}
-    {error && <p className="studio-feedback" role="status">{t.error}</p>}
-    {loaded && !rows.length && !error && <p className="studio-meta">{t.empty}</p>}
-    {rows.length > 0 && <ol className="studio-distribution-list">{rows.map(row => <li className="studio-inset" key={row.diagnosticId}>
+  function renderRows(items: StudioDiagnostic[]) {
+    return <ol className="studio-distribution-list">{items.map(row => <li className="studio-inset" key={row.diagnosticId}>
       <p><strong>{diagnosticStageLabel(row.stage, locale)}</strong> · {t.outcomes[row.outcome]}</p>
       <p>{diagnosticCodeLabel(row.code, locale)}</p>
       <p className="studio-meta"><time dateTime={row.createdAt}>{formatStudioTime(row.createdAt, locale)}</time>
         {row.attempt !== null && <> · {t.attempt} {row.attempt}</>}
-        {row.revisionId && <> · {t.revision} <code title={row.revisionId}>{row.revisionId.slice(0, 8)}</code></>}
+        {scope !== 'review' && row.revisionId && <> · {t.revision} <code title={row.revisionId}>{row.revisionId.slice(0, 8)}</code></>}
         {row.publicationVersion !== undefined ? <> · {t.publication} {row.publicationVersion}</>
           : row.eventId && <> · {t.publication} <code>{row.eventId.slice(0, 8)}</code></>}
         {row.channelName ? <> · {row.channelName}</>
@@ -152,7 +141,29 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
       {copyState?.id === row.diagnosticId && !copyState.copied && <p className="studio-meta" role="status">
         {t.copyFallback} <code>{row.diagnosticId}</code>
       </p>}
-    </li>)}</ol>}
+    </li>)}</ol>;
+  }
+
+  return <>
+    {first && <p className="studio-meta">{activeError ? t.status : t.latest}: {diagnosticStageLabel(first.stage, locale)} · {t.outcomes[first.outcome]}</p>}
+    {scope === 'distribution' && events.length > 0 && <label className="studio-field"><span className="studio-meta">{t.publication}</span>
+      <select className="studio-control" value={selectedEventId} onChange={event => {
+        generation.current++; busy.current = false;
+        setRows([]); setLoaded(false); setMore(false); setError(false); setLoading(false);
+        setEventId(event.currentTarget.value);
+      }}>
+        {events.map(item => <option key={item.eventId} value={item.eventId}>{t.publication} {item.publicationVersion}</option>)}
+      </select></label>}
+    {loading && <p className="studio-meta" role="status">{t.loading}</p>}
+    {error && <p className="studio-feedback" role="status">{t.error}</p>}
+    {loaded && !rows.length && !error && <p className="studio-meta">{t.empty}</p>}
+    {rows.length > 0 && (scope === 'review' ? groupReviewDiagnostics(rows).map(({ revisionId, rows: groupRows }) => {
+      const headingId = groupNameId + '-' + (revisionId ?? 'unknown');
+      return <section className="studio-stack studio-panel-divider" key={revisionId ?? 'unknown'} aria-labelledby={headingId}>
+        <h3 id={headingId}>{revisionId ? <>{t.revision} <code title={revisionId}>{revisionId.slice(0, 8)}</code></> : t.unknownRevision}</h3>
+        {renderRows(groupRows)}
+      </section>;
+    }) : renderRows(rows))}
     {!loading && more && <button className="studio-button" type="button" onClick={() => void load(rows.at(-1))}>{t.more}</button>}
     {!loading && (loaded || error) && <button className="studio-button" type="button" onClick={() => void load()}>{t.retry}</button>}
   </>;

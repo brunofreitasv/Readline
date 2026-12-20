@@ -34,7 +34,8 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await expect(history).toHaveJSProperty('open', false);
   await summary.click();
   await expect(history.getByRole('combobox')).toHaveCount(0);
-  await expect(history.locator('li')).toHaveCount(20);
+  const revision = history.getByRole('region', { name: 'Revisão 00000000', exact: true });
+  await expect(revision.locator('li')).toHaveCount(20);
   await expect(history.getByRole('textbox')).toHaveCount(0);
   await history.getByRole('button', { name: 'Copiar ID' }).first().click();
   await expect(history.getByText('Selecione e copie o ID completo:')).toContainText(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/);
@@ -43,7 +44,8 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await expect(history.getByText('Próxima tentativa:')).toBeVisible();
   await expect(history.getByText('Sem nova tentativa registrada').first()).toBeVisible();
   await history.getByRole('button', { name: 'Carregar eventos anteriores' }).click();
-  await expect(history.locator('li')).toHaveCount(21);
+  await expect(revision).toHaveCount(1);
+  await expect(revision.locator('li')).toHaveCount(21);
   await expect(history.getByRole('button', { name: 'Carregar eventos anteriores' })).toHaveCount(0);
   try {
     await fault(true);

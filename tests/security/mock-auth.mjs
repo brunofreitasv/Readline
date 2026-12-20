@@ -214,7 +214,12 @@ export async function startMockAuth({
         return json(response, 500, { message: 'Synthetic diagnostics read error.' });
       }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
-        const { mode } = await readBody(request);
+        const { mode, articleId } = await readBody(request);
+        if (mode === 'factual-job') return json(response, 200, await editorialDb.getFactualJob(articleId));
+        if (mode === 'complete-editorial') {
+          await editorialDb.completeEditorialDraft(articleId);
+          return json(response, 200, { mode });
+        }
         if (mode === 'delay-next-draft-save') {
           delayNextDraftSave = true;
           return json(response, 200, { mode });
@@ -257,7 +262,7 @@ export async function startMockAuth({
         }
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_studio_article_index|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article)$/.test(path);
+          const articleRpc = /\/rpc\/(enqueue_job|enqueue_scoped_review|save_editorial_working_draft|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_studio_article_index|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article)$/.test(path);
           const serviceRpc = /\/(cache_review_visible_text|owner_publication_effects|attest_publication_effects|approve_and_publish_review_v5|buffer_preview_edit_context|save_buffer_preview)$/.test(path);
           const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb,
             token === 'local-test-fixture-admin-key' && serviceRpc ? 'service' : role, method, url,

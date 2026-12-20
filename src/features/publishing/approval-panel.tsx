@@ -61,6 +61,7 @@ export function ApprovalPanel({ preview, justPublished = false, publishDisabled 
   if (ack.token !== token) setAck({ token, ids: new Set(), gap: false });
   const required = preview.requirements;
   const findings = preview.findings.filter(finding => required.ids.includes(finding.id));
+  const advisory = preview.findings.filter(finding => finding.phase === 'factual' && !required.ids.includes(finding.id));
   const [message, setMessage] = useState<keyof typeof labels | ''>('');
   const [operation, setOperation] = useState<'publish' | 'withdraw' | null>(null);
   const publishedRevision = justPublished ? preview.id : preview.publishedRevisionId;
@@ -147,7 +148,14 @@ export function ApprovalPanel({ preview, justPublished = false, publishDisabled 
       </p>)}
       {preview.coverage.claimOnly && !checks.some(check => check.recheckStatus === 'completed')
         && <p className="studio-meta">{labels.scopedCoverage}</p>}
-      {changing && gate === 'ready' && !required.gap && !preview.coverage.checkedRevisionId && !preview.coverage.claimOnly && !checks.length
+      {changing && (gate === 'ready' || gate === 'confirm') && required.incomplete
+        && <p className="studio-meta">{labels.incompleteReview}</p>}
+      {changing && (gate === 'ready' || gate === 'confirm') && advisory.some(finding => finding.outcome === 'insufficient')
+        && <p className="studio-meta">{labels.insufficientEvidence}</p>}
+      {changing && (gate === 'ready' || gate === 'confirm') && advisory.some(finding => finding.outcome === 'mixed')
+        && <p className="studio-meta">{labels.mixedEvidence}</p>}
+      {changing && (gate === 'ready' || gate === 'confirm') && !required.gap && !required.incomplete
+        && !preview.coverage.checkedRevisionId && !preview.coverage.claimOnly && !checks.length
         && <p className="studio-meta">{labels.noFactualReview}</p>}
       {changing && (gate === 'ready' || gate === 'confirm') && (findings.length > 0 || required.gap) && (
         <fieldset className="studio-checklist" disabled={operation !== null || publishDisabled}>

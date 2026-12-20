@@ -110,9 +110,8 @@ try {
 
   const failedWithoutFindings = await requirements(revision);
   assert.deepEqual(failedWithoutFindings.ids, []);
-  assert.equal(failedWithoutFindings.gap, true);
-  await assert.rejects(release(failedWithoutFindings, [], false, factualLease.id, 'failed'),
-    { message: 'FINDINGS_UNACKNOWLEDGED' });
+  assert.equal(failedWithoutFindings.gap, false);
+  assert.equal(failedWithoutFindings.incomplete, true);
 
   const before = await state();
   // PGlite serializes transactions on this connection.
@@ -183,34 +182,37 @@ try {
   assert.deepEqual(reuse, [{ reuse_material: false }]);
   const req = await requirements(revision);
   const currentFactual = (await db.query('select id from public.review_findings where job_id=$1', [latest.results.factual])).rows[0].id;
-  const requiredIds = [currentFactual, factualFinding.id, partialWarning.id].sort();
+  const requiredIds = [factualFinding.id];
   assert.deepEqual(req.ids, requiredIds);
-  assert.equal(req.gap, true);
-  const staleApprovalAccepted = await release(failedWithoutFindings, requiredIds, true, unavailableLease.id, 'succeeded')
+  assert.equal(req.gap, false);
+  assert.equal(req.incomplete, true);
+  await assert.rejects(release(req, [], false, unavailableLease.id, 'succeeded'),
+    { message: 'FINDINGS_UNACKNOWLEDGED' });
+  const staleApprovalAccepted = await release(failedWithoutFindings, requiredIds, false, unavailableLease.id, 'succeeded')
     .then(() => true, error => {
       assert.equal(error.message, 'REVIEW_STALE');
       return false;
     });
   assert.equal(staleApprovalAccepted, false);
-  await assert.rejects(release(req, [...requiredIds, currentFactual], true, unavailableLease.id, 'succeeded'),
+  await assert.rejects(release(req, [...requiredIds, currentFactual], false, unavailableLease.id, 'succeeded'),
     { message: 'FINDINGS_UNACKNOWLEDGED' });
-  await assert.rejects(release(req, [...requiredIds, editorialFinding.id], true, unavailableLease.id, 'succeeded'),
+  await assert.rejects(release(req, [...requiredIds, editorialFinding.id], false, unavailableLease.id, 'succeeded'),
     { message: 'FINDINGS_UNACKNOWLEDGED' });
   await assert.rejects(asOwner('select public.approve_and_publish_review_v3($1,$2,$3,$4,$5,$6) as result',
     [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken]), { code: '42501' });
   assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 0);
-  const changedModeAccepted = await release(req, requiredIds, true, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live')
+  const changedModeAccepted = await release(req, requiredIds, false, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live')
     .then(() => true, error => {
       assert.equal(error.message, 'EFFECTS_STALE');
       return false;
     });
   assert.equal(changedModeAccepted, false);
   await db.query("update public.buffer_channels set name='Changed X' where owner_id=$1", [owner]);
-  await assert.rejects(release(req, requiredIds, true, unavailableLease.id, 'succeeded'), { message: 'EFFECTS_STALE' });
+  await assert.rejects(release(req, requiredIds, false, unavailableLease.id, 'succeeded'), { message: 'EFFECTS_STALE' });
   await db.query("update public.buffer_channels set name='X test' where owner_id=$1", [owner]);
   assert.equal((await db.query('select count(*)::int n from public.publication_outbox')).rows[0].n, 0);
   const releaseArgs = [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded',
-    initialLifecycle.lifecycleToken, true, req.token, first.token];
+    initialLifecycle.lifecycleToken, false, req.token, first.token];
   await assert.rejects(asOwner(attestSql, [owner, revision, first.token, 'live']), { code: '42501' });
   await assert.rejects(asWorker(attestSql, [nonOwner, revision, first.token, 'draft']), { message: 'UNAUTHORIZED' });
   await assert.rejects(asWorker('select * from public.publication_effect_attestations'), { code: '42501' });
@@ -233,16 +235,16 @@ try {
   assert.ok(published);
   assert.equal((await db.query('select id from public.publication_effect_attestations where id=$1', [valid])).rows.length, 0);
   assert.equal(await asOwner(releaseSql, [...releaseArgs, valid]), published);
-  assert.equal(await release(req, requiredIds, true, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live'), published);
+  assert.equal(await release(req, requiredIds, false, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, first.token, 'live'), published);
   const eventsAfterDoubleClick = (await db.query('select * from public.publication_outbox where article_id=$1', [article])).rows;
   assert.equal(eventsAfterDoubleClick.length, 1);
   const firstDestination = (await db.query('select channel_id,mode,requires_approval from public.buffer_destinations where event_id=$1', [eventsAfterDoubleClick[0].event_id])).rows;
   assert.deepEqual(firstDestination, [{channel_id:'test-x',mode:'draft',requires_approval:false}]);
   const liveLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
-  assert.equal(await release(await requirements(revision), requiredIds, true, unavailableLease.id, 'succeeded', liveLifecycle.lifecycleToken, (await effects(article, 'draft')).token), published);
+  assert.equal(await release(await requirements(revision), requiredIds, false, unavailableLease.id, 'succeeded', liveLifecycle.lifecycleToken, (await effects(article, 'draft')).token), published);
   assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 1);
   assert.deepEqual((await db.query('select acknowledged_finding_ids, acknowledged_gap from public.publication_approvals')).rows,
-    [{ acknowledged_finding_ids: requiredIds, acknowledged_gap: true }]);
+    [{ acknowledged_finding_ids: requiredIds, acknowledged_gap: false }]);
 
   await asOwner("select public.unpublish_article($1,'pt') as result", [article]);
   await db.query("update public.buffer_settings set mode='live', generation=generation+1 where owner_id=$1", [owner]);
@@ -251,9 +253,9 @@ try {
   assert.equal((await effects(editorialOnly[0], 'live')).channels[0].effect, 'queue');
   await assert.rejects(asOwner('select public.approve_and_publish_review_v4($1,$2,$3,$4,$5,$6,$7,$8) as result',
     [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, true, req.token]), { code: '42501' });
-  await assert.rejects(release(req, requiredIds, true, unavailableLease.id, 'succeeded'), { message: 'PUBLICATION_STALE' });
+  await assert.rejects(release(req, requiredIds, false, unavailableLease.id, 'succeeded'), { message: 'PUBLICATION_STALE' });
   const withdrawn = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
-  assert.ok(await release(await requirements(revision), requiredIds, true, unavailableLease.id, 'succeeded', withdrawn.lifecycleToken, republished.token, 'live'));
+  assert.ok(await release(await requirements(revision), requiredIds, false, unavailableLease.id, 'succeeded', withdrawn.lifecycleToken, republished.token, 'live'));
   const latestDestinations = (await db.query("select d.mode,d.requires_approval from public.buffer_destinations d join public.publication_outbox o using(event_id) where o.article_id=$1 and o.publication_version=2", [article])).rows;
   assert.deepEqual(latestDestinations, [{mode:'live',requires_approval:true}]);
 
@@ -274,6 +276,7 @@ try {
   assert.equal((await gap(next)).gap, true);
   const originalBeforeRecheck = await asOwner('select public.owner_review_continuity($1) as result', [next]);
   assert.ok(originalBeforeRecheck.some(f => f.id === correctable.id && f.contextChanged));
+  assert.deepEqual((await requirements(next)).ids, [], 'already replaced contradiction should not require acknowledgement');
   await assert.rejects(asOwner('select public.recheck_review_claim($1,$2) as result', [next, factualFinding.id]),
     { message: 'INVALID_SELECTION' });
   const scopedJob = await asOwner('select public.recheck_review_claim($1,$2) as result', [next, correctable.id]);
@@ -354,39 +357,42 @@ try {
   assert.deepEqual(superseded.map(f => f.id), [duplicate.id]);
   const afterScoped = await requirements(correctedAgain);
   assert.ok(!afterScoped.ids.includes(duplicate.id));
-  assert.ok(afterScoped.ids.includes(other.id));
+  assert.ok(!afterScoped.ids.includes(other.id), 'mixed evidence never requires acknowledgment');
+  const remaining = (await db.query("select quote,outcome from public.review_findings where id=any($1)", [afterScoped.ids])).rows;
+  assert.deepEqual(remaining, [{ quote: 'Updated second.', outcome: 'challenged' }],
+    'an independent carried contradiction may still require acknowledgment');
   assert.equal(afterScoped.gap, false);
 
   await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, firstCorrection.id]);
   const failedClaim = await claim();
   await finish(failedClaim, 'failed', { ...checkpoint, factualStatus: 'failed', nextPhase: 'done' });
-  assert.equal((await requirements(correctedAgain)).gap, true);
+  assert.equal((await requirements(correctedAgain)).incomplete, true);
 
   const editorialOnlyRetry = await asOwner("select public.retry_review_phase($1,'editorial',1) as result", [correctedAgain]);
   await asOwner('select public.cancel_job($1) as result', [editorialOnlyRetry]);
-  assert.equal((await requirements(correctedAgain)).gap, true);
+  assert.equal((await requirements(correctedAgain)).incomplete, true);
 
   await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, secondCorrection.id]);
   const unrelatedClaim = await claim();
   await finish(unrelatedClaim, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [
     { ...duplicate, id: randomUUID(), outcome: 'supported', status: 'supported' },
   ]);
-  assert.equal((await requirements(correctedAgain)).gap, true);
+  assert.equal((await requirements(correctedAgain)).incomplete, true);
 
   await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, firstCorrection.id]);
   const retriedClaim = await claim();
   await finish(retriedClaim, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' }, [
     { ...other, id: randomUUID(), outcome: 'supported', status: 'supported', evidence: duplicate.evidence },
   ]);
-  assert.equal((await requirements(correctedAgain)).gap, false);
+  assert.equal((await requirements(correctedAgain)).incomplete, false);
 
   const lastAttempt = await asOwner('select public.recheck_review_claim($1,$2) as result', [correctedAgain, firstCorrection.id]);
   await asOwner('select public.cancel_job($1) as result', [lastAttempt]);
-  assert.equal((await requirements(correctedAgain)).gap, true);
+  assert.equal((await requirements(correctedAgain)).incomplete, true);
   await asOwner("select public.enqueue_job('review',$1,'{}') as result", [correctedAgain]);
   const freshGeneral = await claim();
   await finish(freshGeneral, 'succeeded', { ...checkpoint, factualStatus: 'completed', nextPhase: 'done' });
-  assert.equal((await requirements(correctedAgain)).gap, false);
+  assert.equal((await requirements(correctedAgain)).incomplete, false);
 
   const repeatedSource = 'Item context.\n\nWrong claim.\n\nItem context.\n\nSame **claim.**\n\nOther context.\n\nOther assertion.\n\nOther context.\n\nOther **assertion.**';
   const repeatedCheckBody = repeatedSource.replace('Wrong claim.', 'Same claim.');
@@ -666,6 +672,21 @@ try {
   const otherOwnerRows = await rpc('authenticated', 'select count(*)::int as result from public.articles where owner_id=$1', [owner], randomUUID());
   assert.equal(otherOwnerRows, 0);
   await assert.rejects(rpc('anon', 'select * from public.owner_studio_article_index()'), { code: '42501' });
+
+  // Publishing an article with an incomplete check and no contradictions requires no extra click.
+  const incompleteReview = await asOwner("select public.enqueue_job('review',$1,'{}') as result", [editorialOnly[1]]);
+  const incompleteLease = await claim();
+  assert.equal(incompleteLease.id, incompleteReview.id);
+  await finish(incompleteLease, 'failed', { ...checkpoint, factualStatus: 'failed', nextPhase: 'done' });
+  const incomplete = await requirements(editorialOnly[1]);
+  assert.deepEqual(incomplete.ids, []);
+  assert.equal(incomplete.incomplete, true);
+  assert.equal(incomplete.gap, false);
+  const incompleteLife = await asOwner('select public.owner_publication_lifecycle($1) as result', [editorialOnly[0]]);
+  const incompleteEffects = await effects(editorialOnly[0], 'live');
+  assert.ok(await asOwner(releaseSql, [editorialOnly[1], 'b'.repeat(64), [], incompleteLease.id, 'failed',
+    incompleteLife.lifecycleToken, false, incomplete.token, incompleteEffects.token,
+    await attest(incompleteEffects.token, 'live', editorialOnly[1])]));
 
   console.log('Studio review, receipt and preview recovery checks passed');
 } finally {

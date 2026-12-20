@@ -9,12 +9,13 @@ import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel, ConfirmedPublicationStatus, type ConfirmedPublication } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
-import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
+import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestScopedReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
 import { applyEditorialEdits, reviewEditPreview } from './review';
 import { claimRechecks, withoutSupersededFindings } from './review-continuity';
 import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
+import type { EditorialDraftReceipt } from './editorial-draft-receipt';
 import { publishGate } from '@/features/publishing/publish-gate';
 
 type Props = {
@@ -25,12 +26,19 @@ type Props = {
   onPublicationVersion?: (revisionId: string | null) => void;
   step?: EditorStep;
   dirty?: boolean; conflict?: boolean; focusAppliedResult?: boolean;
+  editorialDraft?: EditorialDraftReceipt | null;
+  canRevertEditorial?: boolean;
+  editorMutationBusy?: boolean;
+  factualStarted?: number;
+  onEditorialDraft?: (jobId: string, hunk?: string | null) => Promise<'' | 'conflict' | 'actionFailed'>;
+  onFinalizeEditorial?: (options?: { sources: string; recheck: boolean }) => Promise<boolean>;
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
 type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
 
-export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false, focusAppliedResult = false }: Props) {
+export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false, focusAppliedResult = false, editorialDraft = null, canRevertEditorial = false, editorMutationBusy = false, factualStarted = 0,
+  onEditorialDraft, onFinalizeEditorial }: Props) {
   const locale = useInterfaceLocale();
   const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
@@ -50,8 +58,21 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const previousKey = useRef<string | null>(null);
   const activeJobId = state?.active ? state.job?.id : null;
   const active = Boolean(state?.active);
+  const draftJob = state?.editorialDraftJob;
+  const attemptedDraft = useRef<string | null>(null);
+  const awaitingEditorialDraft = Boolean(draftJob?.ready && !editorialDraft && !dirty && onEditorialDraft);
+  const waitingForEditorialDraft = awaitingEditorialDraft && !conflict && !message;
+  useEffect(() => {
+    if (!draftJob?.ready || editorialDraft?.jobId === draftJob.id
+      || attemptedDraft.current === draftJob.id || editorBusy || busy || refreshing || dirty || conflict || !onEditorialDraft) return;
+    const timer = window.setTimeout(() => {
+      attemptedDraft.current = draftJob.id;
+      void onEditorialDraft(draftJob.id).then(setMessage);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [draftJob, editorialDraft?.jobId, editorBusy, busy, refreshing, dirty, conflict, onEditorialDraft]);
   const failureCode = state?.job?.status === 'failed' ? state.job.errorCode : null;
-  const draftGate = publishGate({ conflict, dirty, active: editorBusy || busy || active, pending: false, live: false });
+  const draftGate = publishGate({ conflict, dirty, active: editorBusy || busy || active || waitingForEditorialDraft, pending: false, live: false });
 
   const refresh = useCallback(async () => {
     const version = ++request.current;
@@ -79,7 +100,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
     return () => { window.clearTimeout(timer); request.current += 1; };
-  }, [refresh]);
+  }, [refresh, factualStarted]);
   useEffect(() => {
     if (!active) return;
     const timer = window.setInterval(() => void refresh(), 5000);
@@ -96,9 +117,14 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const current = withoutSupersededFindings(
     state?.findings.filter(finding => isCurrentReviewFinding(finding, state.results)) ?? [], continuity);
   const editorial = current.filter(({ phase }) => phase === 'editorial');
+  const manualEditorial = draftJob ? [] : editorial;
   const factual = current.filter(({ phase }) => phase === 'factual');
   const scoped = continuity.filter(finding => finding.claimScoped && finding.sourceRevisionId === revision.id);
   const prior = continuity.filter(finding => !scoped.includes(finding));
+  const factualFindings = [...factual, ...scoped];
+  const supported = factualFindings.filter(finding => finding.outcome === 'supported');
+  const needsAttention = factualFindings.filter(finding => finding.outcome !== 'supported')
+    .sort((a, b) => Number(b.outcome === 'challenged') - Number(a.outcome === 'challenged'));
   const applied = state?.appliedEdits ?? [];
   const appliedHeading = useRef<HTMLHeadingElement>(null);
   const didFocusAppliedResult = useRef(false);
@@ -117,7 +143,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const legacy = current.filter(({ phase }) => phase === null);
   const displayedIds = new Set([...current, ...continuity.filter(finding => finding.claimScoped)].map(finding => finding.id));
   const historical = state?.findings.filter(finding => !displayedIds.has(finding.id)) ?? [];
-  const edits = [...editorial, ...factual, ...scoped].filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
+  const edits = [...manualEditorial, ...factual, ...scoped].filter(f => f.decision === null && selected.has(f.id) && typeof f.suggestion === 'string')
     .sort((a, b) => revision.body.indexOf(a.quote) - revision.body.indexOf(b.quote));
   let invalidPreview = false;
   if (showDiff && edits.length) {
@@ -159,7 +185,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     if (!ref || !ref.generation || !state.enabled || (phase === 'factual' && !state.searchEnabled)
       || ref.status === 'not_started' || ref.status === 'queued' || ref.status === 'running') return null;
     return <button type="button" className="studio-button" disabled={busy || editorBusy || active || refreshing || dirty || conflict}
-      onClick={() => void perform(async () => { await retryPhaseAction(revision.id, phase, ref.generation); })}>
+      onClick={() => void perform(async () => {
+        if (phase === 'editorial') {
+          const result = await requestScopedReviewAction(revision.id, 'editorial');
+          if (!result.ok) throw new Error(result.code);
+        } else await retryPhaseAction(revision.id, phase, ref.generation);
+      })}>
       {phase === 'editorial' ? labels.retryEditorial : labels.retryFactual}
     </button>;
   }
@@ -194,6 +225,28 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         </label> : <p>{labels.manualCorrection}</p>}
       <button type="button" className="studio-button" onClick={() => void copyCorrection(text)}>{labels.copyCorrection}</button>
     </div>;
+  }
+
+  async function updateEditorial(hunkId: string | null) {
+    if (!editorialDraft || !onEditorialDraft || busy || !canRevertEditorial) return;
+    setBusy(true);
+    try { setMessage(await onEditorialDraft(editorialDraft.jobId, hunkId)); }
+    finally { setBusy(false); }
+  }
+
+  async function checkFacts() {
+    if (editorialDraft?.hunks.length && dirty && onFinalizeEditorial) {
+      setBusy(true);
+      try { if (!(await onFinalizeEditorial(state?.searchEnabled ? { sources: sourceHints, recheck } : undefined))) setMessage('actionFailed'); }
+      finally { setBusy(false); }
+      return;
+    }
+    await perform(async () => {
+      const result = await requestScopedReviewAction(revision.id, 'factual', { sources: sourceHints, recheck });
+      if (!result.ok) throw new Error(result.code);
+      setSourceHints('');
+      setRecheck(false);
+    });
   }
 
   async function apply() {
@@ -231,32 +284,13 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           </>}
         </li>)}</ol>
       </div>}
-      {state?.searchEnabled && <details className="studio-inset studio-history-details">
-        <summary>{labels.factualOptions}</summary>
-        <div className="studio-stack">
-          <p id={sourceHelpId}>{labels.sourceHelp}</p>
-          <div className="studio-field">
-            <label htmlFor={sourceFieldId}>{labels.sources}</label>
-            <textarea id={sourceFieldId} aria-describedby={sourceHelpId} className="studio-control"
-              value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
-              disabled={busy || active || editorBusy || refreshing} />
-          </div>
-          <label className="studio-check">
-            <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
-              disabled={busy || active || editorBusy || refreshing} />
-            <span>{labels.recheck}</span>
-          </label>
-        </div>
-      </details>}
       <div className="studio-actions">
         <button className="studio-button" type="button" disabled={draftGate !== 'ready' || refreshing || !state?.enabled}
           onClick={() => void perform(async () => {
-            const result = await requestReviewAction(revision.id, { sources: sourceHints, recheck });
+            const result = await requestScopedReviewAction(revision.id, 'editorial');
             if (!result.ok) throw new Error(result.code);
             setSelected(new Set());
             setShowDiff(false);
-            setSourceHints('');
-            setRecheck(false);
           })}>{labels.request}</button>
         {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
           onClick={() => void perform(() => cancelReviewAction(activeJobId))}>{labels.cancel}</button>}
@@ -280,7 +314,34 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         <p className="studio-meta" role="status">{state ? labels[phaseStatus('editorial')] : labels.reviewUnavailable}
           {state?.editorialStatus === 'completed' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
         {retryButton('editorial')}
-        {editorial.length > 0 && <ol className="studio-findings">{editorial.map(finding => <li key={finding.id}>
+        {waitingForEditorialDraft && <p role="status">{labels.applyingDraft}</p>}
+        {draftJob?.ready && !editorialDraft && message === 'actionFailed' && onEditorialDraft
+          && <button type="button" className="studio-button" disabled={editorBusy || busy || active || dirty || conflict}
+            onClick={() => void onEditorialDraft(draftJob.id).then(setMessage)}>{labels.retryDraft}</button>}
+        {editorialDraft && <section className="studio-inset studio-stack" aria-labelledby="editorial-draft-changes">
+          <h4 id="editorial-draft-changes">{labels.draftChanges}</h4>
+          <p>{editorialDraft.hunks.length ? labels.draftChangesHelp : labels.draftSavedNoChanges}</p>
+          {editorialDraft.deferredCount > 0 && <p role="status">{labels.deferEditorial}</p>}
+          {editorialDraft.hunks.length > 0 && <>
+            {!canRevertEditorial && !editorBusy && <p>{labels.editedAfterReview}</p>}
+            <ol className="studio-findings">
+              {editorialDraft.hunks.map(hunk => {
+                const reverted = editorialDraft.revertedIds.includes(hunk.id);
+                return <li key={hunk.id}>
+                  {reverted && <p role="status">{labels.reverted}</p>}
+                  <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{hunk.before}</del></pre>
+                  <p>{labels.after}</p><pre className="studio-plain-preview">{hunk.after ? <ins lang={revision.locale}>{hunk.after}</ins> : labels.removed}</pre>
+                  <button type="button" className="studio-button" disabled={!canRevertEditorial || busy || active || conflict}
+                    onClick={() => void updateEditorial(hunk.id)}>{reverted ? labels.restoreHunk : labels.revertHunk}</button>
+                </li>;
+              })}
+            </ol>
+            <button type="button" className="studio-button" disabled={!canRevertEditorial || busy || active || conflict
+              || editorialDraft.revertedIds.length === editorialDraft.hunks.length}
+              onClick={() => void updateEditorial(null)}>{labels.revertAll}</button>
+          </>}
+        </section>}
+        {manualEditorial.length > 0 && <ol className="studio-findings">{manualEditorial.map(finding => <li key={finding.id}>
           <p>{finding.editorialCategory ? labels[finding.editorialCategory] : labels.suggestion}</p>
           <blockquote lang={revision.locale}>{finding.quote}</blockquote>
           <p lang={revision.locale}>{finding.explanation}</p>
@@ -303,6 +364,28 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
       <div className="studio-stack studio-panel-divider">
         <h3>{labels.factCheck}</h3>
+      {state?.searchEnabled && <details className="studio-inset studio-history-details">
+        <summary>{labels.factualOptions}</summary>
+        <div className="studio-stack">
+          <p id={sourceHelpId}>{labels.sourceHelp}</p>
+          <div className="studio-field">
+            <label htmlFor={sourceFieldId}>{labels.sources}</label>
+            <textarea id={sourceFieldId} aria-describedby={sourceHelpId} className="studio-control"
+              value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
+              disabled={busy || active || editorMutationBusy || refreshing} />
+          </div>
+          <label className="studio-check">
+            <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
+              disabled={busy || active || editorMutationBusy || refreshing} />
+            <span>{labels.recheck}</span>
+          </label>
+        </div>
+      </details>}
+        {editorialDraft?.hunks.length && dirty ? <button type="button" className="studio-button studio-button--primary"
+          disabled={busy || active || editorMutationBusy || refreshing || conflict || !canRevertEditorial} onClick={() => void checkFacts()}>
+          {state?.searchEnabled ? labels.finalizeAndCheck : labels.finalizeEditorial}
+        </button> : state?.searchEnabled && <button type="button" className="studio-button"
+          disabled={draftGate !== 'ready' || refreshing} onClick={() => void checkFacts()}>{labels.checkFacts}</button>}
         {(!checks.length || (state?.phases.factual && factualPhaseStatus !== 'not_started')) && <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
           : state.factualStatus !== 'completed' ? labels[factualPhaseStatus]
           : !factual.length && !prior.length && !scoped.length ? labels.noClaims
@@ -312,13 +395,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         </p>)}
         {state?.observedSearch && <p className="studio-meta">{labels.searchObserved}</p>}
         {retryButton('factual')}
-        {factual.length + scoped.length > 0 && <ol className="studio-findings">{[...factual, ...scoped].map(finding => <li key={finding.id}>
+        {needsAttention.some(finding => finding.outcome === 'insufficient') && <p className="studio-meta">{labels.optionalFactNotice}</p>}
+        {needsAttention.length > 0 && <ol className="studio-findings">{needsAttention.map(finding => <li key={finding.id}>
           <p>{finding.outcome ? labels[finding.outcome] : labels.inconclusive}</p>
           <blockquote lang={revision.locale}>{finding.quote}</blockquote>
           <p lang={revision.locale}>{finding.explanation}</p>
           <EvidenceList finding={finding} />
           {correction(finding, true)}
         </li>)}</ol>}
+        {supported.length > 0 && <details className="studio-inset">
+          <summary>{labels.supportedClaims} ({supported.length})</summary>
+          <ol className="studio-findings">{supported.map(finding => <li key={finding.id}>
+            <blockquote lang={revision.locale}>{finding.quote}</blockquote>
+            <p lang={revision.locale}>{finding.explanation}</p>
+            <EvidenceList finding={finding} />
+          </li>)}</ol>
+        </details>}
         {prior.length > 0 && <details className="studio-inset" open={prior.some(f => f.outcome !== 'supported') || undefined}>
           <summary>{labels.priorResults} ({prior.length})</summary>
           <p className="studio-meta">{labels.priorNotice}</p>
@@ -357,10 +449,11 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     </section>
     <section className="studio-flow" aria-labelledby="publish-heading" hidden={step !== 'publish'}>
       <h2 id="publish-heading" tabIndex={-1}>{labels.publishHeading}</h2>
-      {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
+      {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing || awaitingEditorialDraft}
         justPublished={currentConfirmation?.id === publication.id && currentConfirmation.lifecycleToken === publication.lifecycleToken}
         reviewActive={active} checks={checks} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
         onPublicationChange={onPublicationChange} onFindingsChange={refresh} />}
+      {waitingForEditorialDraft && <p role="status">{labels.applyingDraft}</p>}
       {!publication && currentConfirmation && <ConfirmedPublicationStatus publication={currentConfirmation} />}
       {snapshot === 'loading' && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
       {snapshot !== 'loading' && !publication && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>

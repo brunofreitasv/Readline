@@ -1,6 +1,7 @@
 import 'server-only';
 
 import { createHash } from 'node:crypto';
+import { editorialDraftReceipt } from '@/features/ai/editorial-draft-receipt';
 import type { Owner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
 import type { ArticleDraftSnapshot, Locale, Revision, RevisionInput } from './types';
@@ -48,9 +49,9 @@ export async function saveWorkingArticle(input: RevisionInput, expectedHeadId: s
 export async function getWorkingArticle(articleId: string) {
   const client = await createClient();
   const { data, error } = await client.from('article_working_drafts')
-    .select('token,base_revision_id,title,slug,body,tags,saved_at').eq('article_id', articleId).maybeSingle();
+    .select('token,base_revision_id,title,slug,body,tags,saved_at,editorial_review').eq('article_id', articleId).maybeSingle();
   if (error) throw new ArticleError('DRAFT_READ_FAILED');
-  return data as { token: string; base_revision_id: string | null; title: string; slug: string; body: string; tags: string[]; saved_at: string | null } | null;
+  return data as { token: string; base_revision_id: string | null; title: string; slug: string; body: string; tags: string[]; saved_at: string | null; editorial_review?: unknown } | null;
 }
 
 export async function saveRevision(owner: Owner, input: RevisionInput, expectedHeadId: string | null): Promise<Revision> {
@@ -113,6 +114,8 @@ export async function getArticleDraftSnapshot(owner: Owner, articleId: string, l
   const initial = working
     ? { articleId, locale, title: working.title, slug: working.slug, body: working.body, tags: working.tags, sourceRevisionId: null }
     : current ?? { articleId, locale, title: '', slug: '', body: '', tags: [], sourceRevisionId: null };
+  const receipt = editorialDraftReceipt.safeParse(working?.editorial_review);
   return { initial, current, workingToken: working?.token ?? null, savedAt: working?.saved_at ?? null,
+    editorialReview: receipt.success && receipt.data.revisionId === current?.id ? receipt.data : null,
     recoveredConflict: !!working && working.base_revision_id !== (current?.id ?? null) };
 }

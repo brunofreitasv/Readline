@@ -81,9 +81,9 @@ it('persists text before factual work and retains that completed stage on termin
   }));
 });
 
-it('does not spend on a second assessment for a reusable literal claim', async () => {
+it.each(['full', 'factual'])('does not spend on a second assessment for a reusable literal claim in %s scope', async (reviewScope) => {
   vi.stubEnv('TAVILY_API_KEY', 'test');
-  const current = { ...job, checkpoint: { version: 2, nextPhase: 'claims', editorialStatus: 'completed', factualStatus: 'pending', cursor: 0, claims: [], calls: [] } };
+  const current = { ...job, reviewScope, checkpoint: { version: 2, nextPhase: 'claims', editorialStatus: 'completed', factualStatus: 'pending', cursor: 0, claims: [], calls: [] } };
   m.claimJob.mockResolvedValue(current);
   m.priorClaims.mockResolvedValue({ data: [{ quote: 'Before.', outcome: 'challenged', sourceRevisionId: 'prior' }], error: null });
   m.extractFactualClaims.mockResolvedValue({ findings: [{ phase: 'factual', quote: 'Before.' }], usage });

@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { saveEditorialDraftAction } from '@/features/ai/editorial-draft-actions';
+import { requestScopedReviewAction } from '@/features/ai/review-actions';
+import { renderEditorialDraft } from '@/features/ai/editorial-draft';
 import { ReviewPanel } from '@/features/ai/review-panel';
 import { RevisionReviewHistory } from '@/features/ai/revision-review-history';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
@@ -69,7 +72,7 @@ function HistoryRevisionDetails({ revision, archived }: { revision: Revision; ar
   </details>;
 }
 
-export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, workingToken = null, savedAt: initialSavedAt = null, recoveredConflict = false }: Props) {
+export function ArticleEditor({ initial, current, history: initialHistory, archivedEditions, workingToken = null, savedAt: initialSavedAt = null, recoveredConflict = false, editorialReview: initialEditorialReview = null }: Props) {
   const interfaceLocale = useInterfaceLocale();
   const labels = copy[interfaceLocale];
   const revisionTime = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
@@ -106,6 +109,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const [activeSave, setActiveSave] = useState<'draft' | 'version' | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [applyingReview, setApplyingReview] = useState(false);
+  const [editorialReview, setEditorialReview] = useState(initialEditorialReview);
   const [draftToken, setDraftToken] = useState(workingToken);
   const [savedAt, setSavedAt] = useState(initialSavedAt);
   const [writingView, setWritingView] = useState<'text' | 'preview' | 'both'>('both');
@@ -167,6 +171,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         setHead(nextHead);
         if (nextHead) setHistory((items) => [nextHead, ...items]);
       }
+      if (checkpoint || !result.token) setEditorialReview(null);
+      else if (useServer && baseline) setEditorialReview(baseline.editorialReview ?? null);
       if (baseline) {
         conflicting.current = false;
         setNeedsReconciliation(false);
@@ -188,7 +194,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         url.pathname = `/studio/articles/${articleId}`;
         window.history.replaceState(window.history.state, '', url);
       }
-      return !dirty.current;
+      return !dirty.current && nextHead ? nextHead.id : false;
     } catch {
       retryCheckpoint.current = checkpoint;
       failedVersion.current = version;
@@ -289,6 +295,57 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     setHistory((items) => [revision, ...items]);
     setStatus('reviewApplied');
   }
+
+  const applyEditorialDraft = useCallback(async (jobId: string, hunk?: string | null) => {
+    if (!head || saving.current || conflicting.current || dirty.current
+      || (hunk === undefined ? draftToken !== null : !draftToken)) return 'conflict' as const;
+    saving.current = true;
+    setApplyingReview(true);
+    try {
+      const result = await saveEditorialDraftAction(head.id, jobId,
+        hunk !== undefined && draftToken ? { token: draftToken, hunkId: hunk } : undefined);
+      if (!result.ok) {
+        if (result.code !== 'CONFLICT') return 'actionFailed' as const;
+        conflicting.current = true;
+        setNeedsReconciliation(true);
+        setStatus('saveConflict');
+        await loadCompetingDraft(head.articleId);
+        return 'conflict' as const;
+      }
+      if (dirty.current) return 'conflict' as const;
+      setDraft(current => ({ ...current, body: result.body }));
+      setDraftToken(result.token);
+      setSavedAt(result.savedAt);
+      if (result.token) setStatus('draftSaved');
+      setEditorialReview(result.receipt);
+      return '' as const;
+    } catch {
+      return 'actionFailed' as const;
+    } finally {
+      saving.current = false;
+      setApplyingReview(false);
+    }
+  }, [head, draftToken, loadCompetingDraft, setApplyingReview]);
+
+  const [factQueueFailed, setFactQueueFailed] = useState(false);
+  const [factualStarted, setFactualStarted] = useState(0);
+  async function finalizeEditorialReview(options?: { sources: string; recheck: boolean }) {
+    setFactQueueFailed(false);
+    const id = await save(true);
+    if (!id || !options) return Boolean(id);
+    try {
+      const result = await requestScopedReviewAction(id, 'factual', options);
+      setFactQueueFailed(!result.ok);
+      if (result.ok) setFactualStarted(value => value + 1);
+    } catch { setFactQueueFailed(true); }
+    return true;
+  }
+
+  const diffMatchesDraft = (() => {
+    if (!editorialReview || !head || head.id !== editorialReview.revisionId) return false;
+    try { return draft.body === renderEditorialDraft(head.body, editorialReview.hunks, editorialReview.revertedIds); }
+    catch { return false; }
+  })();
 
   async function deleteDraft() {
     if (busy || applyingReview || needsReconciliation || dirty.current || !window.confirm(labels.confirmRemove)) return;
@@ -434,6 +491,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       {draftToken && !hasUnsavedChanges ? labels.savedDraftCheckpointHint : labels.reviewCheckpointHint}
     </p>}
     {!head && step !== 'write' && <h2 id={step + '-heading'} tabIndex={-1}>{stepLabels[step]}</h2>}
+    {factQueueFailed && step === 'review' && <p className="studio-feedback" role="status">{labels.factualQueueFailed}</p>}
     {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
       revisionNumber={id => {
         const revisions = history.filter(item => !isArchived(item));
@@ -442,6 +500,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       }}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint} focusAppliedResult={status === 'reviewApplied'}
+      editorMutationBusy={busy || applyingReview} editorialDraft={editorialReview} canRevertEditorial={draftToken !== null && diffMatchesDraft && !hasUnsavedChanges && !needsReconciliation}
+      factualStarted={factualStarted} onEditorialDraft={applyEditorialDraft} onFinalizeEditorial={finalizeEditorialReview}
       conflict={needsReconciliation} onPublicationVersion={updatePublishedVersion} />}
     {draft.articleId && step !== 'write' && <ArticleDiagnostics
       key={draft.articleId + ':' + step} articleId={draft.articleId} step={step} />}

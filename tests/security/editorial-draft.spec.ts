@@ -1,0 +1,65 @@
+import { expect, test } from '@playwright/test';
+
+test('an editorial review saves a private draft and lets the author undo individual changes after reload', async ({ page, request }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires the isolated migrated DB');
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/new');
+  await page.getByRole('textbox', { name: 'Título', exact: true }).fill('Rascunho de revisão reversível');
+  const editor = page.getByRole('textbox', { name: 'Markdown', exact: true });
+  const original = 'Primeira frase. Segunda frase.';
+  await editor.fill(original);
+  await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
+  await expect(page).toHaveURL(/articles\/[0-9a-f-]{36}/);
+  const articleId = new URL(page.url()).pathname.split('/').at(-1);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await page.getByRole('button', { name: 'Revisar com IA', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
+  const finish = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault',
+    { data: { mode: 'complete-editorial', articleId } });
+  expect(finish.ok()).toBeTruthy();
+
+  const diff = page.getByRole('region', { name: 'Mudanças no rascunho' });
+  await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(2, { timeout: 12_000 });
+  await page.reload();
+  await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(2);
+  await diff.getByRole('button', { name: 'Reverter trecho' }).first().click();
+  await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(1);
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await expect(editor).toHaveValue('Primeira frase. Última frase.');
+  await page.getByText('Histórico de versões', { exact: true }).click();
+  await expect(page.locator('.studio-history > li')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await diff.getByRole('button', { name: 'Desfazer revisão inteira' }).click();
+  await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(2);
+  await page.reload();
+  await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(2);
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await expect(editor).toHaveValue(original);
+  expect((await request.get('/pt/artigos/rascunho-de-revisao-reversivel')).status()).toBe(404);
+
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await diff.getByRole('button', { name: 'Restaurar mudança' }).last().click();
+  await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(1);
+  if (process.env.READLINE_TEST_SOURCE_FORM === '1') {
+    await page.getByText('Opções de checagem factual', { exact: true }).click();
+    await page.getByRole('textbox', { name: 'Fontes para uma nova revisão' }).fill('Git public history');
+    await page.getByRole('button', { name: 'Salvar versão e checar fatos', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
+    const job = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault',
+      { data: { mode: 'factual-job', articleId } });
+    expect(job.ok()).toBe(true);
+    expect(await job.json()).toMatchObject({
+      body: 'Primeira frase. Última frase.',
+      payload: { reviewOptions: { sources: ['Git public history'], recheck: false } },
+    });
+  } else {
+    await page.getByRole('button', { name: 'Salvar versão revisada', exact: true }).click();
+    await expect(diff).toHaveCount(0);
+  }
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await page.getByText('Histórico de versões', { exact: true }).click();
+  await expect(page.locator('.studio-history > li')).toHaveCount(2);
+  await expect(editor).toHaveValue('Primeira frase. Última frase.');
+});

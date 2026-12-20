@@ -77,6 +77,15 @@ export async function latestJob(owner: Owner, kind: ArticleJobKind, revisionId: 
   return data ? mapJob(data) : null;
 }
 
+export async function latestEditorialJob(owner: Owner, revisionId: string): Promise<Job | null> {
+  const client = await ownerClient(owner);
+  const { data, error } = await client.from('jobs').select('*').eq('owner_id', owner.id).eq('kind', 'review')
+    .eq('revision_id', revisionId).in('review_scope', ['full', 'editorial']).order('review_generation', { ascending: false })
+    .limit(1).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapJob(data) : null;
+}
+
 export async function claimJob(): Promise<ArticleLeasedJob | ContentLeasedJob | null> {
   const { data, error } = await createAdminClient().rpc('claim_job');
   if (error) throw new Error(error.message);

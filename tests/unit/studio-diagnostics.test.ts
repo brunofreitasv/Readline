@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { diagnosticCodeLabel } from '@/features/observability/studio-labels';
-import { activeDiagnosticError, currentDiagnosticEventId, formatDiagnosticRetry, normalizeDiagnosticPage, summarizeDiagnosticRun, timelineCopy } from '@/features/observability/studio-copy';
+import { activeDiagnosticError, currentDiagnosticEventId, formatDiagnosticRetry, groupReviewDiagnostics, normalizeDiagnosticPage, summarizeDiagnosticRun, timelineCopy } from '@/features/observability/studio-copy';
 import { formatStudioTime } from '@/lib/studio-time';
 
 describe('Studio diagnostics', () => {
@@ -40,4 +40,18 @@ it('summarizes a failure even if recording it succeeded, and never promotes an o
 it('describes a known Buffer status retry as a read, not a new send', () => {
   expect(diagnosticCodeLabel('BUFFER_POLL_RETRY', 'pt')).toBe('O post já existe no Buffer. O Readline vai consultar o status novamente.');
   expect(diagnosticCodeLabel('BUFFER_POLL_RETRY', 'en')).toBe('The post already exists in Buffer. Readline will check its status again.');
+});
+
+
+it('groups the newest-first review timeline by full revision ID across pages', () => {
+  const latest = { revisionId: 'add89ccb-0a00-4000-8000-000000000001', event: 'latest' };
+  const prior = { revisionId: 'add89ccb-0a00-4000-8000-000000000002', event: 'prior' };
+  const paged = { revisionId: latest.revisionId, event: 'older attempt for latest revision' };
+  const unattached = { revisionId: null, event: 'no revision recorded' };
+  expect(groupReviewDiagnostics([latest, prior, unattached, paged])).toEqual([
+    { revisionId: latest.revisionId, rows: [latest, paged] },
+    { revisionId: prior.revisionId, rows: [prior] },
+    { revisionId: null, rows: [unattached] },
+  ]);
+  expect(groupReviewDiagnostics([])).toEqual([]);
 });

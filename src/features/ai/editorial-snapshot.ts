@@ -34,8 +34,13 @@ export function coherentReviewSnapshot(
   const continuity = details.continuity ?? [];
   const expected: Array<Preview['findings'][number] & Pick<ReviewFinding, 'outcome'>> = [...withoutSupersededFindings(current, continuity), ...continuity.filter(isPriorWarning)];
   const findings = new Map(expected.map(finding => [finding.id, finding]));
-  const risks = new Set(expected.filter(isFactualRisk).map(finding => finding.id));
-  return risks.size === preview.requirements.ids.length
+  const contradictionsOnly = preview.requirements.incomplete !== undefined;
+  const risks = new Set(expected.filter(finding => contradictionsOnly
+    ? finding.phase === 'factual' && finding.outcome === 'challenged' : isFactualRisk(finding)).map(finding => finding.id));
+  // SQL decides whether a carried contradiction remains unresolved; the
+  // browser still matches the complete review and refuses unrelated IDs.
+  return (contradictionsOnly || risks.size === preview.requirements.ids.length)
+    && new Set(preview.requirements.ids).size === preview.requirements.ids.length
     && preview.requirements.ids.every(id => risks.has(id))
     && findings.size === expected.length
     && new Set(preview.findings.map(finding => finding.id)).size === findings.size

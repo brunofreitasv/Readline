@@ -15,7 +15,7 @@
     "test:integration": "vitest run tests/integration --no-file-parallelism",
     "test:e2e": "playwright test",
     "start": "next start",
-    "test:sql": "node tests/sql/workflow.mjs && node tests/sql/operational-metrics.mjs && node tests/sql/leased-review-revision.mjs && node tests/sql/studio-ux.mjs",
+    "test:sql": "node tests/sql/workflow.mjs && node tests/sql/operational-metrics.mjs && node tests/sql/leased-review-revision.mjs && node tests/sql/studio-ux.mjs && node tests/sql/editorial-working-draft.mjs",
     "eval": "node scripts/editorial-evals.mjs run",
     "eval:case": "node scripts/editorial-evals.mjs case"
   },

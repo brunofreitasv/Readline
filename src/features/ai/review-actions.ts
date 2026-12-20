@@ -3,7 +3,7 @@
 import { requireOwner } from '@/features/auth/owner';
 import { z } from 'zod';
 import { mapRevision, revisionHash } from '@/features/articles/repository';
-import { cancelJob, enqueue, latestJob } from '@/features/jobs/queue';
+import { cancelJob, enqueue, latestEditorialJob, latestJob } from '@/features/jobs/queue';
 import { createClient } from '@/lib/supabase/server';
 import { readAiConfig, readReviewSearchKey } from './budget';
 import { REVIEW_LIMITS, type EditorialCategory, type FactualOutcome, type Finding } from './contracts';
@@ -35,11 +35,13 @@ export async function loadReviewAction(revisionId: string) {
   if (sources.length > 1) history.or('job_id.is.null,job_id.not.in.(' + sources.join(',') + ')');
   else if (sources.length === 1) history.or('job_id.is.null,job_id.neq.' + sources[0]);
   // Separate the current sources from the capped history query.
-  const [current, previous, continuity, provenance] = await Promise.all([
+  const [current, previous, continuity, provenance, editorialDraftJob] = await Promise.all([
     Promise.all(sources.map(id => selectFindings().eq('job_id', id).order('created_at').order('id'))),
     history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
     cacheReviewCoverage(client, revisionId).then(() => client.rpc('owner_review_continuity', { p_revision_id: revisionId })),
     client.rpc('owner_applied_review_edits', { p_revision_id: revisionId }),
+    job?.reviewScope === 'factual' || job?.reviewScope === 'claim'
+      ? latestEditorialJob(owner, revisionId) : Promise.resolve(job),
   ]);
   if (current.some(result => result.error) || previous.error || continuity.error || provenance.error || !Array.isArray(continuity.data)) {
     throw new Error('REVIEW_READ_FAILED');
@@ -61,6 +63,9 @@ export async function loadReviewAction(revisionId: string) {
     searchEnabled,
     continuity: continuity.data as PriorFinding[],
     appliedEdits: (provenance.data ?? []) as AppliedReviewEdit[],
+    editorialDraftJob: editorialDraftJob?.reviewScope === 'editorial' && editorialDraftJob.payload?.autoEditorialDraft === true
+      ? { id: editorialDraftJob.id, ready: editorialDraftJob.status === 'succeeded' && editorialDraftJob.checkpoint?.editorialStatus === 'completed'
+        && editorialDraftJob.payload.editorialDraftApplied !== true } : null,
     active: job?.status === 'queued' || job?.status === 'running',
     editorialStatus: phaseDisplayStatus(attempts.phases.editorial?.status, true),
     factualStatus: phaseDisplayStatus(attempts.phases.factual?.status, searchEnabled),
@@ -175,4 +180,32 @@ export async function recheckClaimAction(revisionId: string, findingId: string):
   });
   if (error || typeof data !== 'string') throw new Error(error?.message ?? 'QUEUE_FAILED');
   return data;
+}
+
+export async function requestScopedReviewAction(revisionId: string, phase: ReviewPhase, input?: unknown) {
+  await requireOwner();
+  if (!z.uuid().safeParse(revisionId).success || (phase !== 'editorial' && phase !== 'factual')) {
+    return { ok: false as const, code: 'INVALID_REVIEW_PHASE' };
+  }
+  const config = readAiConfig();
+  if (!config) return { ok: false as const, code: 'AI_DISABLED' };
+  let options;
+  try { options = reviewOptions(input); }
+  catch { return { ok: false as const, code: 'INVALID_REVIEW_OPTIONS' }; }
+  const hasOptions = options.sources.length > 0 || options.recheck;
+  if (phase === 'editorial' && hasOptions) return { ok: false as const, code: 'INVALID_REVIEW_OPTIONS' };
+  if (phase === 'factual' && !readReviewSearchKey(config)) return { ok: false as const, code: 'REVIEW_SEARCH_DISABLED' };
+
+  try {
+    const client = await createClient();
+    const { data, error } = await client.rpc('enqueue_scoped_review', {
+      p_revision_id: revisionId, p_phase: phase, p_payload: hasOptions ? { reviewOptions: options } : {},
+    });
+    if (error || !z.uuid().safeParse(data).success) {
+      const reason = error?.message;
+      return { ok: false as const, code: reason === 'STALE' || reason === 'REVIEW_ACTIVE' || reason === 'INVALID_REVIEW_OPTIONS'
+        ? reason : 'QUEUE_FAILED' };
+    }
+    return { ok: true as const };
+  } catch { return { ok: false as const, code: 'QUEUE_FAILED' }; }
 }

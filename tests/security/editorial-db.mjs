@@ -68,6 +68,22 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
+      async completeEditorialDraft(articleId) {
+        const result = await db.query(`select j.id,j.revision_id from public.jobs j join public.article_heads h on h.revision_id=j.revision_id
+          where h.article_id=$1 and j.review_scope='editorial' and j.status='queued'`, [articleId]);
+        if (result.rows.length !== 1) throw new Error('Expected a queued editorial-only review');
+        const { id, revision_id: revisionId } = result.rows[0];
+        await db.query(`update public.jobs set status='succeeded',checkpoint=$2 where id=$1`,
+          [id, JSON.stringify({ version: 2, nextPhase: 'done', editorialStatus: 'completed', factualStatus: 'not_started', calls: [] })]);
+        await db.query(`insert into public.review_findings(job_id,revision_id,quote,suggestion,status,category,phase,editorial_category,outcome,explanation,evidence)
+          values($1,$2,'Primeira frase.','Frase inicial.','inconclusive','opinion','editorial','clarity','suggestion','Clarificar.','[]'),
+          ($1,$2,'Segunda frase.','Última frase.','inconclusive','opinion','editorial','repetition','suggestion','Evitar a repetição.','[]')`, [id, revisionId]);
+      },
+      async getFactualJob(articleId) {
+        const { rows } = await db.query(`select r.body,j.payload from public.jobs j join public.article_revisions r on r.id=j.revision_id
+          where r.article_id=$1 and j.review_scope='factual' order by j.review_generation desc limit 1`, [articleId]);
+        return rows[0] ?? null;
+      },
       async setBufferMode(mode) {
         await db.query(`insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation)
           values($1,true,$2,'fixture-account','fixture-org',1)
@@ -188,7 +204,8 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
       ($1::uuid is null or article_id=$1) and ($2::text is null or slug=$2) and ($3::text is null or locale=$3)
       and ($4::boolean is false or withdrawn_at is null)`, [eq('article_id'),eq('slug'),eq('locale'),params.get('withdrawn_at')==='is.null']);
     if (path === '/rest/v1/jobs' && eq('revision_id')) return db.query(role, `select * from public.jobs where revision_id=$1
-      and kind='review' order by review_generation desc limit 1`, [eq('revision_id')]);
+      and kind='review' and (not $2::boolean or review_scope in ('full','editorial'))
+      order by review_generation desc limit 1`, [eq('revision_id'), params.has('review_scope')]);
     if (path === '/rest/v1/review_findings' && eq('revision_id')) return db.query(role, `select *,editorial_category as "editorialCategory",job_id as "jobId"
       from public.review_findings where revision_id=$1 and ($2::uuid is null or job_id=$2)
       and ($3::uuid[] is null or id=any($3)) and ($4::uuid[] is null or job_id is null or job_id<>all($4))
@@ -199,6 +216,9 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
   if (method !== 'POST') return undefined;
   const contracts = {
     enqueue_job: ['select public.enqueue_job($1,$2,$3) as value', ['kind','revision_id','payload']],
+    enqueue_scoped_review: ['select public.enqueue_scoped_review($1,$2,$3) as value',['revision_id','phase','payload']],
+    save_editorial_working_draft: ['select public.save_editorial_working_draft($1,$2,$3,$4,$5) as value',
+      ['revision_id','job_id','expected_token','body','review']],
     cancel_job: ['select public.cancel_job($1) as value',['job_id']],
     apply_editorial_suggestions: ['select public.apply_editorial_suggestions($1,$2,$3,$4,$5) as value',
       ['revision_id','expected_hash','finding_ids','new_body','new_hash']],
@@ -239,6 +259,6 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
   if (!contract) return undefined;
   const [sql, keys] = contract;
   const [row] = await db.query(role, sql, keys.map(key => key === 'snapshots' ? JSON.stringify(args.p_snapshots)
-    : key === 'fields' ? JSON.stringify(args.p_fields) : args['p_' + key] ?? null));
+    : key === 'fields' || key === 'review' ? JSON.stringify(args['p_' + key]) : args['p_' + key] ?? null));
   return row.value ?? null;
 }
