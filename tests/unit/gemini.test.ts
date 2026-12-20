@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { assessCommunity } from '../../src/features/ai/gemini';
+import { describe, expect, it, vi } from 'vitest';
+import { assessCommunity, GeminiProvider } from '../../src/features/ai/gemini';
 import type { Evidence, Finding } from '../../src/features/ai/contracts';
 
 const finding: Finding = {
@@ -38,3 +38,39 @@ describe('community assessment', () => {
   });
 });
 
+
+describe('editorial Gemini response contract', () => {
+  const revision = { ...finding, articleId: 'article', locale: 'pt' as const,
+    title: 'Exemplo', slug: 'exemplo', body: 'Escrevi uma frase muito longa.',
+    tags: [], hash: 'hash', sourceRevisionId: null, createdAt: '2026-12-20' };
+  const usageMetadata = { promptTokenCount: 350, candidatesTokenCount: 111 };
+  const edit = { quote: revision.body, editorialCategory: 'clarity',
+    explanation: 'Dá para encurtar.', suggestion: 'Escrevi uma frase longa.' };
+
+  it('requests an explicit output schema from Gemini matching the local editorial contract', async () => {
+    const generate = vi.fn(async () => ({ text: JSON.stringify([edit]), usageMetadata }));
+    const provider = new GeminiProvider('fixture-key', 'fixture-model', generate);
+    const result = await provider.extractEditorial(revision, AbortSignal.timeout(500));
+    expect(generate).toHaveBeenCalledWith(expect.objectContaining({ config: expect.objectContaining({
+      responseMimeType: 'application/json',
+      responseJsonSchema: expect.objectContaining({
+        type: 'array', maxItems: 10, items: expect.objectContaining({
+          required: ['quote', 'editorialCategory', 'explanation', 'suggestion'],
+          properties: expect.objectContaining({ editorialCategory: {
+            type: 'string', enum: ['clarity', 'structure', 'grammar', 'repetition', 'argument'],
+          } }),
+        }),
+      }),
+    }) }));
+    expect(result.findings).toMatchObject([edit]);
+  });
+
+  it.each([['', 'empty'], ['{', 'invalid_json'], ['[{}]', 'invalid_shape']])(
+    'records only a bounded reason for invalid editorial output %s without discarding usage', async (text, reason) => {
+      const provider = new GeminiProvider('fixture-key', 'fixture-model', async () => ({ text, usageMetadata }));
+      await expect(provider.extractEditorial(revision, AbortSignal.timeout(500))).rejects.toMatchObject({
+        message: 'AI_REVIEW_OUTPUT_INVALID', reason, usage: { inputTokens: 350, outputTokens: 111 },
+      });
+    },
+  );
+});

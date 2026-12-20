@@ -9,7 +9,9 @@ import { createClient } from '@/lib/supabase/server';
 type ArticleIndexRow = { id: string; updated_at: string; source_locale: 'pt' | 'en'; title: string | null;
   working: boolean; head_id: string | null; live_id: string | null; active_review_id: string | null };
 
-export default async function StudioPage() {
+const statuses = ['all', 'draft', 'reviewing', 'changed', 'published'] as const;
+
+export default async function StudioPage({ searchParams }: { searchParams: Promise<{ status?: string | string[] }> }) {
   await requireOwner();
   const interfaceLocale = await getInterfaceLocale();
   const labels = copy[interfaceLocale];
@@ -17,22 +19,42 @@ export default async function StudioPage() {
   const client = await createClient();
   const { data: articles, error } = await client.rpc('owner_studio_article_index');
   if (error) throw new Error('ARTICLES_READ_FAILED');
+  const { status } = await searchParams;
+  const activeStatus = statuses.find(value => value === status) ?? 'all';
+  const badge = { draft: labels.statusDraft, published: labels.statusPublished, changed: labels.statusChanged,
+    reviewing: labels.statusReviewing };
+  const filter = { ...badge, all: labels.filterAll, draft: labels.filterDrafts, published: labels.filterPublished };
+  const rows = ((articles ?? []) as ArticleIndexRow[]).map(article => {
+    const state = listStatus({ working: article.working, headId: article.head_id, liveId: article.live_id, activeReviewId: article.active_review_id });
+    return { article, state, status: state.reviewing ? 'reviewing' as const : state.base };
+  });
+  const counts = { all: rows.length, draft: 0, reviewing: 0, changed: 0, published: 0 };
+  rows.forEach(row => { counts[row.status]++; });
+  const visible = activeStatus === 'all' ? rows : rows.filter(row => row.status === activeStatus);
   return <main className="shell studio-main studio-index" id="studio-content" tabIndex={-1}>
     <div className="studio-index-heading">
       <h1>{labels.heading}</h1>
       <Link className="studio-button studio-button--primary" href="/studio/articles/new">{labels.create}</Link>
     </div>
-    {articles?.length ? <ul className="studio-article-list" role="list">{(articles as ArticleIndexRow[]).map((article) => {
-      const state = listStatus({ working: article.working, headId: article.head_id, liveId: article.live_id, activeReviewId: article.active_review_id });
-      const base = state.base === 'draft' ? labels.statusDraft : state.base === 'published' ? labels.statusPublished : labels.statusChanged;
-      return <li key={article.id}>
+    {rows.length > 0 && <nav className="studio-article-filters" aria-label={labels.statusFilter}>
+      {statuses.map(status => <Link key={status}
+        className={status === activeStatus ? 'studio-button studio-button--primary' : 'studio-button'}
+        aria-current={status === activeStatus ? 'page' : undefined}
+        href={status === 'all' ? '/studio' : `/studio?status=${status}`} scroll={false}>
+        {filter[status]} ({counts[status]})
+      </Link>)}
+    </nav>}
+    {visible.length > 0 ? <ul className="studio-article-list" role="list">{visible.map(({ article, state, status }) =>
+      <li key={article.id}>
         <div className="studio-article-title-row">
           <Link href={`/studio/articles/${article.id}`} lang={article.title ? article.source_locale : undefined}>{article.title ?? labels.untitled}</Link>
-          <span className="studio-article-state">{state.reviewing ? labels.statusReviewing : base}</span>
-          {state.reviewing && <span className="studio-article-state-secondary">{base}</span>}
+          <span className="studio-article-states">
+            <span className="studio-article-state" data-status={status}>{badge[status]}</span>
+            {state.reviewing && <span className="studio-article-state-secondary">{badge[state.base]}</span>}
+          </span>
         </div>
         <time dateTime={article.updated_at}>{labels.updated} {updatedDate.format(new Date(article.updated_at))}</time>
-      </li>;
-    })}</ul> : <p className="studio-index-empty">{labels.empty}</p>}
+      </li>
+    )}</ul> : <p className="studio-index-empty">{rows.length ? labels.emptyFilter : labels.empty}</p>}
   </main>;
 }

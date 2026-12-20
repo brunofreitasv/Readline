@@ -63,6 +63,11 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
         })]);
         if (!result.rows[0]?.recorded) throw new Error('Diagnostic fixture rejected');
       }
+      const publicationDiag = await db.query('select public.record_operational_diagnostic($1) as recorded', [JSON.stringify({
+        diagnosticId: randomUUID(), runId: randomUUID(), revisionId: article.id,
+        workflow: 'publication', stage: 'publication.validate', outcome: 'blocked', code: 'REVIEW_ACTIVE',
+      })]);
+      if (!publicationDiag.rows[0]?.recorded) throw new Error('Publication diagnostic fixture rejected');
       await db.query("update public.jobs set status='succeeded', attempts=0 where id=$1", [job]);
       await db.query("update public.site_settings set linkedin_url='https://www.linkedin.com/in/fixture/' where singleton");
     }
@@ -94,10 +99,18 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
       },
       async rejectDistribution() {
         if (!article) throw new Error('Article fixture required');
-        await db.query(`update public.buffer_destinations d set status='error', error_code='PROVIDER_REJECTED',
+        const rejected = await db.query(`update public.buffer_destinations d set status='error', error_code='PROVIDER_REJECTED',
           preview_text='Cópia de teste', preview_hash=repeat('a',64), arm_token=gen_random_uuid(), armed_at=clock_timestamp(), attempts=1
           from public.publication_outbox o where o.event_id=d.event_id and o.article_id=$1
-            and d.status='pending' and not d.requires_approval and public.publication_event_is_current(o.event_id)`, [article.article_id]);
+            and d.status='pending' and not d.requires_approval and public.publication_event_is_current(o.event_id)
+          returning d.event_id, d.destination_id`, [article.article_id]);
+        for (const row of rejected.rows) {
+          const diagnostic = await db.query('select public.record_operational_diagnostic($1) as recorded', [JSON.stringify({
+            diagnosticId: randomUUID(), runId: randomUUID(), eventId: row.event_id, destinationId: row.destination_id,
+            workflow: 'distribution', stage: 'distribution.buffer', outcome: 'failed', code: 'PROVIDER_REJECTED',
+          })]);
+          if (!diagnostic.rows[0]?.recorded) throw new Error('Distribution diagnostic fixture rejected');
+        }
       },
       async failDistributionPreview() {
         if (!article) throw new Error('Article fixture required');

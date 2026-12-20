@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { formatStudioTime } from '@/lib/studio-time';
 import type { DistributionEvent } from '@/features/distribution/types';
@@ -64,7 +64,6 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   const locale = useInterfaceLocale();
   const t = timelineCopy(locale);
   const [rows, setRows] = useState<StudioDiagnostic[]>([]);
-  const groupNameId = useId();
   const [loaded, setLoaded] = useState(false);
   const [more, setMore] = useState(false);
   const [error, setError] = useState(false);
@@ -116,32 +115,38 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   }, [load]);
 
   function renderRows(items: StudioDiagnostic[]) {
-    return <ol className="studio-distribution-list">{items.map(row => <li className="studio-inset" key={row.diagnosticId}>
-      <p><strong>{diagnosticStageLabel(row.stage, locale)}</strong> · {t.outcomes[row.outcome]}</p>
-      <p>{diagnosticCodeLabel(row.code, locale)}</p>
-      <p className="studio-meta"><time dateTime={row.createdAt}>{formatStudioTime(row.createdAt, locale)}</time>
-        {row.attempt !== null && <> · {t.attempt} {row.attempt}</>}
-        {scope !== 'review' && row.revisionId && <> · {t.revision} <code title={row.revisionId}>{row.revisionId.slice(0, 8)}</code></>}
-        {row.publicationVersion !== undefined ? <> · {t.publication} {row.publicationVersion}</>
-          : row.eventId && <> · {t.publication} <code>{row.eventId.slice(0, 8)}</code></>}
-        {row.channelName ? <> · {row.channelName}</>
-          : row.channelId && <> · {t.channel} <code>{row.channelId.slice(0, 8)}</code></>}
-      </p>
-      {(row.nextRetryAt || row.outcome !== 'ok') && <p className="studio-meta">
-        {row.nextRetryAt ? <>{t.next}: <time dateTime={row.nextRetryAt}>{formatDiagnosticRetry(row.nextRetryAt, locale)}</time></>
-          : formatDiagnosticRetry(null, locale)}
-      </p>}
-      {isKnownDiagnosticCode(row.code) && <p className="studio-meta"><code>{row.code}</code></p>}
-      <p className="studio-diagnostic-id studio-meta">
-        <span>ID <code title={row.diagnosticId}>{row.diagnosticId.slice(0, 8)}</code></span>
-        <button className="studio-button" type="button" onClick={() => void copyId(row.diagnosticId)}>
-          {copyState?.id === row.diagnosticId && copyState.copied ? t.copied : t.copy}
-        </button>
-      </p>
-      {copyState?.id === row.diagnosticId && !copyState.copied && <p className="studio-meta" role="status">
-        {t.copyFallback} <code>{row.diagnosticId}</code>
-      </p>}
-    </li>)}</ol>;
+    return <ol className="studio-distribution-list">{items.map(row => {
+      const title = <><strong>{diagnosticStageLabel(row.stage, locale)}</strong> · {t.outcomes[row.outcome]}</>;
+      const metadata = <><p>{diagnosticCodeLabel(row.code, locale)}</p>
+        <p className="studio-meta"><time dateTime={row.createdAt}>{formatStudioTime(row.createdAt, locale)}</time>
+          {row.attempt !== null && <> · {t.attempt} {row.attempt}</>}
+          {scope !== 'review' && row.revisionId && <> · {t.revision} <code title={row.revisionId}>{row.revisionId.slice(0, 8)}</code></>}
+          {row.publicationVersion !== undefined ? <> · {t.publication} {row.publicationVersion}</>
+            : row.eventId && <> · {t.publication} <code>{row.eventId.slice(0, 8)}</code></>}
+          {row.channelName ? <> · {row.channelName}</>
+            : row.channelId && <> · {t.channel} <code>{row.channelId.slice(0, 8)}</code></>}
+        </p>
+        {(row.nextRetryAt || row.outcome !== 'ok') && <p className="studio-meta">
+          {row.nextRetryAt ? <>{t.next}: <time dateTime={row.nextRetryAt}>{formatDiagnosticRetry(row.nextRetryAt, locale)}</time></>
+            : formatDiagnosticRetry(null, locale)}
+        </p>}
+        {isKnownDiagnosticCode(row.code) && <p className="studio-meta"><code>{row.code}</code></p>}
+        <p className="studio-diagnostic-id studio-meta">
+          <span>ID <code title={row.diagnosticId}>{row.diagnosticId.slice(0, 8)}</code></span>
+          <button className="studio-button" type="button" onClick={() => void copyId(row.diagnosticId)}>
+            {copyState?.id === row.diagnosticId && copyState.copied ? t.copied : t.copy}
+          </button>
+        </p>
+        {copyState?.id === row.diagnosticId && !copyState.copied && <p className="studio-meta" role="status">
+          {t.copyFallback} <code>{row.diagnosticId}</code>
+        </p>}</>;
+      return <li className="studio-inset" key={row.diagnosticId}>
+        {scope === 'review' ? <><p>{title}</p>{metadata}</> : <details className="studio-history-details">
+          <summary>{title} · <time dateTime={row.createdAt}>{formatStudioTime(row.createdAt, locale)}</time></summary>
+          <div className="studio-stack">{metadata}</div>
+        </details>}
+      </li>;
+    })}</ol>;
   }
 
   return <>
@@ -157,14 +162,13 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
     {loading && <p className="studio-meta" role="status">{t.loading}</p>}
     {error && <p className="studio-feedback" role="status">{t.error}</p>}
     {loaded && !rows.length && !error && <p className="studio-meta">{t.empty}</p>}
-    {rows.length > 0 && (scope === 'review' ? groupReviewDiagnostics(rows).map(({ revisionId, rows: groupRows }) => {
-      const headingId = groupNameId + '-' + (revisionId ?? 'unknown');
-      return <section className="studio-stack studio-panel-divider" key={revisionId ?? 'unknown'} aria-labelledby={headingId}>
-        <h3 id={headingId}>{revisionId ? <>{t.revision} <code title={revisionId}>{revisionId.slice(0, 8)}</code></> : t.unknownRevision}</h3>
+    {rows.length > 0 && (scope === 'review' ? groupReviewDiagnostics(rows).map(({ revisionId, rows: groupRows }) =>
+      <details className="studio-inset studio-history-details" key={revisionId ?? 'unknown'}>
+        <summary>{revisionId ? <>{t.revision} <code title={revisionId}>{revisionId.slice(0, 8)}</code></> : t.unknownRevision}</summary>
         {renderRows(groupRows)}
-      </section>;
-    }) : renderRows(rows))}
+      </details>) : renderRows(rows))}
     {!loading && more && <button className="studio-button" type="button" onClick={() => void load(rows.at(-1))}>{t.more}</button>}
-    {!loading && (loaded || error) && <button className="studio-button" type="button" onClick={() => void load()}>{t.retry}</button>}
+    {(loaded || error || loading && rows.length > 0) && <button className="studio-button" type="button"
+      aria-disabled={loading || undefined} onClick={() => { if (!loading) void load(); }}>{t.retry}</button>}
   </>;
 }

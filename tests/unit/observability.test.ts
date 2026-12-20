@@ -86,6 +86,18 @@ describe('worker observability', () => {
     expect(line).not.toContain(sentinel);
   });
 
+  it('logs only an allowlisted review validation reason for the matching diagnostic', () => {
+    const event = { ...createDiagnosticIds(), workflow: 'review', stage: 'review.gemini',
+      outcome: 'failed', code: 'AI_REVIEW_OUTPUT_INVALID' } as const;
+    emitEvent({ ...event, reviewValidation: 'invalid_shape' });
+    emitEvent({ ...event, reviewValidation: sentinel } as unknown as DiagnosticEvent);
+    emitEvent({ ...event, stage: 'review.persist', reviewValidation: 'invalid_shape' });
+    const logged = vi.mocked(console.error).mock.calls.map(([line]) => JSON.parse(line));
+    expect(logged[0]).toMatchObject({ diagnosticId: event.diagnosticId, reviewValidation: 'invalid_shape' });
+    expect(logged[1]).not.toHaveProperty('reviewValidation');
+    expect(logged[2]).not.toHaveProperty('reviewValidation');
+  });
+
   it('rejects workflow objects even when key coercion would accept them', () => {
     const workflow = { toString: () => 'worker', secret: sentinel };
     emitEvent({

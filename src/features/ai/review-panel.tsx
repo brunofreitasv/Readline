@@ -133,10 +133,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     if (!focusAppliedResult || !hasAppliedEdits || didFocusAppliedResult.current) return;
     didFocusAppliedResult.current = true;
     if (step !== 'review') return;
-    // Applying edits replaces the old revision (and the button that held focus).
+    // Don't pull readers back to the result at the top after a mutation.
+    // Focus it only if it's already visible; the save status is a live region.
     const heading = appliedHeading.current;
-    heading?.focus({ preventScroll: true });
-    heading?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    const top = heading?.getBoundingClientRect().top;
+    const stickyBottom = document.querySelector('.studio-editor-sticky')?.getBoundingClientRect().bottom ?? 0;
+    if (top !== undefined && top >= stickyBottom && top < window.innerHeight) heading?.focus({ preventScroll: true });
   }, [focusAppliedResult, hasAppliedEdits, step]);
   const checks = claimRechecks(applied);
   const appliedSourceVersion = applied[0] ? revisionNumber?.(applied[0].sourceRevisionId) : null;

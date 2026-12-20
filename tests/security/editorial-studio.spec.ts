@@ -272,7 +272,8 @@ test('failed review links directly to the single article diagnostics panel', asy
     await expect(page.getByText('Não foi possível carregar a revisão', { exact: false })).toBeVisible();
     await page.getByRole('link', { name: 'Ver diagnósticos de revisão' }).click();
     await expect(panel).toHaveJSProperty('open', true);
-    await expect(panel.locator('summary')).toBeFocused();
+    await expect(panel.locator(':scope > summary')).toBeFocused();
+    await panel.locator('details > summary').first().click();
     await expect(panel.getByText('O provedor limitou as solicitações')).toBeVisible();
   } finally {
     await setFault(null);
@@ -310,7 +311,24 @@ test('article index shows state separately from the original-language title', as
           has: page.getByRole('link', { name: 'Synthetic Studio article marker', exact: true }),
         });
         await expect(articleRow.getByRole('link')).toHaveAttribute('lang', 'pt');
-        await expect(articleRow.getByText(locale === 'pt' ? 'Rascunho' : 'Draft', { exact: true })).toBeVisible();
+        const badge = articleRow.getByText(locale === 'pt' ? 'Rascunho' : 'Draft', { exact: true });
+        await expect(badge).toBeVisible();
+        await expect(badge).toHaveAttribute('data-status', 'draft');
+        await expect(badge).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        const filters = page.getByRole('navigation', { name: locale === 'pt' ? 'Filtrar por situação' : 'Filter by status' });
+        await expect(filters.getByRole('link', { name: /^(Todos|All) / })).toHaveAttribute('aria-current', 'page');
+        const drafts = filters.getByRole('link', { name: /^(Rascunhos|Drafts) / });
+        await drafts.click();
+        await expect(page).toHaveURL(/status=draft$/);
+        await expect(drafts).toHaveAttribute('aria-current', 'page');
+        await expect(articleRow).toBeVisible();
+        const published = filters.getByRole('link', { name: /^(Publicados|Published) / });
+        await published.click();
+        await expect(page).toHaveURL(/status=published$/);
+        await expect(articleRow).toHaveCount(0);
+        await expect(page.getByText(locale === 'pt' ? 'Nenhum artigo nesta situação.' : 'No articles with this status.')).toBeVisible();
+        await page.goBack();
+        await expect(articleRow).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
 
         await page.goto('/studio/articles/' + articleId + '?step=write');
@@ -408,12 +426,22 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('checkbox', { name: /Selecionar: Primeira frase/ }).check();
   await page.getByRole('checkbox', { name: /Selecionar: Segunda frase/ }).check();
   await page.getByRole('button', { name: 'Prévia das alterações (2)' }).click();
+  await page.evaluate(() => {
+    const scrollIntoView = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (...args) {
+      if (this.matches('.studio-main h3')) {
+        document.documentElement.dataset.unexpectedReviewScroll = this.textContent ?? '?';
+      }
+      scrollIntoView.apply(this, args);
+    };
+  });
   await apply.click();
   await expect(page.getByText('Sugestões salvas em uma nova revisão')).toBeVisible();
   await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
   const appliedResult = page.getByRole('heading', { name: 'Revisão feita na v1', exact: true });
-  await expect(appliedResult).toBeFocused();
-  await expect(appliedResult).toBeInViewport();
+  await expect(appliedResult).toBeAttached();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(page.locator("html")).not.toHaveAttribute("data-unexpected-review-scroll");
   await expect(page.getByText('Histórico de versões', { exact: true })).toBeHidden();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await page.getByText('Histórico de versões', { exact: true }).click();
@@ -478,6 +506,15 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(publicLink).toBeVisible();
   await expect(publish).toHaveCount(0);
   expect((await request.get('/pt/artigos/fixture-private')).status()).toBe(200);
+  const diagnostics = page.locator('#article-publishing-diagnostics');
+  await diagnostics.locator(':scope > summary').click();
+  const distributionEvent = diagnostics.getByRole('region', { name: 'Distribuição', exact: true }).locator('li > details').first();
+  await expect(distributionEvent).toHaveJSProperty('open', false);
+  await expect(distributionEvent.getByRole('button', { name: 'Copiar ID' })).toBeHidden();
+  await distributionEvent.locator('summary').click();
+  await expect(distributionEvent.getByRole('button', { name: 'Copiar ID' })).toBeVisible();
+  await distributionEvent.locator('summary').click();
+  await expect(distributionEvent).toHaveJSProperty('open', false);
 
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await editor.fill('Primeira edição atualizada.');

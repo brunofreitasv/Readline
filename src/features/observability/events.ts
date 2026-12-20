@@ -1,6 +1,7 @@
 import 'server-only';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import type { ReviewValidationReason } from '@/features/ai/gemini';
 
 const stages = {
   worker: ['cycle'],
@@ -48,6 +49,7 @@ export type DiagnosticEvent = {
   nextRetryAt?: string;
   httpStatus?: number;
   previewValidation?: PreviewValidationReason;
+  reviewValidation?: ReviewValidationReason;
   jobId?: string;
   revisionId?: string;
   eventId?: string;
@@ -87,7 +89,7 @@ function utcDate(value: unknown): value is string {
 /** Validate and project allowed scalars before sending to a log or diagnostic store. */
 export function sanitizeDiagnosticEvent(event: DiagnosticEvent): DiagnosticEvent | null {
   const { runId, diagnosticId, workflow, stage, outcome, code,
-    durationMs, attempt, nextRetryAt, httpStatus, jobId, revisionId, eventId, destinationId, previewValidation } = event;
+    durationMs, attempt, nextRetryAt, httpStatus, jobId, revisionId, eventId, destinationId, previewValidation, reviewValidation } = event;
   if (!uuid(runId) || !uuid(diagnosticId)
     || typeof workflow !== 'string' || !Object.hasOwn(stages, workflow) || !(stages[workflow] as readonly string[]).includes(stage)
     || !outcomes.includes(outcome) || !codes.includes(code)) return null;
@@ -102,6 +104,10 @@ export function sanitizeDiagnosticEvent(event: DiagnosticEvent): DiagnosticEvent
   if (boundedInteger(httpStatus, 100, 599)) safe.httpStatus = httpStatus;
   if (stage === 'distribution.preview' && code === 'INVALID_PREVIEW' && previewValidation
     && previewValidationReasons.includes(previewValidation)) safe.previewValidation = previewValidation;
+  if (stage === 'review.gemini' && code === 'AI_REVIEW_OUTPUT_INVALID'
+    && (reviewValidation === 'empty' || reviewValidation === 'invalid_json' || reviewValidation === 'invalid_shape')) {
+    safe.reviewValidation = reviewValidation;
+  }
   if (uuid(jobId)) safe.jobId = jobId;
   if (uuid(revisionId)) safe.revisionId = revisionId;
   if (uuid(eventId)) safe.eventId = eventId;

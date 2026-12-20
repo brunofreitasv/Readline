@@ -45,10 +45,10 @@ function isTransient(error: unknown): boolean {
 }
 
 function reportReview(job: ArticleLeasedJob, stage: DiagnosticEvent['stage'], outcome: DiagnosticEvent['outcome'],
-  code: DiagnosticEvent['code'], start: number, httpStatus?: number): void {
+  code: DiagnosticEvent['code'], start: number, httpStatus?: number, reviewValidation?: DiagnosticEvent['reviewValidation']): void {
   try {
     reportDiagnostic({ ...createDiagnosticIds(), workflow: 'review', stage, outcome, code,
-      jobId: job.id, revisionId: job.revisionId, attempt: job.attempts, durationMs: performance.now() - start, httpStatus });
+      jobId: job.id, revisionId: job.revisionId, attempt: job.attempts, durationMs: performance.now() - start, httpStatus, reviewValidation });
   } catch { /* Diagnostics must not change the job outcome. */ }
 }
 
@@ -87,7 +87,8 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
         : status === 401 || status === 403 ? 'PROVIDER_REJECTED' : fallback;
       const retry = (stage === 'review.gemini' || stage === 'review.tavily') && isTransient(error) && job.attempts < 3;
       if (retry) retryReports.push(outcome => reportReview(job, stage, outcome, code, start, status));
-      else reportReview(job, stage, message === 'STALE_LEASE' ? 'blocked' : 'failed', code, start, status);
+      else reportReview(job, stage, message === 'STALE_LEASE' ? 'blocked' : 'failed', code, start, status,
+        error instanceof ReviewOutputError ? error.reason : undefined);
       throw error;
     }
   };

@@ -21,7 +21,7 @@ test.each([
   { locale: 'en', heading: 'Articles', action: 'New article', date: 'Updated on 12/17/26' },
 ] as const)('renders the article index in $locale without relabeling the article', async ({ locale, heading, action, date }) => {
   fixture.locale = locale;
-  const html = renderToStaticMarkup(await StudioPage());
+  const html = renderToStaticMarkup(await StudioPage({ searchParams: Promise.resolve({}) }));
 
   expect(html).toContain(`<h1>${heading}</h1>`);
   expect(html).toContain(`href="/studio/articles/new">${action}</a>`);
@@ -40,4 +40,17 @@ test('distinguishes published content, working changes, and a current review', (
     .toEqual({ base: 'published', reviewing: false });
   expect(listStatus({ working: false, headId: null, liveId: null, activeReviewId: null }))
     .toEqual({ base: 'draft', reviewing: false });
+});
+
+test('filters by the visible status, not the publication state under an active review', async () => {
+  fixture.locale = 'pt';
+  const filtered = async (status: string | string[]) => renderToStaticMarkup(await StudioPage({ searchParams: Promise.resolve({ status }) }));
+  const reviewing = await filtered('reviewing');
+  expect(reviewing).toContain('data-status="reviewing"');
+  expect(reviewing).toContain('Artigo de teste');
+  expect(reviewing).toContain('Em revisão (1)');
+  expect(reviewing).toContain('Publicados (0)');
+  expect(await filtered('published')).toContain('Nenhum artigo nesta situação.');
+  expect(await filtered('published')).not.toContain('Artigo de teste');
+  expect(await filtered(['published', 'draft'])).toContain('Artigo de teste');
 });

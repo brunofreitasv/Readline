@@ -34,8 +34,18 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await expect(history).toHaveJSProperty('open', false);
   await summary.click();
   await expect(history.getByRole('combobox')).toHaveCount(0);
-  const revision = history.getByRole('region', { name: 'Revisão 00000000', exact: true });
+  const revision = history.locator('details').filter({ has: page.locator('summary').getByText('Revisão 00000000', { exact: true }) });
+  const toggle = revision.locator('summary');
+  await expect(revision).toHaveJSProperty('open', false);
+  await expect(revision.getByRole('button', { name: 'Copiar ID' }).first()).toBeHidden();
+  await toggle.focus();
+  await toggle.press('Space');
+  await expect(revision).toHaveJSProperty('open', true);
   await expect(revision.locator('li')).toHaveCount(20);
+  await toggle.click();
+  await expect(revision).toHaveJSProperty('open', false);
+  await toggle.click();
+  await expect(revision).toHaveJSProperty('open', true);
   await expect(history.getByRole('textbox')).toHaveCount(0);
   await history.getByRole('button', { name: 'Copiar ID' }).first().click();
   await expect(history.getByText('Selecione e copie o ID completo:')).toContainText(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/);
@@ -46,6 +56,7 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await history.getByRole('button', { name: 'Carregar eventos anteriores' }).click();
   await expect(revision).toHaveCount(1);
   await expect(revision.locator('li')).toHaveCount(21);
+  await expect(revision).toHaveJSProperty('open', true);
   await expect(history.getByRole('button', { name: 'Carregar eventos anteriores' })).toHaveCount(0);
   try {
     await fault(true);
@@ -57,7 +68,15 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
     await expect(reviewSummary).toBeHidden();
     await publishSummary.click();
     const distribution = publishSummary.locator('..').getByRole('region', { name: 'Distribuição', exact: true });
-    await expect(publishSummary.locator('..').getByRole('region', { name: 'Blog', exact: true })).toBeVisible();
+    const blog = publishSummary.locator('..').getByRole('region', { name: 'Blog', exact: true });
+    await expect(blog).toBeVisible();
+    const blogEvent = blog.locator('li > details').first();
+    await expect(blogEvent).toHaveJSProperty('open', false);
+    await expect(blogEvent.getByRole('button', { name: 'Copiar ID' })).toBeHidden();
+    await blogEvent.locator('summary').click();
+    await expect(blogEvent.getByRole('button', { name: 'Copiar ID' })).toBeVisible();
+    await blogEvent.locator('summary').click();
+    await expect(blogEvent).toHaveJSProperty('open', false);
     await expect(distribution.getByText('Não foi possível carregar os diagnósticos.')).toHaveCount(0);
     const publication = distribution.getByRole('combobox', { name: 'Publicação' });
     const empty = distribution.getByText('Nenhum diagnóstico registrado nos últimos 30 dias.');

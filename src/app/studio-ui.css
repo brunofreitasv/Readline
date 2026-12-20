@@ -235,6 +235,8 @@
 
 .studio-index-heading h1 { margin: 0; }
 
+.studio-article-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-block-end: 20px; }
+
 .studio-article-list,
 .studio-connection-pending ul {
   margin: 0;
@@ -499,8 +501,8 @@
 }
 
 .studio-history-details { flex: 0 0 100%; min-width: 0; }
-.studio-history-details summary { cursor: pointer; }
-.studio-history-details[open] summary { margin-block-end: 12px; }
+.studio-history-details > summary { cursor: pointer; }
+.studio-history-details[open] > summary { margin-block-end: 12px; }
 
 .studio-editor-sticky {
   position: sticky;
@@ -707,7 +709,32 @@
 }
 
 .studio-article-title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.studio-article-state { display: inline-block; padding: 3px 8px; border: 1px solid var(--editorial-border); border-radius: 999px; font-size: 0.875rem; }
+.studio-article-states { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.studio-article-state {
+  display: inline-block;
+  padding: 3px 8px;
+  border: 1px solid var(--editorial-border);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  background: var(--article-state-background);
+  color: var(--article-state-text);
+}
+.studio-article-state[data-status='draft'] {
+  --article-state-background: light-dark(#e9edf2, #303640);
+  --article-state-text: light-dark(#364152, #e1e7ef);
+}
+.studio-article-state[data-status='reviewing'] {
+  --article-state-background: light-dark(#e8edff, #27345b);
+  --article-state-text: light-dark(#253e94, #dce5ff);
+}
+.studio-article-state[data-status='changed'] {
+  --article-state-background: light-dark(#fff0d3, #483419);
+  --article-state-text: light-dark(#6e4408, #ffe2a6);
+}
+.studio-article-state[data-status='published'] {
+  --article-state-background: light-dark(#e0f4e8, #214034);
+  --article-state-text: light-dark(#14533b, #c6f1d6);
+}
 .studio-article-state-secondary { color: var(--editorial-text); opacity: 0.8; font-size: 0.875rem; }
 
 .studio-distribution,
