@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "id": "summary-no-forced-takeaway",
+  "stage": "summary",
+  "locale": "en",
+  "family": "exploratory-outline",
+  "split": "holdout",
+  "severity": "normal",
+  "tags": [
+    "optional-takeaway"
+  ],
+  "input": {
+    "title": "A notebook on dependency upgrades",
+    "body": "I started a notebook to compare two upgrade workflows. The examples show how I record changes and rollbacks. I have not compared their outcomes yet.",
+    "canonicalUrl": "https://example.com/en/articles/upgrade-notebook",
+    "service": "twitter"
+  },
+  "replay": {
+    "summary": "[{\"channelId\":\"eval-channel\",\"hook\":\"An upgrade notebook, not a verdict\",\"summary\":\"I show how I record changes and rollbacks before comparing two upgrade workflows.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "rollbacks"
+    },
+    {
+      "kind": "omits",
+      "text": "The takeaway:"
+    }
+  ]
+}

@@ -1,8 +1,8 @@
-import { ApiError, GoogleGenAI, type GenerateContentResponseUsageMetadata } from '@google/genai';
+import { ApiError, GoogleGenAI, type GenerateContentParameters, type GenerateContentResponse, type GenerateContentResponseUsageMetadata } from '@google/genai';
 import { z } from 'zod';
 import type { ResearchHint } from './review-source-hints';
 import type { Revision } from '@/features/articles/types';
-import { REVIEW_LIMITS, type Evidence, type Finding, type FactualClaim, type ReviewStepResult, type Usage } from './contracts';
+import { REVIEW_LIMITS, type Evidence, type Finding, type FactualClaim, type ReviewV2Finding, type ReviewStepResult, type Usage } from './contracts';
 
 import { assessFactualClaim, parseEditorialSuggestions, parseFactualClaims, PUBLIC_RESEARCH_TOPICS } from './review';
 
@@ -24,7 +24,7 @@ function isTokenCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-function previewOutputTokens(counts: GenerateContentResponseUsageMetadata, hasText: boolean): number {
+export function previewOutputTokens(counts: GenerateContentResponseUsageMetadata, hasText: boolean): number {
   const { promptTokenCount: prompt, candidatesTokenCount: candidates, thoughtsTokenCount: thoughts,
     toolUsePromptTokenCount: tool, totalTokenCount: total } = counts;
   if (!isTokenCount(prompt) || prompt === 0) throw new Error('AI_USAGE_MISSING');
@@ -107,16 +107,23 @@ export function assessCommunity(finding: Finding, input: unknown, sources: Evide
   };
 }
 
-export class GeminiProvider {
-  private readonly client: GoogleGenAI;
+export type GeminiTransport = (request: GenerateContentParameters) =>
+  Promise<Pick<GenerateContentResponse, 'text' | 'modelVersion' | 'usageMetadata'>>;
 
-  constructor(apiKey: string, private readonly model: string) {
-    this.client = new GoogleGenAI({ apiKey });
+export class GeminiProvider {
+  private readonly generate: GeminiTransport;
+
+  constructor(apiKey: string, private readonly model: string, transport?: GeminiTransport) {
+    if (transport) this.generate = transport;
+    else {
+      const client = new GoogleGenAI({ apiKey });
+      this.generate = request => client.models.generateContent(request);
+    }
   }
 
   private async generateJson<T>(input: unknown, instruction: string, parse: (json: unknown) => T,
     signal: AbortSignal, options: { schema?: object; outputTokens: number; preview?: boolean }) {
-    const response = await this.client.models.generateContent({
+    const response = await this.generate({
       model: this.model, contents: JSON.stringify(input),
       config: { abortSignal: signal, maxOutputTokens: options.outputTokens,
         systemInstruction: instruction, responseMimeType: 'application/json', responseJsonSchema: options.schema },
@@ -149,7 +156,7 @@ export class GeminiProvider {
     return this.generateJson(input, instruction, parse, signal, { schema, outputTokens: REVIEW_LIMITS.outputTokens, preview: true });
   }
 
-  async extractEditorial(revision: Revision, signal: AbortSignal): Promise<ReviewStepResult> {
+  async extractEditorial(revision: Revision, signal: AbortSignal): Promise<ReviewStepResult<Extract<ReviewV2Finding, { phase: 'editorial' }>>> {
     return this.reviewJson({ title: revision.title, language: revision.locale, body: revision.body },
       editorialInstruction, json => parseEditorialSuggestions(revision.body, json), signal);
   }

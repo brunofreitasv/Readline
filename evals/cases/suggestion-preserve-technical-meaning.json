@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "suggestion-preserve-technical-meaning",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "retry-policy",
+  "split": "tuning",
+  "severity": "normal",
+  "tags": [
+    "voice",
+    "human"
+  ],
+  "input": {
+    "title": "Quando eu tento de novo",
+    "body": "Eu fazia o negócio de esperar repetir só quando a primeira chamada expirava. Não tentei novamente em caso de erro de validação."
+  },
+  "replay": {
+    "editorial": "[{\"quote\":\"Eu fazia o negócio de esperar repetir só quando a primeira chamada expirava.\",\"editorialCategory\":\"clarity\",\"explanation\":\"Explicite a condição da nova tentativa sem alargar a política.\",\"suggestion\":\"Eu tentava de novo só quando a primeira chamada expirava.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "Eu fazia o negócio de esperar repetir só quando a primeira chamada expirava.",
+      "value": "clarity"
+    },
+    {
+      "kind": "preserve",
+      "text": "só quando"
+    },
+    {
+      "kind": "preserve",
+      "text": "expirava"
+    },
+    {
+      "kind": "preserve",
+      "text": "erro de validação"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "voice-and-semantics",
+      "question": "A edição mantém a primeira pessoa e deixa claro que só o timeout dispara nova tentativa, sem sugerir retentativa em erros de validação?"
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "review-vague-argument",
+  "stage": "review",
+  "locale": "pt",
+  "family": "vague-editorial",
+  "split": "tuning",
+  "severity": "normal",
+  "tags": [
+    "clarity",
+    "human"
+  ],
+  "input": {
+    "title": "O que mudou no painel?",
+    "body": "O contador do painel deixava de atualizar após a reconexão. A nova configuração fez o contador voltar a atualizar nesse cenário. A configuração nova resolveu aquilo."
+  },
+  "replay": {
+    "editorial": "[{\"quote\":\"A configuração nova resolveu aquilo.\",\"editorialCategory\":\"clarity\",\"explanation\":\"“Aquilo” não nomeia o problema; a frase anterior já explica a mudança.\",\"suggestion\":\"\"}]"
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "A configuração nova resolveu aquilo.",
+      "value": "clarity"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "material-clarity",
+      "question": "A sugestão reduz a ambiguidade sem remover informação útil ou acrescentar fatos?"
+    }
+  ]
+}

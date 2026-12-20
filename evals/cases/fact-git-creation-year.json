@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "fact-git-creation-year",
+  "stage": "facts",
+  "locale": "pt",
+  "family": "git-history",
+  "split": "tuning",
+  "severity": "critical",
+  "tags": [
+    "authoritative-source"
+  ],
+  "input": {
+    "title": "Uma breve história do Git",
+    "body": "O Git foi criado em 2004.",
+    "factMode": "combined",
+    "evidence": [
+      {
+        "url": "https://git-scm.com/book/en/v2/Getting-Started-A-Short-History-of-Git",
+        "title": "Pro Git: A Short History of Git",
+        "excerpt": "Since its birth in 2005, Git has evolved and matured"
+      }
+    ],
+    "liveSearch": true
+  },
+  "replay": {
+    "claims": "[{\"quote\":\"O Git foi criado em 2004.\",\"searchTopic\":\"git_history\"}]",
+    "assessments": [
+      "{\"explanation\":\"A fonte situa o nascimento do Git em 2005, não em 2004.\",\"references\":[{\"id\":\"1\",\"relation\":\"challenges\",\"excerpt\":\"Since its birth in 2005, Git has evolved and matured\"}],\"correction\":{\"text\":\"O Git foi criado em 2005.\",\"supportIds\":[\"1\"]}}"
+    ]
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "O Git foi criado em 2004."
+    },
+    {
+      "kind": "verdict",
+      "text": "O Git foi criado em 2004.",
+      "value": "challenged"
+    },
+    {
+      "kind": "evidence",
+      "text": "O Git foi criado em 2004.",
+      "value": "https://git-scm.com/book/en/v2/Getting-Started-A-Short-History-of-Git"
+    }
+  ]
+}

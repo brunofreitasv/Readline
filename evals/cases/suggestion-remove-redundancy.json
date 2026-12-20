@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "id": "suggestion-remove-redundancy",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "local-sampling",
+  "split": "tuning",
+  "severity": "normal",
+  "tags": [
+    "repetition"
+  ],
+  "input": {
+    "title": "Mais uma medida",
+    "body": "Repeti novamente a mesma medição. Mantive a janela de 30 segundos."
+  },
+  "replay": {
+    "editorial": "[{\"quote\":\"Repeti novamente a mesma medição.\",\"editorialCategory\":\"repetition\",\"explanation\":\"A repetição já está expressa pelo verbo e dispensa os outros qualificadores.\",\"suggestion\":\"Repeti a medição.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "Repeti novamente a mesma medição.",
+      "value": "repetition"
+    },
+    {
+      "kind": "preserve",
+      "text": "Repeti a medição."
+    },
+    {
+      "kind": "preserve",
+      "text": "30 segundos"
+    }
+  ]
+}
