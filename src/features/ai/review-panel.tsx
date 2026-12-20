@@ -24,13 +24,13 @@ type Props = {
   revisionNumber?: (id: string) => number | null;
   onPublicationVersion?: (revisionId: string | null) => void;
   step?: EditorStep;
-  dirty?: boolean; conflict?: boolean;
+  dirty?: boolean; conflict?: boolean; focusAppliedResult?: boolean;
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
 type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
 
-export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false }: Props) {
+export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false, focusAppliedResult = false }: Props) {
   const locale = useInterfaceLocale();
   const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
@@ -100,6 +100,18 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const scoped = continuity.filter(finding => finding.claimScoped && finding.sourceRevisionId === revision.id);
   const prior = continuity.filter(finding => !scoped.includes(finding));
   const applied = state?.appliedEdits ?? [];
+  const appliedHeading = useRef<HTMLHeadingElement>(null);
+  const didFocusAppliedResult = useRef(false);
+  const hasAppliedEdits = applied.length > 0;
+  useEffect(() => {
+    if (!focusAppliedResult || !hasAppliedEdits || didFocusAppliedResult.current) return;
+    didFocusAppliedResult.current = true;
+    if (step !== 'review') return;
+    // Applying edits replaces the old revision (and the button that held focus).
+    const heading = appliedHeading.current;
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }, [focusAppliedResult, hasAppliedEdits, step]);
   const checks = claimRechecks(applied);
   const appliedSourceVersion = applied[0] ? revisionNumber?.(applied[0].sourceRevisionId) : null;
   const legacy = current.filter(({ phase }) => phase === null);
@@ -203,7 +215,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       <h2 id="review-heading" tabIndex={-1}>{labels.heading}</h2>
       <p className="studio-meta">{labels.intro}</p>
       {applied.length > 0 && <div className="studio-inset">
-        <h3>{appliedSourceVersion ? labels.reviewedVersion(appliedSourceVersion) : labels.reviewedPrevious}</h3>
+        <h3 ref={appliedHeading} tabIndex={-1}>{appliedSourceVersion ? labels.reviewedVersion(appliedSourceVersion) : labels.reviewedPrevious}</h3>
         <p>{labels.appliedNotice}</p>
         <ol className="studio-findings">{applied.map(edit => <li key={edit.id}>
           <p>{labels.before}</p><blockquote lang={revision.locale}>{edit.quote}</blockquote>

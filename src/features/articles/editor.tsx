@@ -75,12 +75,15 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const revisionTime = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
     dateStyle: 'short', timeStyle: 'medium', timeZone: 'UTC',
   });
+  const pointerFocus = useRef(false);
   function keepFocusedControlVisible(event: FocusEvent<HTMLElement>) {
+    // A clickable control is already reachable. Only reveal focus reached without a pointer.
+    if (pointerFocus.current) return;
     const target = event.target;
     if (!(target instanceof HTMLElement) || target.id === step + '-heading' || stickyHeaderRef.current?.contains(target)) return;
     requestAnimationFrame(() => {
       const stickyBottom = stickyHeaderRef.current?.getBoundingClientRect().bottom ?? 0;
-      if (target.isConnected && document.activeElement === target && target.getBoundingClientRect().top < stickyBottom + 12) {
+      if (!pointerFocus.current && target.isConnected && document.activeElement === target && target.getBoundingClientRect().top < stickyBottom + 12) {
         target.scrollIntoView({ behavior: 'instant', block: 'start' });
       }
     });
@@ -285,7 +288,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     setDraft((current) => ({ ...current, body: revision.body }));
     setHistory((items) => [revision, ...items]);
     setStatus('reviewApplied');
-    navigate('review');
   }
 
   async function deleteDraft() {
@@ -328,7 +330,10 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     const index = originalVersions.findIndex((revision) => revision.id === id);
     return index < 0 ? id.slice(0, 8) : labels.revisionNumber.replace('{number}', String(index + 1));
   };
-  return <main ref={mainRef} className="studio-main studio-flow" id="studio-content" tabIndex={-1} onFocusCapture={keepFocusedControlVisible}>
+  return <main ref={mainRef} className="studio-main studio-flow" id="studio-content" tabIndex={-1}
+    onPointerDownCapture={() => { pointerFocus.current = true; }}
+    onKeyDownCapture={() => { pointerFocus.current = false; }}
+    onFocusCapture={keepFocusedControlVisible}>
     <div className="studio-editor-sticky" ref={stickyHeaderRef}>
     <header className="studio-editor-header">
       <div><h1>{labels.heading}</h1>
@@ -436,7 +441,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         return index < 0 ? null : revisions.length - index;
       }}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
-      onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint}
+      onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint} focusAppliedResult={status === 'reviewApplied'}
       conflict={needsReconciliation} onPublicationVersion={updatePublishedVersion} />}
     {draft.articleId && step !== 'write' && <ArticleDiagnostics
       key={draft.articleId + ':' + step} articleId={draft.articleId} step={step} />}

@@ -287,6 +287,34 @@ test('article index shows state separately from the original-language title', as
   }
 });
 
+test('clicking a partly visible review item does not reposition the page', async ({ page }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
+  await page.setViewportSize({ width: 390, height: 640 });
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/' + articleId + '?step=review');
+  const checkbox = page.getByRole('checkbox', { name: /Selecionar: Segunda frase/ });
+  await expect(checkbox).toBeEnabled();
+  const point = await checkbox.evaluate(async input => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const header = document.querySelector('.studio-editor-sticky')!;
+    input.scrollIntoView({ block: 'center', behavior: 'instant' });
+    window.scrollBy({ top: input.getBoundingClientRect().top - header.getBoundingClientRect().bottom + 3, behavior: 'instant' });
+    const box = input.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.bottom - 2, scroll: window.scrollY };
+  });
+  expect(point.scroll).toBeGreaterThan(100);
+  await page.mouse.click(point.x, point.y);
+  await expect(checkbox).toBeChecked();
+  const after = await page.evaluate(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    return window.scrollY;
+  });
+  expect(after).toBe(point.scroll);
+});
+
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
   test.setTimeout(150_000);
   type DistributionFixtureSnapshot = {
@@ -343,6 +371,9 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await apply.click();
   await expect(page.getByText('Sugestões salvas em uma nova revisão')).toBeVisible();
   await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
+  const appliedResult = page.getByRole('heading', { name: 'Revisão feita na v1', exact: true });
+  await expect(appliedResult).toBeFocused();
+  await expect(appliedResult).toBeInViewport();
   await expect(page.getByText('Histórico de versões', { exact: true })).toBeHidden();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await page.getByText('Histórico de versões', { exact: true }).click();
