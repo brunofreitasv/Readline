@@ -3,7 +3,7 @@ import 'server-only';
 import { createHash } from 'node:crypto';
 import type { Owner } from '@/features/auth/owner';
 import { createClient } from '@/lib/supabase/server';
-import type { Locale, Revision, RevisionInput } from './types';
+import type { ArticleDraftSnapshot, Locale, Revision, RevisionInput } from './types';
 
 export class ArticleError extends Error {
   readonly code: string;
@@ -104,4 +104,15 @@ export async function getArticleSourceLocale(owner: Owner, articleId: string): P
   if (error) throw new ArticleError(error.message);
   if (!data) throw new ArticleError('NOT_FOUND');
   return data.source_locale as Locale;
+}
+
+export async function getArticleDraftSnapshot(owner: Owner, articleId: string, locale: Locale): Promise<ArticleDraftSnapshot> {
+  const [current, working] = articleId ? await Promise.all([
+    getCurrentRevision(owner, articleId, locale), getWorkingArticle(articleId),
+  ]) : [null, null];
+  const initial = working
+    ? { articleId, locale, title: working.title, slug: working.slug, body: working.body, tags: working.tags, sourceRevisionId: null }
+    : current ?? { articleId, locale, title: '', slug: '', body: '', tags: [], sourceRevisionId: null };
+  return { initial, current, workingToken: working?.token ?? null, savedAt: working?.saved_at ?? null,
+    recoveredConflict: !!working && working.base_revision_id !== (current?.id ?? null) };
 }

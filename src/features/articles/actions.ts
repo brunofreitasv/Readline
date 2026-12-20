@@ -1,7 +1,7 @@
 'use server';
 
 import { requireOwner } from '@/features/auth/owner';
-import { ArticleError, saveWorkingArticle, softDeleteArticle } from './repository';
+import { ArticleError, getArticleDraftSnapshot, getArticleSourceLocale, saveWorkingArticle, softDeleteArticle } from './repository';
 import type { Revision, RevisionInput } from './types';
 import { renderMarkdown } from '@/lib/markdown';
 import { isSameOriginRequest } from '@/lib/security/same-origin';
@@ -29,6 +29,13 @@ export async function saveWorkingArticleAction(input: RevisionInput, expectedHea
   } catch (error) {
     return { ok: false, code: error instanceof ArticleError && error.code === 'CONFLICT' ? 'CONFLICT' : 'FAILED' } as const;
   }
+}
+
+export async function loadArticleDraftAction(articleId: string) {
+  const owner = await requireOwner();
+  if (!z.uuid().safeParse(articleId).success) throw new Error('INVALID_ARTICLE');
+  const locale = await getArticleSourceLocale(owner, articleId);
+  return getArticleDraftSnapshot(owner, articleId, locale);
 }
 
 export async function deleteDraftAction(articleId: string) {

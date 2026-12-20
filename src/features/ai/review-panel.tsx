@@ -3,15 +3,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { diagnosticCodeLabel, isKnownDiagnosticCode } from '@/features/observability/studio-labels';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
-import { interfaceLanguageTag } from '@/features/interface-language/locale';
+import { EvidenceList } from './review-evidence';
 import { copy } from './review-copy';
 import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel, ConfirmedPublicationStatus, type ConfirmedPublication } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
 import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
-import { applyEditorialEdits, reviewEditPreview, safeEvidenceUrl } from './review';
-import { withoutSupersededFindings } from './review-continuity';
+import { applyEditorialEdits, reviewEditPreview } from './review';
+import { claimRechecks, withoutSupersededFindings } from './review-continuity';
 import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
@@ -29,20 +29,6 @@ type Props = {
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
 type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
-
-function EvidenceList({ finding }: { finding: Pick<Finding, 'evidence'> }) {
-  const interfaceLocale = useInterfaceLocale();
-  const labels = copy[interfaceLocale];
-  return finding.evidence.length > 0 && <ul className="studio-sources">{finding.evidence.map((source) => {
-    const url = safeEvidenceUrl(source.url);
-    return url && <li key={url}><a href={url} target="_blank" rel="noopener noreferrer">{source.title}</a>
-      <p className="studio-meta">{source.provenance === 'tavily_snippet' ? labels.snippet : labels.historicalSource}
-        {' · '}<time dateTime={source.consultedAt}>{new Date(source.consultedAt).toLocaleDateString(interfaceLanguageTag(interfaceLocale), { timeZone: 'America/Sao_Paulo' })}</time>
-        {source.relation && ' · ' + labels[source.relation]}</p>
-      {source.excerpt && <blockquote>{source.excerpt}</blockquote>}
-    </li>;
-  })}</ul>;
-}
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false }: Props) {
   const locale = useInterfaceLocale();
@@ -90,7 +76,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
   useEffect(() => {
     const timer = window.setTimeout(() => void refresh(), 0);
-    return () => window.clearTimeout(timer);
+    return () => { window.clearTimeout(timer); request.current += 1; };
   }, [refresh]);
   useEffect(() => {
     if (!active) return;
@@ -112,6 +98,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const scoped = continuity.filter(finding => finding.claimScoped && finding.sourceRevisionId === revision.id);
   const prior = continuity.filter(finding => !scoped.includes(finding));
   const applied = state?.appliedEdits ?? [];
+  const checks = claimRechecks(applied);
   const appliedSourceVersion = applied[0] ? revisionNumber?.(applied[0].sourceRevisionId) : null;
   const legacy = current.filter(({ phase }) => phase === null);
   const displayedIds = new Set([...current, ...continuity.filter(finding => finding.claimScoped)].map(finding => finding.id));
@@ -150,6 +137,8 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     if (displayStatus === 'pending' && (status === 'queued' || status === 'running')) return status;
     return displayStatus ?? 'not_started';
   }
+
+  const factualPhaseStatus = phaseStatus('factual');
 
   function retryButton(phase: ReviewPhase) {
     const ref = state?.phases[phase];
@@ -219,9 +208,6 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           <p>{labels.after}</p><blockquote lang={revision.locale}>{edit.suggestion || labels.removed}</blockquote>
           <EvidenceList finding={edit} />
           {edit.phase === 'factual' && <>
-            {edit.recheckStatus && edit.recheckStatus !== 'not_started' && <p className="studio-meta">
-              {labels.claimOnly} · {labels[edit.recheckStatus]}
-            </p>}
             {edit.canRecheck && <button type="button" className="studio-button"
               disabled={busy || active || editorBusy || refreshing || dirty || conflict || !state?.searchEnabled}
               onClick={() => void perform(async () => { await recheckClaimAction(revision.id, edit.id); })}>
@@ -299,10 +285,13 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
       <div className="studio-stack studio-panel-divider">
         <h3>{labels.factCheck}</h3>
-        <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
-          : state.factualStatus !== 'completed' ? labels[phaseStatus('factual')]
+        {(!checks.length || (state?.phases.factual && factualPhaseStatus !== 'not_started')) && <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
+          : state.factualStatus !== 'completed' ? labels[factualPhaseStatus]
           : !factual.length && !prior.length && !scoped.length ? labels.noClaims
-          : labels.limitedCoverage}</p>
+          : labels.limitedCoverage}</p>}
+        {checks.map(check => <p key={check.id} className="studio-meta" role="status">
+          {labels.claimOnly} · {labels[check.recheckStatus]}{check.suggestion && <> · <span lang={revision.locale}>{check.suggestion}</span></>}
+        </p>)}
         {state?.observedSearch && <p className="studio-meta">{labels.searchObserved}</p>}
         {retryButton('factual')}
         {factual.length + scoped.length > 0 && <ol className="studio-findings">{[...factual, ...scoped].map(finding => <li key={finding.id}>
@@ -348,16 +337,17 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         </li>)}</ul>
       </details>}
     </section>
-    {publication && <div hidden={step !== 'publish'}><ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
-      justPublished={currentConfirmation?.id === publication.id && currentConfirmation.lifecycleToken === publication.lifecycleToken}
-      reviewActive={active} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
-      onPublicationChange={onPublicationChange} onFindingsChange={refresh} /></div>}
-    {!publication && currentConfirmation && <div hidden={step !== 'publish'}>
-      <ConfirmedPublicationStatus publication={currentConfirmation} />
-    </div>}
-    {snapshot === 'loading' && <p className="studio-meta" role="status" hidden={step !== 'publish'}>{labels.loadingPublication}</p>}
-    {snapshot !== 'loading' && !publication && <div className="studio-feedback" hidden={step !== 'publish'}><p role="status">{labels.syncFailed}</p>
-      <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
-    </div>}
+    <section className="studio-flow" aria-labelledby="publish-heading" hidden={step !== 'publish'}>
+      <h2 id="publish-heading" tabIndex={-1}>{labels.publishHeading}</h2>
+      {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing}
+        justPublished={currentConfirmation?.id === publication.id && currentConfirmation.lifecycleToken === publication.lifecycleToken}
+        reviewActive={active} checks={checks} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
+        onPublicationChange={onPublicationChange} onFindingsChange={refresh} />}
+      {!publication && currentConfirmation && <ConfirmedPublicationStatus publication={currentConfirmation} />}
+      {snapshot === 'loading' && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
+      {snapshot !== 'loading' && !publication && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>
+        <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
+      </div>}
+    </section>
   </>;
 }

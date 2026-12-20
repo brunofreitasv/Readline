@@ -3,18 +3,18 @@
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { ReviewPanel } from '@/features/ai/review-panel';
+import { RevisionReviewHistory } from '@/features/ai/revision-review-history';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './editor-copy';
 import { StudioStepNavigation, useStudioStep, type EditorStep } from './studio-steps';
-import type { Revision, RevisionInput } from './types';
-import { deleteDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
+import type { ArticleDraftSnapshot, Revision } from './types';
+import { deleteDraftAction, loadArticleDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 import { publishGate } from '@/features/publishing/publish-gate';
 import { ArticlePreview } from './article-preview';
 
-type Props = {
-  initial: RevisionInput; current: Revision | null; history: Revision[]; archivedEditions?: ReactNode; articleDiagnostics?: ReactNode;
-  workingToken?: string | null; savedAt?: string | null; recoveredConflict?: boolean;
+type Props = Pick<ArticleDraftSnapshot, 'initial' | 'current'> & Partial<Omit<ArticleDraftSnapshot, 'initial' | 'current'>> & {
+  history: Revision[]; archivedEditions?: ReactNode; articleDiagnostics?: ReactNode;
 };
 const AUTOSAVE_IDLE_MS = 3000;
 const MAX_UNSAVED_MS = 15000;
@@ -55,6 +55,7 @@ function HistoryRevisionContent({ revision, archived }: { revision: Revision; ar
     {previewFailed
       ? <p>{labels.previewFailed}</p>
       : <article className="markdown studio-article-preview" lang={revision.locale} dangerouslySetInnerHTML={{ __html: preview }} />}
+    <RevisionReviewHistory revisionId={revision.id} locale={revision.locale} />
   </div>;
 }
 
@@ -75,7 +76,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   });
   function keepFocusedControlVisible(event: FocusEvent<HTMLElement>) {
     const target = event.target;
-    if (!(target instanceof HTMLElement) || stickyHeaderRef.current?.contains(target)) return;
+    if (!(target instanceof HTMLElement) || target.id === step + '-heading' || stickyHeaderRef.current?.contains(target)) return;
     requestAnimationFrame(() => {
       const stickyBottom = stickyHeaderRef.current?.getBoundingClientRect().bottom ?? 0;
       if (target.isConnected && document.activeElement === target && target.getBoundingClientRect().top < stickyBottom + 12) {
@@ -85,7 +86,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }
   const router = useRouter();
   const { step, navigate } = useStudioStep();
-  const titleRef = useRef<HTMLHeadingElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
   const stickyHeaderRef = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState(initial);
   const [tagText, setTagText] = useState(initial.tags.join(', '));
@@ -106,47 +107,75 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const bodyRef = useRef<HTMLTextAreaElement>(null);
   const selection = useRef<{ start: number; end: number; top: number } | null>(null);
   const [needsReconciliation, setNeedsReconciliation] = useState(recoveredConflict);
+  const [competingDraft, setCompetingDraft] = useState<(ArticleDraftSnapshot & { showsHead?: boolean }) | null | undefined>(() =>
+    recoveredConflict ? { initial: current ?? initial, current, workingToken, savedAt: null, recoveredConflict, showsHead: true } : null);
+  const recoveringServerCopy = needsReconciliation && busy;
   const unsavedSince = useRef<number | null>(null);
   const newArticleId = useRef<string | null>(null);
   const saving = useRef(false);
-  const conflicting = useRef(false);
+  const conflicting = useRef(recoveredConflict);
   const dirty = useRef(false);
   const editVersion = useRef(0);
   const failedVersion = useRef<number | null>(null);
   const retryCheckpoint = useRef(false);
   const validCheckpoint = Boolean(draft.title.trim());
   const needsCheckpoint = hasUnsavedChanges || draftToken !== null;
-  const save = useCallback(async (checkpoint: boolean) => {
-    if (saving.current || busy || applyingReview || conflicting.current ||
-      (!checkpoint && !dirty.current) || (checkpoint && !validCheckpoint)) return false;
+  const loadCompetingDraft = useCallback(async (articleId: string) => {
+    setCompetingDraft(undefined);
+    try {
+      setCompetingDraft(await loadArticleDraftAction(articleId));
+    } catch {
+      setCompetingDraft(null);
+    }
+  }, []);
+  const save = useCallback(async (checkpoint: boolean, baseline?: ArticleDraftSnapshot, useServer = false) => {
+    if (saving.current || busy || applyingReview || (conflicting.current !== Boolean(baseline)) ||
+      (!checkpoint && !dirty.current && !baseline) || (checkpoint && !validCheckpoint)) return false;
     const version = editVersion.current;
-    const articleId = draft.articleId || (newArticleId.current ??= crypto.randomUUID());
+    const content = useServer && baseline ? baseline.initial : draft;
+    const articleId = content.articleId || (newArticleId.current ??= crypto.randomUUID());
     retryCheckpoint.current = checkpoint;
     saving.current = true;
     setBusy(true); setStatus(checkpoint ? 'savingVersion' : 'saving');
     try {
-      const result = await saveWorkingArticleAction({ ...draft, articleId }, head?.id ?? null, draftToken, checkpoint);
+      const expectedHead = baseline ? baseline.current : head;
+      const expectedToken = baseline ? baseline.workingToken : draftToken;
+      const result = await saveWorkingArticleAction({ ...content, articleId }, expectedHead?.id ?? null, expectedToken, checkpoint);
       if (!result.ok) {
         failedVersion.current = version;
-        conflicting.current = result.code === 'CONFLICT';
-        setStatus(conflicting.current ? 'saveConflict' : 'saveFailed');
-        if (conflicting.current) router.refresh();
+        if (result.code === 'CONFLICT') {
+          conflicting.current = true;
+          setNeedsReconciliation(true);
+          setStatus('saveConflict');
+          await loadCompetingDraft(articleId);
+        } else {
+          setStatus('saveFailed');
+        }
         return false;
       }
       setDraftToken(result.token);
-      if (version === editVersion.current) setSavedAt(result.savedAt);
-      if (result.revision) {
-        const revision = result.revision;
-        setHead(revision);
-        setHistory((items) => [revision, ...items]);
+      setSavedAt(result.savedAt);
+      const nextHead = result.revision ?? expectedHead;
+      if (nextHead?.id !== head?.id) {
+        setHead(nextHead);
+        if (nextHead) setHistory((items) => [nextHead, ...items]);
       }
-      if (checkpoint) setNeedsReconciliation(false);
-      setDraft((value) => ({ ...value, articleId, slug: result.revision && version === editVersion.current ? result.revision.slug : value.slug }));
-      dirty.current = version !== editVersion.current;
+      if (baseline) {
+        conflicting.current = false;
+        setNeedsReconciliation(false);
+        setCompetingDraft(null);
+      }
+      const unchanged = version === editVersion.current;
+      if (useServer && unchanged) setTagText(content.tags.join(', '));
+      setDraft((value) => {
+        const next = useServer && unchanged ? content : value;
+        return { ...next, articleId, slug: result.revision && unchanged ? result.revision.slug : next.slug };
+      });
+      dirty.current = !unchanged;
       unsavedSince.current = dirty.current ? Date.now() : null;
       setHasUnsavedChanges(dirty.current);
       failedVersion.current = null;
-      setStatus(dirty.current ? 'unsaved' : result.token ? 'draftSaved' : 'versionSaved');
+      setStatus(dirty.current ? 'unsaved' : result.token ? 'draftSaved' : useServer ? 'noChanges' : 'versionSaved');
       if (!draft.articleId) {
         const url = new URL(window.location.href);
         url.pathname = `/studio/articles/${articleId}`;
@@ -159,7 +188,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       setStatus('saveFailed');
       return false;
     } finally { saving.current = false; setBusy(false); }
-  }, [applyingReview, busy, draft, head, draftToken, router, validCheckpoint]);
+  }, [applyingReview, busy, draft, head, draftToken, loadCompetingDraft, validCheckpoint]);
 
   useEffect(() => {
     if (!hasUnsavedChanges || busy || needsReconciliation || conflicting.current || failedVersion.current === editVersion.current) return;
@@ -189,7 +218,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     return () => document.removeEventListener('click', confirmLeave, true);
   }, [labels.confirmLeave]);
   useEffect(() => {
-    titleRef.current?.focus({ preventScroll: true });
+    mainRef.current?.querySelector<HTMLElement>('#' + step + '-heading')?.focus({ preventScroll: true });
   }, [step]);
   useEffect(() => {
     const element = stickyHeaderRef.current;
@@ -235,7 +264,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }
 
   function restore(revision: Revision) {
-    if (busy || applyingReview || isArchived(revision)) return;
+    if (busy || applyingReview || needsReconciliation || isArchived(revision)) return;
     if (needsCheckpoint && !window.confirm(labels.confirmRestore)) return;
     markDirty();
     setTagText(revision.tags.join(', '));
@@ -256,7 +285,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }
 
   async function deleteDraft() {
-    if (busy || applyingReview || dirty.current || !window.confirm(labels.confirmRemove)) return;
+    if (busy || applyingReview || needsReconciliation || dirty.current || !window.confirm(labels.confirmRemove)) return;
     setBusy(true);
     try {
       await deleteDraftAction(draft.articleId);
@@ -271,17 +300,21 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const stepLabels: Record<EditorStep, string> = { write: labels.stepWrite, review: labels.stepReview, publish: labels.stepPublish };
   const nextStep: Record<EditorStep, EditorStep> = { write: 'review', review: 'publish', publish: 'write' };
   const nextAction: Record<EditorStep, string> = { write: labels.goReview, review: labels.continuePublish, publish: labels.backToWriting };
-  const gate = publishGate({ conflict: needsReconciliation || status === 'saveConflict', dirty: hasUnsavedChanges,
+  const gate = publishGate({ conflict: needsReconciliation, dirty: hasUnsavedChanges,
     active: busy || applyingReview, pending: draftToken !== null, live: false });
   const saveBeforeContinue = step !== 'write' && (gate === 'save' || gate === 'confirm');
-  const savedTime = savedAt ? new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Sao_Paulo',
-  }).format(new Date(savedAt)) : null;
+  const saveInHeader = step === 'write' ? needsCheckpoint : saveBeforeContinue;
+  function formatSavedTime(value: string) {
+    const formatted = new Intl.DateTimeFormat(interfaceLanguageTag(interfaceLocale), {
+      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Sao_Paulo',
+    }).format(new Date(value));
+    return interfaceLocale === 'pt' ? formatted.replace(':', 'h') : formatted;
+  }
+  const savedTime = savedAt ? formatSavedTime(savedAt) : null;
   const statusLabel = status === 'draftSaved' ? draft.title.trim()
-      ? savedTime ? labels.draftSavedAt.replace('{time}', interfaceLocale === 'pt' ? savedTime.replace(':', 'h') : savedTime) : labels.draftSavedLegacy
-      : savedTime ? labels.draftSavedUntitled.replace('{time}', interfaceLocale === 'pt' ? savedTime.replace(':', 'h') : savedTime) : labels.draftSavedUntitledLegacy
+      ? savedTime ? labels.draftSavedAt.replace('{time}', savedTime) : labels.draftSavedLegacy
+      : savedTime ? labels.draftSavedUntitled.replace('{time}', savedTime) : labels.draftSavedUntitledLegacy
     : status === 'unsaved' && !draft.title.trim() ? labels.unsavedUntitled : labels[status];
-  const comparisonRevision = status === 'saveConflict' || needsReconciliation ? current : head;
   const originalVersions = [...new Map([...(head ? [head] : []), ...history]
     .filter((revision) => revision.locale === draft.locale && revision.sourceRevisionId === null)
     .map((revision) => [revision.id, revision])).values()]
@@ -291,29 +324,56 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     const index = originalVersions.findIndex((revision) => revision.id === id);
     return index < 0 ? id.slice(0, 8) : labels.revisionNumber.replace('{number}', String(index + 1));
   };
-  return <main className="studio-main studio-flow" id="studio-content" tabIndex={-1} onFocusCapture={keepFocusedControlVisible}>
+  return <main ref={mainRef} className="studio-main studio-flow" id="studio-content" tabIndex={-1} onFocusCapture={keepFocusedControlVisible}>
     <div className="studio-editor-sticky" ref={stickyHeaderRef}>
     <header className="studio-editor-header">
-      <div><h1 ref={titleRef} tabIndex={-1}>{labels.heading}</h1>
+      <div><h1>{labels.heading}</h1>
         <p>{labels.editingVersion}: <span className="studio-editing-title" title={draft.title || labels.untitled} lang={draft.locale}>{draft.title || labels.untitled}</span> · {versionLabel(head?.id ?? null)}</p>
         <p>{labels.publicVersion}: {publishedVersion === undefined ? labels.loadingVersion : versionLabel(publishedVersion)}</p>
         <p className="studio-save-status" role="status">{statusLabel}</p>
+        {saveInHeader && !validCheckpoint && <p>{labels.noTitle}</p>}
       </div>
       <button className="studio-button studio-button--primary" type="button"
-        disabled={busy || applyingReview || gate === 'conflict' || (saveBeforeContinue && !validCheckpoint)}
-        onClick={() => saveBeforeContinue ? void save(true) : navigate(nextStep[step])}>
-        {saveBeforeContinue ? labels.saveVersionContinue : nextAction[step]}
+        disabled={busy || applyingReview || gate === 'conflict' || (saveInHeader && !validCheckpoint)}
+        onClick={() => saveInHeader ? void save(true) : navigate(nextStep[step])}>
+        {status === 'savingVersion' ? labels.savingVersion : saveInHeader
+          ? step === 'write' ? labels.save : labels.saveVersionContinue
+          : nextAction[step]}
       </button>
     </header>
     <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
     </div>
-    <>
-    <section hidden={step !== 'write'}>
+    {needsReconciliation && <section className="studio-panel studio-flow" aria-labelledby="draft-conflict-heading">
+      <h2 id="draft-conflict-heading">{labels.compareVersions}</h2>
+      {!competingDraft ? <p role="status">{competingDraft === undefined ? labels.loadingCompetingDraft : labels.competingDraftFailed}</p>
+        : <div className="studio-flow">
+          {([
+            [labels.localVersion, draft],
+            [competingDraft.savedAt ? labels.serverDraftAt.replace('{time}', formatSavedTime(competingDraft.savedAt))
+              : competingDraft.workingToken && !competingDraft.showsHead ? labels.serverDraft : labels.currentVersion, competingDraft.initial],
+          ] as const).map(([title, version]) => <div key={title}>
+            <h3>{title}</h3>
+            <p lang={version.locale}>{version.title || labels.untitled}</p>
+            <p>Slug: <code>{version.slug}</code> · Tags: {version.tags.join(', ')}</p>
+            <pre className="studio-plain-preview" lang={version.locale}>{version.body}</pre>
+          </div>)}
+          <div className="studio-actions">
+            <button className="studio-button studio-button--primary" type="button" disabled={busy}
+              onClick={() => void save(false, competingDraft)}>{labels.keepLocalDraft}</button>
+            <button className="studio-button" type="button" disabled={busy}
+              onClick={() => { if (window.confirm(labels.confirmUseServerDraft)) void save(false, competingDraft, true); }}>{labels.useServerDraft}</button>
+          </div>
+        </div>}
+      {competingDraft === null && <button className="studio-button" type="button" disabled={busy}
+        onClick={() => void loadCompetingDraft(draft.articleId || newArticleId.current || '')}>{labels.refreshCompetingDraft}</button>}
+    </section>}
+    <section className="studio-flow" aria-labelledby="write-heading" hidden={step !== 'write'}>
+    <h2 id="write-heading" tabIndex={-1}>{labels.stepWrite}</h2>
     <div className="studio-write-layout">
     <div className={`studio-panel studio-write-fields ${writingView === 'preview' ? 'studio-writing-hidden-mobile' : ''}`}>
       <div className="studio-editor-fields">
         <label className="studio-field studio-field--wide">{labels.title}
-          <input className="studio-control" disabled={applyingReview} value={draft.title} lang={draft.locale} maxLength={1000} onChange={(e) => change('title', e.target.value)} />
+          <input className="studio-control" disabled={applyingReview || recoveringServerCopy} value={draft.title} lang={draft.locale} maxLength={1000} onChange={(e) => change('title', e.target.value)} />
         </label>
         {!draft.articleId && <label className="studio-field">{labels.originalLanguage}
             <select className="studio-control" disabled={busy} value={draft.locale}
@@ -326,24 +386,19 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
             </select>
           </label>}
         <label className="studio-field studio-field--wide">Markdown
-          <textarea ref={bodyRef} className="studio-control studio-control--code" disabled={applyingReview} value={draft.body} lang={draft.locale} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
+          <textarea ref={bodyRef} className="studio-control studio-control--code" disabled={applyingReview || recoveringServerCopy} value={draft.body} lang={draft.locale} maxLength={100000} rows={18} onChange={(e) => change('body', e.target.value)} />
         </label>
         <details className="studio-field studio-field--wide"><summary>{labels.details}</summary>
           <div className="studio-editor-fields studio-details-fields"><label className="studio-field">Slug
-            <input className="studio-control" disabled={applyingReview} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} />
+            <input className="studio-control" disabled={applyingReview || recoveringServerCopy} value={draft.slug} maxLength={200} onChange={(e) => change('slug', e.target.value)} />
           </label><label className="studio-field">Tags
-            <input className="studio-control" disabled={applyingReview} value={tagText} onChange={(e) => changeTags(e.target.value)} />
+            <input className="studio-control" disabled={applyingReview || recoveringServerCopy} value={tagText} onChange={(e) => changeTags(e.target.value)} />
           </label></div>
         </details>
       </div>
-      <div className="studio-actions studio-panel-divider">
-        <button className={needsCheckpoint ? "studio-button studio-button--primary" : "studio-button"} type="button" disabled={applyingReview || busy || !needsCheckpoint || !validCheckpoint || status === 'saveConflict'}
-          onClick={() => void save(true)}>{status === 'savingVersion' ? labels.savingVersion : labels.save}</button>
-        {needsCheckpoint && !validCheckpoint && <p className="studio-feedback" role="status">{labels.noTitle}</p>}
-        {status === 'saveFailed' && <button className="studio-button" type="button" disabled={busy || applyingReview}
-          onClick={() => void save(retryCheckpoint.current)}>{labels.retrySave}</button>}
-        {draft.articleId && <details className="studio-secondary-menu"><summary>{labels.moreActions}</summary><button className="studio-button studio-button--danger" type="button" disabled={applyingReview || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>{labels.remove}</button></details>}
-      </div>
+      {!needsReconciliation && draft.articleId && <div className="studio-actions studio-panel-divider">
+        <details className="studio-secondary-menu"><summary>{labels.moreActions}</summary><button className="studio-button studio-button--danger" type="button" disabled={applyingReview || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>{labels.remove}</button></details>
+      </div>}
     </div>
     <section className={`studio-panel studio-writing-preview ${writingView === 'text' ? 'studio-writing-hidden-mobile studio-preview-hidden-desktop' : ''} ${writingView === 'preview' ? 'studio-writing-visible-mobile' : ''}`} aria-labelledby="article-preview-title">
       <h2 id="article-preview-title">{labels.preview}</h2>
@@ -355,12 +410,10 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     </div>
     </div>
     </section>
-    {needsCheckpoint && <p className="studio-feedback">{labels.reviewCheckpointHint}</p>}
-    {(needsReconciliation || status === 'saveConflict') && <details className="studio-panel">
-      <summary>{labels.compareVersions}</summary>
-      <div className="studio-flow"><h2>{labels.localVersion}</h2><pre className="studio-plain-preview" lang={draft.locale}>{draft.body}</pre>
-        <h2>{labels.currentVersion}</h2>{comparisonRevision ? <pre className="studio-plain-preview" lang={comparisonRevision.locale}>{comparisonRevision.body}</pre> : <p>{labels.saved}</p>}</div>
-    </details>}
+    {status === 'saveFailed' && !needsReconciliation && <button className="studio-button" type="button" disabled={busy || applyingReview}
+      onClick={() => void save(retryCheckpoint.current)}>{labels.retrySave}</button>}
+    {step !== 'write' && needsCheckpoint && !needsReconciliation && <p className="studio-feedback">{labels.reviewCheckpointHint}</p>}
+    {!head && step !== 'write' && <h2 id={step + '-heading'} tabIndex={-1}>{stepLabels[step]}</h2>}
     {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
       revisionNumber={id => {
         const revisions = history.filter(item => !isArchived(item));
@@ -369,14 +422,13 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       }}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
       onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint}
-      conflict={needsReconciliation || status === 'saveConflict'} onPublicationVersion={updatePublishedVersion} />}
-    </>
+      conflict={needsReconciliation} onPublicationVersion={updatePublishedVersion} />}
     {archivedEditions}
     {history.length > 0 && <details className="studio-panel studio-history-details">
       <summary>{labels.history}</summary>
       <ol className="studio-history">{history.map((revision) => <li key={revision.id}>
         <span><span lang={revision.locale}>{revision.title}</span> · {revision.locale.toUpperCase()} · <time className="studio-meta" dateTime={revision.createdAt}>{revisionTime.format(new Date(revision.createdAt))} UTC</time></span>
-        {!isArchived(revision) && <button className="studio-button" type="button" disabled={applyingReview || busy || revision.id === head?.id} onClick={() => restore(revision)}>{labels.restore}</button>}
+        {!isArchived(revision) && <button className="studio-button" type="button" disabled={applyingReview || busy || needsReconciliation || revision.id === head?.id} onClick={() => restore(revision)}>{labels.restore}</button>}
         <HistoryRevisionDetails revision={revision} archived={isArchived(revision)} />
       </li>)}</ol>
     </details>}

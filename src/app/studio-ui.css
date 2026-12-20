@@ -363,7 +363,7 @@
   background: var(--editorial-page);
 }
 
-.studio-panel[hidden] { display: none; }
+.studio-panel[hidden], .studio-flow[hidden] { display: none; }
 
 .studio-panel :is(p, dl, dd, pre):not(.markdown *),
 .studio-checklist { margin: 0; }

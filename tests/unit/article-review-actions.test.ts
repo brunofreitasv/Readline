@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { applyReviewSuggestionsAction, loadReviewAction, recheckClaimAction, requestReviewAction, retryPhaseAction } from '@/features/ai/review-actions';
+import { applyReviewSuggestionsAction, loadRevisionReviewHistoryAction, loadReviewAction, recheckClaimAction, requestReviewAction, retryPhaseAction } from '@/features/ai/review-actions';
 
 const mocks = vi.hoisted(() => ({
   requireOwner: vi.fn(), from: vi.fn(), rpc: vi.fn(),
@@ -151,4 +151,17 @@ it('queues a recheck for the applied finding and current version', async () => {
   mocks.rpc.mockResolvedValue({ data: next, error: null });
   expect(await recheckClaimAction(revision, finding)).toBe(next);
   expect(mocks.rpc).toHaveBeenCalledWith('recheck_review_claim', { p_revision_id: revision, p_finding_id: finding });
+});
+
+it('loads recorded findings for an older revision without asking the head-only review endpoints', async () => {
+  const revisionId = '5364423b-068e-4caf-9109-73ec33aec1bf';
+  const findings = [{ id: 'historic-finding', evidence: [{ url: 'https://example.org/source' }] }];
+  const query = { select: vi.fn(() => query), eq: vi.fn(() => query), order: vi.fn(() => query),
+    limit: vi.fn().mockResolvedValue({ data: findings, error: null }) };
+  mocks.from.mockReturnValue(query);
+  expect(await loadRevisionReviewHistoryAction(revisionId)).toEqual(findings);
+  expect(mocks.requireOwner).toHaveBeenCalledOnce();
+  expect(mocks.from).toHaveBeenCalledWith('review_findings');
+  expect(query.eq).toHaveBeenCalledWith('revision_id', revisionId);
+  expect(mocks.rpc).not.toHaveBeenCalled();
 });

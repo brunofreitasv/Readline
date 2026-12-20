@@ -64,11 +64,12 @@ test('studio steps preserve the draft when browser history restores the prior st
   });
   await page.getByRole('link', { name: 'Revisar', exact: true }).dispatchEvent('click');
   await expect(page).toHaveURL(/step=review/);
+  await expect(page.getByRole('heading', { name: 'Revisar', exact: true })).toBeFocused();
   await page.goBack();
   await expect(page).toHaveURL(/source=fixture$/);
   await expect(page.getByRole('link', { name: 'Escrever', exact: true })).toHaveAttribute('aria-current', 'step');
   await expect(body).toHaveValue(longDraft);
-  await expect(page.locator('.studio-editor-header h1')).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Escrever', exact: true })).toBeFocused();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(writeScroll);
   await expect.poll(() => body.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd]))
     .toEqual([12, 36]);
@@ -87,6 +88,9 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   await page.getByRole('button', { name: 'Prévia', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect(page.locator('.studio-article-preview strong')).toHaveText('Git');
+  const save = page.getByRole('button', { name: 'Salvar versão', exact: true });
+  await expect(save).toHaveCount(1);
+  await expect(page.locator('.studio-editor-header').getByRole('button', { name: 'Salvar versão', exact: true })).toBeInViewport();
   await page.getByRole('button', { name: 'Texto', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => body.evaluate(element => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).selectionEnd])).toEqual([3, 6]);
@@ -115,7 +119,7 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   const focusedFieldTop = await body.evaluate(element => element.getBoundingClientRect().top);
   const stickyBottom = await page.locator('.studio-editor-sticky').evaluate(element => element.getBoundingClientRect().bottom);
   expect(focusedFieldTop).toBeGreaterThanOrEqual(stickyBottom);
-  await expect(page.getByRole('button', { name: /Continuar para revisão|Salvar versão e continuar/ }).first()).toBeInViewport();
+  await expect(save).toBeInViewport();
   await expect(page.getByRole('link', { name: 'Revisar', exact: true })).toBeInViewport();
   expect(await page.locator('.studio-article-preview').count()).toBe(1);
 
@@ -284,6 +288,15 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await apply.click();
   await expect(page.getByText('Sugestões salvas em uma nova revisão')).toBeVisible();
   await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
+  await page.getByText('Histórico de revisões', { exact: true }).click();
+  const previousRevision = page.locator('.studio-history > li').nth(1);
+  const historyHeading = previousRevision.getByRole('heading', { name: 'Apontamentos e fontes desta revisão' });
+  await expect(historyHeading).toHaveCount(0);
+  await previousRevision.getByText('Ver revisão', { exact: true }).click();
+  await expect(historyHeading).toBeVisible();
+  await expect(previousRevision.getByText(/Trecho retornado pelo Tavily/)).toBeVisible();
+  await expect(previousRevision.getByRole('button', { name: 'Revisar com IA' })).toHaveCount(0);
+  await page.getByText('Histórico de revisões', { exact: true }).click();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(editor).toHaveValue('Primeira edição.  A informação não tem fonte suficiente.');
 
@@ -295,6 +308,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await second.goto('/studio/articles/' + articleId);
   await second.getByRole('link', { name: 'Revisar', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Publicar artigo', exact: true })).toBeFocused();
   await expect(page.getByText('Criar rascunho no Buffer, sem postar')).toBeVisible();
   const publish = page.getByRole('button', { name: 'Publicar no blog e criar rascunho', exact: true });
   const gap = page.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ });

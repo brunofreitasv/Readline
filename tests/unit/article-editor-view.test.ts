@@ -42,7 +42,8 @@ describe('one editable original', () => {
     }));
     expect(html).toContain('Idioma original');
     expect(html).toContain('Nenhuma alteração');
-    expect(html).toContain('Salvar versão');
+    expect(html).toContain('Continuar para revisão');
+    expect(html).not.toContain('>Salvar versão</button>');
     expect(html).toContain('Detalhes');
     expect(html).not.toContain('Remover artigo');
     expect(html).toContain('data-preview-source="Versão em edição"');
@@ -62,6 +63,8 @@ describe('one editable original', () => {
       workingToken: 'token', savedAt: '2026-12-19T21:44:00.000Z',
     }));
     expect(html).toContain('Rascunho salvo às 18h44');
+    expect(html.match(/>Salvar versão<\/button>/g)).toHaveLength(1);
+    expect(html).toMatch(/<header class="studio-editor-header">.*>Salvar versão<\/button><\/header>/);
     expect(html).not.toContain('Revisão em andamento');
   });
 
@@ -97,6 +100,28 @@ describe('one editable original', () => {
     expect(html.match(/>Publicar<\/button>/g) ?? []).toHaveLength(1);
     expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
     expect(html).not.toMatch(/Preparar publicação|revisão das duas versões/);
+  });
+
+  it('reports completed scoped coverage even when a sole claim closed the coverage gap', () => {
+    const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
+      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [],
+        publishedRevisionId: null, publishedSlug: null, wasPublished: false,
+        coverage: { gap: false, checkedRevisionId: null, claimOnly: true } },
+    }));
+    expect(html).toContain('Checagem concluída para uma afirmação corrigida.');
+    expect(html).not.toContain('Esta versão não passou por checagem factual.');
+  });
+
+  it('reports a failed scoped attempt alongside its factual acknowledgement', () => {
+    const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
+      checks: [{ id: 'claim', suggestion: 'Git começou em 2005.', recheckStatus: 'failed' }],
+      preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [],
+        publishedRevisionId: null, publishedSlug: null, wasPublished: false,
+        requirements: { ...noRequirements.requirements, gap: true } },
+    }));
+    expect(html).toContain('Checagem limitada à afirmação corrigida · Não concluída');
+    expect(html).toContain('Git começou em 2005.');
+    expect(html).toContain('Estou ciente de que a checagem factual');
   });
 
   it('keeps article-level withdrawal for an older live edition without exposing an edition editor', () => {

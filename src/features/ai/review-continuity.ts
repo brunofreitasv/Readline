@@ -19,6 +19,14 @@ export type AppliedReviewEdit = Pick<ReviewFinding, 'id' | 'quote' | 'phase' | '
   canRecheck: boolean;
 };
 
+type ClaimRecheckStatus = Exclude<AppliedReviewEdit['recheckStatus'], null | 'not_started'>;
+export type ClaimRecheck = { id: string; suggestion: string | null; recheckStatus: ClaimRecheckStatus };
+
+export function claimRechecks(edits: readonly AppliedReviewEdit[]): ClaimRecheck[] {
+  return edits.flatMap(({ id, phase, suggestion, recheckStatus }) =>
+    phase === 'factual' && recheckStatus && recheckStatus !== 'not_started' ? [{ id, suggestion, recheckStatus }] : []);
+}
+
 export function withoutSupersededFindings<T extends { id: string }>(
   findings: readonly T[], continuity: readonly Pick<PriorFinding, 'supersedesFindingId'>[],
 ): T[] {

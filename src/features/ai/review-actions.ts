@@ -69,6 +69,17 @@ export async function loadReviewAction(revisionId: string) {
   };
 }
 
+export async function loadRevisionReviewHistoryAction(revisionId: string) {
+  await requireOwner();
+  if (!z.uuid().safeParse(revisionId).success) throw new Error('INVALID_REVISION');
+  const client = await createClient();
+  const { data, error } = await client.from('review_findings')
+    .select('id,quote,explanation,outcome,evidence')
+    .eq('revision_id', revisionId).order('created_at', { ascending: false }).order('id').limit(80);
+  if (error) throw new Error('REVIEW_READ_FAILED');
+  return (data ?? []) as Pick<ReviewFinding, 'id' | 'quote' | 'explanation' | 'outcome' | 'evidence'>[];
+}
+
 export async function requestReviewAction(revisionId: string, input?: unknown) {
   const owner = await requireOwner();
   const config = readAiConfig();

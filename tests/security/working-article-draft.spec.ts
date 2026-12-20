@@ -77,3 +77,71 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
   await expect(history.locator('.studio-history > li')).toHaveCount(3);
 });
+
+test('two tabs reconcile the current working draft and retry against a newer token', async ({ page, context }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires the migrated loopback fixture');
+  await context.route('**/*', route => ['http://localhost:3039', 'http://127.0.0.1:54389'].includes(new URL(route.request().url()).origin)
+    ? route.continue() : route.abort());
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.getByRole('link', { name: 'Novo artigo' }).click();
+
+  const body = page.getByRole('textbox', { name: 'Markdown', exact: true });
+  const status = page.locator('.studio-save-status');
+  const save = page.getByRole('button', { name: 'Salvar versão', exact: true });
+  await page.getByLabel('Título').fill('Conflito entre abas');
+  await body.fill('Revisão-base');
+  await save.click();
+  await expect(status).toHaveText('Versão salva');
+
+  const second = await context.newPage();
+  await second.goto(page.url());
+  const secondBody = second.getByRole('textbox', { name: 'Markdown', exact: true });
+  const secondStatus = second.locator('.studio-save-status');
+  await expect(secondBody).toHaveValue('Revisão-base');
+  await second.clock.install();
+  await page.clock.install();
+  async function saveSecondDraft(value: string) {
+    await secondBody.fill(value);
+    await second.clock.fastForward(3200);
+    await expect(secondStatus).toHaveText(/^Rascunho salvo às/);
+  }
+
+  await saveSecondDraft('Primeiro texto da outra aba');
+  await body.fill('Meu texto em conflito');
+  await save.click();
+  const conflict = page.getByRole('region', { name: 'Resolver conflito de rascunho' });
+  await expect(conflict.getByText('Primeiro texto da outra aba', { exact: true })).toBeVisible();
+  await expect(conflict.getByText('Meu texto em conflito', { exact: true })).toBeVisible();
+  await expect(conflict.getByRole('heading', { name: /^Rascunho salvo no servidor às/ })).toBeVisible();
+  await expect(conflict.getByText('Revisão-base', { exact: true })).toHaveCount(0);
+
+  await saveSecondDraft('Texto mais novo da outra aba');
+  const keep = conflict.getByRole('button', { name: 'Salvar meu rascunho' });
+  await keep.click();
+  await expect(conflict.getByText('Texto mais novo da outra aba', { exact: true })).toBeVisible();
+  await expect(body).toHaveValue('Meu texto em conflito');
+  await keep.click();
+  await expect(conflict).toHaveCount(0);
+  await expect(status).toHaveText(/^Rascunho salvo às/);
+
+  await secondBody.fill('Texto para descartar mediante confirmação');
+  await second.getByRole('button', { name: 'Salvar versão', exact: true }).click();
+  const secondConflict = second.getByRole('region', { name: 'Resolver conflito de rascunho' });
+  await expect(secondConflict.getByText('Meu texto em conflito', { exact: true })).toBeVisible();
+  const useServer = secondConflict.getByRole('button', { name: 'Usar texto do servidor' });
+  second.once('dialog', dialog => dialog.dismiss());
+  await useServer.click();
+  await expect(secondBody).toHaveValue('Texto para descartar mediante confirmação');
+  second.once('dialog', dialog => dialog.accept());
+  await useServer.click();
+  await expect(secondConflict).toHaveCount(0);
+  await expect(secondBody).toHaveValue('Meu texto em conflito');
+  await second.getByRole('button', { name: 'Salvar versão', exact: true }).click();
+  await expect(secondStatus).toHaveText('Versão salva');
+  await second.reload();
+  await expect(secondBody).toHaveValue('Meu texto em conflito');
+  await second.getByText('Histórico de revisões', { exact: true }).click();
+  await expect(second.locator('.studio-history > li')).toHaveCount(2);
+});

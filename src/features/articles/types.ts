@@ -15,3 +15,11 @@ export type Revision = {
   explicitTargetSlug?: boolean;
 };
 export type RevisionInput = Omit<Revision, 'id' | 'hash' | 'createdAt' | 'explicitTargetSlug'>;
+
+export type ArticleDraftSnapshot = {
+  initial: RevisionInput;
+  current: Revision | null;
+  workingToken: string | null;
+  savedAt: string | null;
+  recoveredConflict: boolean;
+};

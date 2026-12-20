@@ -12,6 +12,7 @@ Readline gives engineers a home for the work worth writing about. Publish essays
 
 ## The editorial studio
 
+- **Write and save the original.** The Studio autosaves a private working draft. Use **Salvar versão** in the header to save a revision. If another tab saves first, compare your local draft with the saved text and choose which to keep. Revision history includes recorded findings and sources.
 - **Review and publish the original.** Choose Portuguese (the default) or English, then write in Markdown. Optional editorial review suggests precise edits you can preview and apply together to a new revision. Factual checking shows evidence separately or says when search was unavailable. Acknowledge the exact revision’s findings, then select **Publicar** or **Publicar atualização**. Neither AI nor translation is required.
 - **Confirm publication effects in Studio.** The saved preview shows the blog and the effect for every Buffer channel. On the first release, selected channels can receive a Buffer draft or enter the automatic queue. Updates and republications generate new copies that you approve individually. If the destinations or mode change, review the refreshed confirmation before publishing. The public link is available once the blog is published, and each channel shows its delivery status separately.
 - **One original per article.** Readers may use their browser to translate it. Older published translations retain their exact URLs as historical editions, but the Studio no longer generates or manages translations.

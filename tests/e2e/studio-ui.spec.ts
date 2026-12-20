@@ -366,7 +366,7 @@ test.describe('owner Studio shell', () => {
     const main = page.getByRole('main');
     const save = main.getByRole('button', { name: 'Salvar versão', exact: true });
     const status = main.getByRole('status').filter({ hasText: /^(Nenhuma alteração|Versão salva|Alterações locais|Salvando rascunho…)$/ });
-    await expect(save).toBeDisabled();
+    await expect(save).toHaveCount(0);
     await expect(status).toHaveText('Nenhuma alteração');
     await main.getByRole('textbox', { name: 'Título' }).fill(title);
     await expect(save).toBeEnabled();
@@ -377,12 +377,12 @@ test.describe('owner Studio shell', () => {
       await main.getByRole('textbox', { name: 'Markdown' }).fill('Um rascunho para verificar **Markdown**.');
       await save.click();
       await expect(status).toHaveText('Versão salva');
-      await expect(save).toBeDisabled();
+      await expect(save).toHaveCount(0);
       await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
       await expect(main.getByRole('region', { name: 'Prévia', exact: true })).toContainText('Um rascunho para verificar Markdown.');
-      await expect(save).not.toHaveClass(/studio-button--primary/);
+      await expect(main.locator('.studio-editor-header').getByRole('button', { name: 'Continuar para revisão' })).toBeVisible();
+      await main.getByText('Mais ações', { exact: true }).click();
       await expect(main.getByRole('button', { name: 'Remover artigo' })).toHaveClass(/studio-button--danger/);
-      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar versão', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
       await expect(main.getByRole('textbox', { name: 'Markdown' })).toHaveCSS('font-family', /JetBrains Mono/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } finally {

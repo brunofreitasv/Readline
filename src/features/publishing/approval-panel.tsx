@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { copy } from './approval-copy';
+import type { ClaimRecheck } from '@/features/ai/review-continuity';
+import { copy as reviewCopy } from '@/features/ai/review-copy';
 import { editorialSnapshotKey } from '@/features/ai/editorial-snapshot';
 import { approveAndPublishAction, unpublishAction } from '@/features/publishing/actions';
 import { ArticleDistributionPanel } from '@/features/distribution/article-panel';
@@ -45,13 +47,15 @@ export function ConfirmedPublicationStatus({ publication }: { publication: Confi
 }
 
 export function ApprovalPanel({ preview, justPublished = false, publishDisabled = false, reviewActive = false, dirty = false,
-  conflict = false, onPublicationConfirmed, onPublicationChange, onFindingsChange }: {
+  conflict = false, checks = [], onPublicationConfirmed, onPublicationChange, onFindingsChange }: {
   preview: PublicationPreview; justPublished?: boolean; publishDisabled?: boolean; reviewActive?: boolean;
-  dirty?: boolean; conflict?: boolean;
+  dirty?: boolean; conflict?: boolean; checks?: ClaimRecheck[];
   onPublicationConfirmed: (publication: ConfirmedPublication | null) => void;
   onPublicationChange: () => void; onFindingsChange: () => Promise<void>;
 }) {
-  const labels = copy[useInterfaceLocale()];
+  const locale = useInterfaceLocale();
+  const labels = copy[locale];
+  const reviewLabels = reviewCopy[locale];
   const token = JSON.stringify([preview.lifecycleToken, preview.effects.token, editorialSnapshotKey(preview)]);
   const [ack, setAck] = useState({ token, ids: new Set<string>(), gap: false });
   if (ack.token !== token) setAck({ token, ids: new Set(), gap: false });
@@ -137,7 +141,13 @@ export function ApprovalPanel({ preview, justPublished = false, publishDisabled 
       {gate === 'wait' && <p className="studio-feedback" role="status">{labels.activeReview}</p>}
       {gate === 'save' && <p className="studio-feedback" role="status">{labels.saveBeforePublish}</p>}
       {gate === 'confirm' && <p className="studio-feedback" role="status">{labels.confirmFindings}</p>}
-      {changing && gate === 'ready' && !required.gap && !preview.coverage.checkedRevisionId && !preview.coverage.claimOnly
+      {checks.map(check => <p className="studio-meta" key={check.id}>
+        {reviewLabels.claimOnly} · {reviewLabels[check.recheckStatus]}
+        {check.suggestion && <> · <span lang={preview.locale}>{check.suggestion}</span></>}
+      </p>)}
+      {preview.coverage.claimOnly && !checks.some(check => check.recheckStatus === 'completed')
+        && <p className="studio-meta">{labels.scopedCoverage}</p>}
+      {changing && gate === 'ready' && !required.gap && !preview.coverage.checkedRevisionId && !preview.coverage.claimOnly && !checks.length
         && <p className="studio-meta">{labels.noFactualReview}</p>}
       {changing && (gate === 'ready' || gate === 'confirm') && (findings.length > 0 || required.gap) && (
         <fieldset className="studio-checklist" disabled={operation !== null || publishDisabled}>
