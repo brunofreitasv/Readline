@@ -1,7 +1,18 @@
+import { createRequire } from 'node:module';
+import { join, relative, sep } from 'node:path';
 import type { NextConfig } from 'next';
 import { strictTransportSecurity } from './src/lib/security/headers';
 
+const root = process.cwd();
+const decoder = createRequire(join(root, 'package.json')).resolve('decode-named-character-reference');
 const nextConfig: NextConfig = {
+  turbopack: {
+    // Worker chunks use the browser export conditions; the DOM decoder
+    // cannot run there. Use the package's portable decoder instead.
+    resolveAlias: {
+      'decode-named-character-reference': './' + relative(root, decoder).split(sep).join('/'),
+    },
+  },
   poweredByHeader: false,
   experimental: { serverActions: { allowedOrigins: [], bodySizeLimit: '2mb' } },
   async headers() {

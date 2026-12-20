@@ -91,10 +91,28 @@ test('writing previews unsaved Markdown even when Studio save requests cannot re
     route.request().method() === 'POST' ? route.abort() : route.fallback());
   const editor = page.getByRole('textbox', { name: 'Markdown', exact: true });
   const preview = page.locator('.studio-writing-preview');
+  const markdownWorker = page.workers()[0] ?? page.waitForEvent('worker', { timeout: 5000 });
   await editor.fill('Uma **prévia local**.\n\n<script>malicious()</script>\n\n[link inseguro](javascript:void(0))');
+  expect(new URL((await markdownWorker).url()).origin).toBe('http://localhost:3039');
   await expect(preview.getByText('prévia local', { exact: true })).toBeVisible();
   await expect(preview.locator('script')).toHaveCount(0);
   await expect(preview.locator('a')).not.toHaveAttribute('href', /javascript:/);
+  // A worker booting is not enough: exercise the compiled renderer directly,
+  // including named HTML entities, which must work without a document.
+  const workerOutput = await page.evaluate(url => new Promise<unknown>((resolve, reject) => {
+    const worker = new Worker(url);
+    const timeout = window.setTimeout(() => {
+      worker.terminate();
+      reject(new Error('Markdown worker did not respond'));
+    }, 3000);
+    worker.onmessage = ({ data }) => {
+      if (data === 'ready') { worker.postMessage('**&copy;**'); return; }
+      window.clearTimeout(timeout);
+      worker.terminate();
+      resolve(data);
+    };
+  }), (await markdownWorker).url());
+  expect(workerOutput).toEqual({ html: '<p><strong>©</strong></p>', failed: false });
   const save = page.getByRole('button', { name: 'Salvar versão', exact: true });
   await expect(save).toBeDisabled();
   await expect(page.getByText('Inclua um título para salvar uma versão.')).toBeVisible();
@@ -103,7 +121,27 @@ test('writing previews unsaved Markdown even when Studio save requests cannot re
   await editor.fill('Texto **mais novo**.');
   await expect(preview.getByText('mais novo', { exact: true })).toBeVisible();
   await expect(preview.getByText('prévia local', { exact: true })).toHaveCount(0);
+  const longDraft = ('Parágrafo com **Markdown** e [link](https://example.test).\n\n').repeat(700);
+  await editor.fill(longDraft + '## Edição intermediária');
+  await editor.fill(longDraft + '## Edição final');
+  await expect(preview.getByRole('heading', { name: 'Edição final' })).toBeVisible();
+  await expect(preview.getByRole('heading', { name: 'Edição intermediária' })).toHaveCount(0);
   await expect(page.getByText('Histórico de versões', { exact: true })).toHaveCount(0);
+});
+
+test('writing fields wait for Studio hydration so early input is not discarded', async ({ page, browser, context }) => {
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  const serverOnly = await browser.newContext({ javaScriptEnabled: false, storageState: await context.storageState() });
+  try {
+    const initial = await serverOnly.newPage();
+    await initial.goto('http://localhost:3039/studio/articles/new');
+    await expect(initial.getByRole('textbox', { name: 'Título', exact: true })).toBeDisabled();
+    await expect(initial.getByRole('textbox', { name: 'Markdown', exact: true })).toBeDisabled();
+  } finally { await serverOnly.close(); }
+  await page.goto('/studio/articles/new');
+  await expect(page.getByRole('textbox', { name: 'Markdown', exact: true })).toBeEnabled();
 });
 
 test('studio steps preserve the draft when browser history restores the prior step', async ({ page }) => {

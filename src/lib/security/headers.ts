@@ -32,6 +32,7 @@ export function buildContentSecurityPolicy(
     "img-src 'self' https: data:",
     "font-src 'self'",
     "connect-src 'self'",
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "frame-src 'none'",
