@@ -81,6 +81,31 @@ for (const width of [390, 1440]) {
   });
 }
 
+test('writing previews unsaved Markdown even when Studio save requests cannot reach the server', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/new');
+  await page.route('**/studio/articles/new', route =>
+    route.request().method() === 'POST' ? route.abort() : route.fallback());
+  const editor = page.getByRole('textbox', { name: 'Markdown', exact: true });
+  const preview = page.locator('.studio-writing-preview');
+  await editor.fill('Uma **prévia local**.\n\n<script>malicious()</script>\n\n[link inseguro](javascript:void(0))');
+  await expect(preview.getByText('prévia local', { exact: true })).toBeVisible();
+  await expect(preview.locator('script')).toHaveCount(0);
+  await expect(preview.locator('a')).not.toHaveAttribute('href', /javascript:/);
+  const save = page.getByRole('button', { name: 'Salvar versão', exact: true });
+  await expect(save).toBeDisabled();
+  await expect(page.getByText('Inclua um título para salvar uma versão.')).toBeVisible();
+  await page.getByRole('textbox', { name: 'Título', exact: true }).fill('Teste de prévia');
+  await expect(save).toBeEnabled();
+  await editor.fill('Texto **mais novo**.');
+  await expect(preview.getByText('mais novo', { exact: true })).toBeVisible();
+  await expect(preview.getByText('prévia local', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Histórico de versões', { exact: true })).toHaveCount(0);
+});
+
 test('studio steps preserve the draft when browser history restores the prior step', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();

@@ -18,13 +18,19 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await page.clock.fastForward(3100);
   await expect(saveStatus).toHaveText('Salvando rascunho…');
   await markdown.fill('Texto mais novo durante a resposta lenta');
+  await expect(page.getByRole('button', { name: 'Salvando rascunho…', exact: true })).toBeDisabled();
   await page.waitForTimeout(1000);
   await expect(saveStatus).toHaveText('Alterações locais');
   await page.clock.fastForward(3100);
   await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
   await expect(page).toHaveURL(/\/studio\/articles\/[\da-f-]{36}$/);
   await expect(markdown).toHaveValue('Texto mais novo durante a resposta lenta');
+  await expect(page.getByRole('button', { name: 'Salvar versão', exact: true })).toBeEnabled();
   await expect(page.getByText('Histórico de versões', { exact: true })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await expect(page.getByText('Seu rascunho já foi salvo. Para revisar ou publicar este texto, salve uma versão.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar versão e continuar' })).toBeEnabled();
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   expect((await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode: 'fail-next-draft-save' } })).ok()).toBe(true);
   await markdown.fill('Texto preservado após perda de conexão');
   await page.clock.fastForward(3100);
@@ -33,7 +39,7 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await expect(saveStatus).toHaveText(/^Rascunho salvo às \d{2}h\d{2}$/);
   await expect(markdown).toHaveValue('Texto preservado após perda de conexão');
   const savedStatus = await saveStatus.textContent();
-  const draftUrl = page.url();
+  const draftUrl = new URL(page.url()).pathname;
   await page.getByRole('link', { name: 'Artigos', exact: true }).click();
   await page.getByRole('link', { name: 'Meu rascunho privado', exact: true }).click();
   await expect(page).toHaveURL(draftUrl);

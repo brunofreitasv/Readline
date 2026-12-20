@@ -100,6 +100,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const updatePublishedVersion = useCallback((revisionId: string | null) => setPublishedVersion(revisionId), []);
   const [status, setStatus] = useState<keyof typeof labels>(recoveredConflict ? 'recoveredConflict' : workingToken ? 'draftSaved' : 'noChanges');
   const [busy, setBusy] = useState(false);
+  const [activeSave, setActiveSave] = useState<'draft' | 'version' | null>(null);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [applyingReview, setApplyingReview] = useState(false);
   const [draftToken, setDraftToken] = useState(workingToken);
@@ -137,7 +138,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     const articleId = content.articleId || (newArticleId.current ??= crypto.randomUUID());
     retryCheckpoint.current = checkpoint;
     saving.current = true;
-    setBusy(true); setStatus(checkpoint ? 'savingVersion' : 'saving');
+    setBusy(true);
+    setActiveSave(checkpoint ? 'version' : 'draft');
+    setStatus(checkpoint ? 'savingVersion' : 'saving');
     try {
       const expectedHead = baseline ? baseline.current : head;
       const expectedToken = baseline ? baseline.workingToken : draftToken;
@@ -188,7 +191,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       failedVersion.current = version;
       setStatus('saveFailed');
       return false;
-    } finally { saving.current = false; setBusy(false); }
+    } finally { saving.current = false; setBusy(false); setActiveSave(null); }
   }, [applyingReview, busy, draft, head, draftToken, loadCompetingDraft, validCheckpoint]);
 
   useEffect(() => {
@@ -337,7 +340,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       <button className="studio-button studio-button--primary" type="button"
         disabled={busy || applyingReview || gate === 'conflict' || (saveInHeader && !validCheckpoint)}
         onClick={() => saveInHeader ? void save(true) : navigate(nextStep[step])}>
-        {status === 'savingVersion' ? labels.savingVersion : saveInHeader
+        {activeSave === 'draft' ? labels.saving : activeSave === 'version' ? labels.savingVersion : saveInHeader
           ? step === 'write' ? labels.save : labels.saveVersionContinue
           : nextAction[step]}
       </button>
@@ -422,7 +425,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     </section>
     {status === 'saveFailed' && !needsReconciliation && <button className="studio-button" type="button" disabled={busy || applyingReview}
       onClick={() => void save(retryCheckpoint.current)}>{labels.retrySave}</button>}
-    {step !== 'write' && needsCheckpoint && !needsReconciliation && <p className="studio-feedback">{labels.reviewCheckpointHint}</p>}
+    {step !== 'write' && needsCheckpoint && !needsReconciliation && <p className="studio-feedback">
+      {draftToken && !hasUnsavedChanges ? labels.savedDraftCheckpointHint : labels.reviewCheckpointHint}
+    </p>}
     {!head && step !== 'write' && <h2 id={step + '-heading'} tabIndex={-1}>{stepLabels[step]}</h2>}
     {head && <ReviewPanel key={head.id} revision={head} editorBusy={applyingReview || busy || needsCheckpoint}
       revisionNumber={id => {
