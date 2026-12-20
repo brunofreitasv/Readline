@@ -59,3 +59,11 @@ No edits to Studio screens, no DB schema, no Supabase/Buffer traffic, no deploym
 - [ ] Use Gemini provider with explicitly selected model and bounded per-call requests; reuse existing pricing math if separable from Supabase ledger. Enforce local cap before each call, record unknown usage, no background retries. Tavily is a separate opt-in limited to public cases.
 - [ ] Save baseline/candidate summaries under ignored paths; surface model/commit and fixture versions, raw counts, estimated cost per pass, latency and flipped cases.
 - [ ] Verify `npm test`, `npm run typecheck`, `npm run lint` and offline CLI smoke. If private local credentials are configured, run one low-cap Gemini case and report observed results; otherwise state live validation was not run. Never print or request a token in chat.
+
+## Execution record
+
+- Contracts, production-path replay, CLI plus starter fixtures, and bounded live adapters are implemented.
+- Offline verification: unit suite, typecheck, lint, CLI scaffolding, smoke, known negative control, saved-report adjudication and comparison. The positive smoke and the intentionally failing negative control were both checked through the npm command.
+- Ruling: preserve the known `Node.js` validator rejection as an explicit negative control, not a product fix on this branch.
+- Ruling: support offline adjudication of saved results. Asking Gemini to regenerate the exact output would make human grading and spend comparisons unreliable.
+- Live Gemini and Tavily were not called. Missing-credential behavior and provider accounting were verified without external services.

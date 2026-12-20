@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "id": "fact-missing-evidence",
+  "stage": "facts",
+  "locale": "en",
+  "family": "postgres-snapshot",
+  "split": "tuning",
+  "severity": "normal",
+  "tags": [
+    "abstention"
+  ],
+  "input": {
+    "title": "How transaction snapshots work",
+    "body": "PostgreSQL creates a fresh snapshot for each Read Committed statement.",
+    "factMode": "combined",
+    "evidence": []
+  },
+  "replay": {
+    "claims": "[{\"quote\":\"PostgreSQL creates a fresh snapshot for each Read Committed statement.\",\"searchTopic\":\"postgres_read_committed\"}]",
+    "assessments": []
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "PostgreSQL creates a fresh snapshot for each Read Committed statement."
+    },
+    {
+      "kind": "verdict",
+      "text": "PostgreSQL creates a fresh snapshot for each Read Committed statement.",
+      "value": "insufficient"
+    }
+  ]
+}

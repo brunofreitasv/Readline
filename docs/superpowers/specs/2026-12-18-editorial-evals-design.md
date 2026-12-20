@@ -1,6 +1,6 @@
 # Readline Editorial Evals: design
 
-**Status:** Proposed for approval. **Base:** main at `e4eb719` (merged PR #8). **Branch:** `codex/editorial-evals`, isolated from Studio article-screen work.
+**Status:** Approved. **Base:** main at `e4eb719` (merged PR #8). **Branch:** `codex/editorial-evals`, isolated from Studio article-screen work.
 
 ## Goal
 

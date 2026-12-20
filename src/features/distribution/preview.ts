@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { actualUsage, estimateUsage, readAiConfig, reserveUsage, settleUsage, type AiConfig } from '@/features/ai/budget';
 import type { Usage } from '@/features/ai/contracts';
-import { geminiAccessRejected, GeminiOutputError, GeminiProvider } from '@/features/ai/gemini';
+import { geminiAccessRejected, GeminiOutputError, GeminiProvider, type GeminiTransport } from '@/features/ai/gemini';
 import { bufferPublicationUrlPolicy } from './config';
 import { parsePublicationEvent, publicationCanonicalUrl, type PublicationEvent } from './event-schema';
 import { bufferPreviewIsCurrent, claimBufferPreview, finishBufferPreview,
@@ -51,7 +51,7 @@ class PreviewValidationError extends Error {
   constructor(readonly reason: PreviewValidationReason) { super('INVALID_PREVIEW'); }
 }
 
-function previewValidationReason(cause: unknown): PreviewValidationReason {
+export function previewValidationReason(cause: unknown): PreviewValidationReason {
   if (cause instanceof PreviewValidationError) return cause.reason;
   if (cause instanceof SyntaxError) return 'invalid_json';
   if (cause instanceof z.ZodError) return 'invalid_shape';
@@ -132,7 +132,7 @@ function validChannelSet(channels: readonly SelectedChannel[]): boolean {
 }
 
 export async function generateDistributionPreview(event: PublicationEvent, channels: readonly SelectedChannel[],
-  signal: AbortSignal, config: AiConfig | null = readAiConfig()): Promise<{ copies: ChannelCopy[]; usage: Usage }> {
+  signal: AbortSignal, config: AiConfig | null = readAiConfig(), transport?: GeminiTransport): Promise<{ copies: ChannelCopy[]; usage: Usage }> {
   if (!config) throw new Error('AI_UNAVAILABLE');
   if (!validChannelSet(channels)) throw new Error('INVALID_PREVIEW');
   const schema = {
@@ -153,7 +153,7 @@ Plain text on a single line per field: no Markdown, links, hashtags, mentions, e
 Keep all supplied fields together within maxCopyUnits for the channel (on X count Latin letters, ordinary punctuation, and spaces as one; other characters can take two). On X, shorten the wording before dropping the concrete detail.
 Do not write a call to action or URL: Readline adds the reading invitation and inserts the exact article link.
 Return only the specified JSON, exactly one object per channel ID.`;
-  const provider = new GeminiProvider(config.apiKey, config.model);
+  const provider = new GeminiProvider(config.apiKey, config.model, transport);
   const { output, usage } = await provider.generateSocialCopy(promptInput(event, channels), instruction,
     schema, result => parseCopies(event, channels, result), signal);
   return { copies: output, usage };

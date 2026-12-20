@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "nodejs-in-hook",
+  "stage": "summary",
+  "locale": "en",
+  "family": "runtime-startup",
+  "split": "tuning",
+  "severity": "normal",
+  "tags": [
+    "known-validator-regression"
+  ],
+  "input": {
+    "title": "Measuring runtime startup",
+    "body": "I timed cold starts for two Node.js scripts and recorded how much each spent initializing imports. The logger showed where the delay came from.",
+    "canonicalUrl": "https://example.com/en/articles/runtime-startup",
+    "service": "twitter"
+  },
+  "replay": {
+    "summary": "[{\"channelId\":\"eval-channel\",\"hook\":\"Where Node.js spends its startup time\",\"summary\":\"I timed two scripts and traced the delay to import initialization.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "Node.js"
+    }
+  ],
+  "negativeControl": true
+}

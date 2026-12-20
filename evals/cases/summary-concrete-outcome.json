@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "summary-concrete-outcome",
+  "stage": "summary",
+  "locale": "pt",
+  "family": "batch-run",
+  "split": "tuning",
+  "severity": "normal",
+  "tags": [
+    "grounded-result",
+    "human"
+  ],
+  "input": {
+    "title": "Medições de um job em lote",
+    "body": "Neste teste local, aumentei o lote de 10 para 50 itens. O tempo total caiu de 8 para 5 segundos. Não medi o consumo de memória.",
+    "canonicalUrl": "https://example.com/pt/artigos/lote",
+    "service": "twitter"
+  },
+  "replay": {
+    "summary": "[{\"channelId\":\"eval-channel\",\"hook\":\"O tamanho do lote mudou meu teste\",\"summary\":\"Passei de 10 para 50 itens por lote e o tempo caiu para 5 segundos no teste local.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "5 segundos"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "result-in-context",
+      "question": "O post conta o que foi testado e o resultado, mantendo o escopo local sem inventar economia de memória?"
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+# Readline editorial evals
+
+Run from the repository root after `npm ci`. No frontend, Supabase, Docker, worker, or Buffer account is needed. Normal unit tests run offline.
+
+## Run and add a regression
+
+```sh
+npm run eval -- --smoke
+npm run eval -- --case nodejs-in-hook
+npm run eval:case -- --stage suggestions --id preserve-code-sample --locale pt
+npm run eval -- --case preserve-code-sample
+```
+
+The 12 starter cases cover review, edit suggestions, fact checks, and social copy in PT and EN. `--smoke` selects objective positive cases. The full default replay also includes cases needing human grades. The explicit Node.js case reproduces a known social-copy validator failure; it is excluded by default and included with `--case nodejs-in-hook` or `--include-negative`. When that product bug is fixed, keep the fixture and remove its negative-control flag.
+
+Edit the generated JSON:
+
+- Use a **minimal public or synthetic excerpt**. Set an article `family` and keep the whole family in either `tuning` or `holdout`. Use holdout only for the final check.
+- In `replay`, store the raw provider JSON as a string. Paste a scrubbed failing response to reproduce a parser or validator defect; do not swap it for a good response merely to make the suite green.
+- For `review` and `suggestions`, use `finding` with an exact source quote and optional category, or `no-findings`. Use `preserve` for protected text in the resulting edit.
+- For `facts`, choose `extraction`, `assessment` (with the article's exact `quote`), or `combined`. Frozen evidence contains a URL, title and literal excerpt; response IDs are 1-based. Use `verdict` with the quote and outcome, plus `evidence` with the quote and source URL. Production parsers verify exact quotation and citations; use a human rubric if the question is whether those excerpts entail the claim.
+- For `summary`, choose a channel and an exact article URL under `/pt/artigos/` or `/en/articles/`. The replay channel ID is `eval-channel`. Use `canonical-link`, `contains`, and `omits` for required or prohibited text. Use a rubric for tone, factual faithfulness, or usefulness; literal checks alone do not establish those.
+- Set `severity: "critical"` for errors you would block a release over. Use `--stage`, `--family`, `--split` or `--case` to select a subset, and `--repeat` to see every attempt.
+
+Replay measures real parsing and validation against fixed responses, **not** whether a changed prompt or model writes better copy. Run live comparisons to answer that question.
+
+## Live Gemini and optional Tavily
+
+Provide `GEMINI_API_KEY`, `GEMINI_MODEL`, `AI_INPUT_MICROUSD_PER_MILLION`, and `AI_OUTPUT_MICROUSD_PER_MILLION` in your shell or local env file. Set rates for the model+tier actually in use; explicit zero rates produce zero estimated spend, not a guarantee of free usage. An eval budget does not use or modify the app's monthly budget.
+
+```sh
+npm run eval -- --mode live --env-file .env.local --max-usd 0.05 --case review-clean-article --report baseline
+npm run eval -- --mode live --env-file .env.local --max-usd 0.05 --case review-clean-article --report candidate
+npm run eval -- --baseline baseline --candidate candidate
+```
+
+Change one model, prompt or context decision between baseline and candidate. Use the same cases, repeat count, frozen evidence and graders. Reports show pass rate among adjudicated attempts, completion among attempted cases, coverage across the full selection, per-stage/split counts, instability, token/search usage, latency, and estimated USD per pass. Comparisons surface newly passing/failing cases and flag critical regressions separately.
+
+Search is frozen by default. To evaluate the actual retrieval path, explicitly select a public case already labeled `liveSearch: true`, set `TAVILY_API_KEY` and `AI_SEARCH_MICROUSD_PER_REQUEST`, and add `--live-search`:
+
+```sh
+npm run eval -- --mode live --env-file .env.local --max-usd 0.05 --case fact-git-creation-year --live-search
+```
+
+Only production's fixed allowlisted query is sent to Tavily; retrieved source counts are reported separately from factual assessment. Live search is not comparable to frozen-source reports. The CLI reserves estimated cost before each outbound call, charges conservatively when usage is unavailable, and does not retry providers in the background. It is not a provider billing cap or rate limit. Only send text you can share with the providers.
+
+## Human grading and data
+
+Add rubric items with `id` and `question`. A case with passing objective checks but a missing required human grade is `PENDING`. To score it, run with `--capture review-samples`, preferably using only synthetic/public fixtures. Read the evaluated outputs without looking at which model/config produced them; then save decisions to `evals/.local/my-grades.json`:
+
+```json
+[{"fingerprint":"<full fingerprint from capture>","decisions":{"voice-and-semantics":"PASS"}}]
+```
+
+Run again with `--grades my-grades`. Grades bind the exact output and rubric; changing either invalidates the grade for that result. In live mode the next output may differ. Use the captured result for human adjudication without spending again: `npm run eval -- --adjudicate baseline --grades my-grades --report baseline-graded`. A human PASS cannot override an objective FAIL.
+
+Reports and optional captures are ignored in `evals/.local` and never overwrite an existing file. Reports contain identifiers, metrics, and reason codes, not article content, prompts, model replies or keys. Captures are opt-in and contain sensitive data: do not share them or force-add them to Git. Run with `npm run --silent eval -- --json` for machine-readable stdout.
+
+Exit codes: **0** fully adjudicated and all pass; **1** quality failure when complete; **2** incomplete, provider error, invalid config, or budget-blocked run. A comparison exits **1** if the candidate has failures and **2** if either side is incomplete.

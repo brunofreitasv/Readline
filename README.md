@@ -38,6 +38,7 @@ To try distribution with an isolated local database and a Buffer test account, s
 
 - [Setup and deployment](docs/operations/deployment.md) covers OAuth, migrations, Vercel, and the worker.
 - [Local testing](docs/operations/testing.md) covers unit, SQL, integration, and browser checks.
+- [Headless editorial evals](evals/README.md) covers replay, live Gemini, and adding pass/fail regressions.
 - [Buffer distribution](docs/operations/integrations.md) covers connection setup, draft mode, approval and reconciliation.
 - [Editorial and distribution validation](docs/security/editorial-buffer-validation.md) separates passing checks from outstanding release gates.
 - [Editorial backup and restore](docs/operations/restore.md) covers backup scope and recovery.
