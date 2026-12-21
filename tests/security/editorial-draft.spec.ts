@@ -17,11 +17,18 @@ test('an editorial review saves a private draft and lets the author undo individ
   await page.getByRole('button', { name: 'Revisar com IA', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
   const finish = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault',
-    { data: { mode: 'complete-editorial', articleId } });
+    { data: { mode: 'complete-editorial-with-slow-publication', articleId } });
   expect(finish.ok()).toBeTruthy();
 
   const diff = page.getByRole('region', { name: 'Mudanças no rascunho' });
-  await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(2, { timeout: 12_000 });
+  try {
+    // The write/publish preview is delayed by 9 seconds; the Review result shouldn't wait on it.
+    await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(2, { timeout: 7_000 });
+    await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
+    await expect(page.getByText('Revisão em andamento.', { exact: true })).toHaveCount(0);
+  } finally {
+    await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode: null } });
+  }
   await page.reload();
   await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(2);
   await diff.getByRole('button', { name: 'Reverter trecho' }).first().click();

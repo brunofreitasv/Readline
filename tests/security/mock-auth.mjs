@@ -99,6 +99,7 @@ export async function startMockAuth({
   let diagnosticsFault = false;
   let delayNextDraftSave = false;
   let failNextDraftSave = false;
+  let delayNextPublicationRead = false;
   const editorialDb = editorial || articleFixture ? await startEditorialDb(ownerId, otherId, articleFixture ? draft : null) : null;
 
   function issueSession(role, options = {}) {
@@ -216,7 +217,8 @@ export async function startMockAuth({
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
         const { mode, articleId } = await readBody(request);
         if (mode === 'factual-job') return json(response, 200, await editorialDb.getFactualJob(articleId));
-        if (mode === 'complete-editorial') {
+        if (mode === 'complete-editorial' || mode === 'complete-editorial-with-slow-publication') {
+          delayNextPublicationRead = mode === 'complete-editorial-with-slow-publication';
           await editorialDb.completeEditorialDraft(articleId);
           return json(response, 200, { mode });
         }
@@ -243,6 +245,7 @@ export async function startMockAuth({
         if (mode === 'revision-failed' || reviewDetailsFault === 'revision-failed') {
           await editorialDb.setReviewReadFailure(mode === 'revision-failed');
         }
+        if (mode === null) delayNextPublicationRead = false;
         reviewDetailsFault = mode;
         return json(response, 200, { mode });
       }
@@ -253,6 +256,10 @@ export async function startMockAuth({
       }
       if (articleFixture && reviewDetailsFault === 'effects-read-failed' && path.endsWith('/owner_publication_effects')) {
         return json(response, 500, { message: 'Synthetic publication effects read error.' });
+      }
+      if (delayNextPublicationRead && path === '/rest/v1/rpc/owner_publication_lifecycle') {
+        delayNextPublicationRead = false;
+        await new Promise(resolve => setTimeout(resolve, 9000));
       }
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
         if (method === 'POST' && path.endsWith('/save_working_article') && failNextDraftSave) {

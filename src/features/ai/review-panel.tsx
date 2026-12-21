@@ -74,17 +74,21 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const failureCode = state?.job?.status === 'failed' ? state.job.errorCode : null;
   const draftGate = publishGate({ conflict, dirty, active: editorBusy || busy || active || waitingForEditorialDraft, pending: false, live: false });
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (includePublication: boolean) => {
     const version = ++request.current;
     setRefreshing(true);
-    const [review, preview] = await Promise.allSettled([loadReviewAction(revision.id), publicationPreviewAction(revision.id)]);
+    // Reading review results must not wait for publication queries or Markdown rendering.
+    const [review, preview] = await Promise.allSettled([
+      loadReviewAction(revision.id),
+      includePublication ? publicationPreviewAction(revision.id) : null,
+    ]);
     if (version !== request.current) return;
     const details = review.status === 'fulfilled' ? review.value : null;
-    const candidate = preview.status === 'fulfilled' && preview.value.ok ? preview.value.preview : null;
+    const candidate = preview.status === 'fulfilled' && preview.value?.ok ? preview.value.preview : null;
     const ready = details && candidate && candidate.id === revision.id && candidate.hash === revision.hash
       && coherentReviewSnapshot(details, candidate);
     const nextKey = ready ? editorialSnapshotKey(candidate) : null;
-    if (!ready || previousKey.current !== nextKey) {
+    if (!details || (includePublication && (!ready || previousKey.current !== nextKey))) {
       setSelected(new Set());
       setShowDiff(false);
     }
@@ -97,15 +101,27 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     setRefreshing(false);
   }, [revision.id, revision.hash, onPublicationVersion]);
 
+  const refreshPublication = useCallback(() => refresh(true), [refresh]);
+  const viewingPublication = step === 'publish';
+  const waitingForReviewMutation = viewingPublication && busy;
   useEffect(() => {
-    const timer = window.setTimeout(() => void refresh(), 0);
+    if (waitingForReviewMutation) return;
+    const timer = window.setTimeout(() => void refresh(step !== 'review'), 0);
     return () => { window.clearTimeout(timer); request.current += 1; };
-  }, [refresh, factualStarted]);
+  }, [refresh, factualStarted, step, waitingForReviewMutation]);
   useEffect(() => {
-    if (!active) return;
-    const timer = window.setInterval(() => void refresh(), 5000);
-    return () => window.clearInterval(timer);
-  }, [active, refresh]);
+    if (!active || busy) return;
+    let stopped = false;
+    let timer: number;
+    function schedule() {
+      timer = window.setTimeout(async () => {
+        await refresh(viewingPublication);
+        if (!stopped) schedule();
+      }, 2500);
+    }
+    schedule();
+    return () => { stopped = true; window.clearTimeout(timer); };
+  }, [active, busy, refresh, viewingPublication]);
 
   function confirmPublication(result: ConfirmedPublication | null) {
     setConfirmed(result);
@@ -158,7 +174,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     setMessage('');
     try {
       await operation();
-      await refresh();
+      await refresh(false);
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       setMessage(code === 'REVISION_RELOAD_FAILED' ? 'reloadFailed'
@@ -167,7 +183,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         : code === 'REVIEW_ACTIVE' ? 'reviewActive'
         : code === 'STALE' || code === 'INVALID_SELECTION' ? 'conflict'
         : 'actionFailed');
-      await refresh();
+      await refresh(false);
     } finally {
       setBusy(false);
     }
@@ -454,12 +470,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing || awaitingEditorialDraft}
         justPublished={currentConfirmation?.id === publication.id && currentConfirmation.lifecycleToken === publication.lifecycleToken}
         reviewActive={active} checks={checks} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
-        onPublicationChange={onPublicationChange} onFindingsChange={refresh} />}
+        onPublicationChange={onPublicationChange} onFindingsChange={refreshPublication} />}
       {waitingForEditorialDraft && <p role="status">{labels.applyingDraft}</p>}
       {!publication && currentConfirmation && <ConfirmedPublicationStatus publication={currentConfirmation} />}
-      {snapshot === 'loading' && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
-      {snapshot !== 'loading' && !publication && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>
-        <button className="studio-button" type="button" disabled={refreshing} onClick={() => void refresh()}>{labels.refresh}</button>
+      {(snapshot === 'loading' || (refreshing && !publication)) && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
+      {snapshot !== 'loading' && !refreshing && !publication && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>
+        <button className="studio-button" type="button" onClick={() => void refreshPublication()}>{labels.refresh}</button>
       </div>}
     </section>
   </>;
