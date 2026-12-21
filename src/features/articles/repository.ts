@@ -92,12 +92,6 @@ export async function getCurrentRevision(owner: Owner, articleId: string, locale
   return data?.revision ? mapRevision(data.revision as unknown as Record<string, unknown>) : null;
 }
 
-export async function softDeleteArticle(owner: Owner, articleId: string): Promise<void> {
-  const supabase = await createClient();
-  const { error } = await supabase.rpc('soft_delete_article', { p_article_id: articleId });
-  if (error) throw new ArticleError(error.message);
-}
-
 export async function getArticleSourceLocale(owner: Owner, articleId: string): Promise<Locale> {
   const supabase = await createClient();
   const { data, error } = await supabase.from('articles').select('source_locale')

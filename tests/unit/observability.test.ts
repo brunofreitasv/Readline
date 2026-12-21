@@ -5,6 +5,10 @@ import { emitEvent } from '@/features/observability/logger';
 import { runNext } from '@/features/jobs/runner';
 import { runPublicationOutbox } from '@/features/distribution/outbox';
 
+vi.mock('@/features/distribution/removal-worker', () => ({
+  runArticleRemovalCleanup: vi.fn(async () => ({ processed: false })),
+  pruneArticleRemovalReceipts: vi.fn(async () => undefined),
+}));
 vi.mock('@/features/distribution/outbox', () => ({ runPublicationOutbox: vi.fn() }));
 vi.mock('@/features/jobs/runner', () => ({ runNext: vi.fn() }));
 

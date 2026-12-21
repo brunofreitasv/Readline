@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { after } from 'next/server';
 import { runPublicationOutbox } from '@/features/distribution/outbox';
+import { runArticleRemovalCleanup, pruneArticleRemovalReceipts } from '@/features/distribution/removal-worker';
 import { runNext } from '@/features/jobs/runner';
 import { createDiagnosticIds, withDiagnosticRun } from '@/features/observability/events';
 import { emitEvent } from '@/features/observability/logger';
@@ -20,7 +21,7 @@ function scheduleRetention(): void {
   if (now < nextPruneAt) return;
   try {
     after(async () => {
-      try { await pruneDiagnostics(); } catch { /* Next tick can retry maintenance. */ }
+      await Promise.allSettled([pruneDiagnostics(), pruneArticleRemovalReceipts()]);
     });
     nextPruneAt = now + 3_600_000;
   } catch {
@@ -38,18 +39,18 @@ export async function POST(request: Request) {
     scheduleRetention();
     const started = performance.now();
     // Keep the review slot independent of Buffer preview, dispatch and health.
-    const [jobs, outbox] = await Promise.allSettled([runNext(), runPublicationOutbox()]);
-    if (jobs.status === 'rejected' || outbox.status === 'rejected') {
+    const [jobs, outbox, removal] = await Promise.allSettled([runNext(), runPublicationOutbox(), runArticleRemovalCleanup()]);
+    if (jobs.status === 'rejected' || outbox.status === 'rejected' || removal.status === 'rejected') {
       const code = jobs.status === 'rejected'
         ? (outbox.status === 'rejected' ? 'WORKER_QUEUES_FAILED' : 'REVIEW_QUEUE_FAILED')
-        : 'OUTBOX_QUEUE_FAILED';
+        : outbox.status === 'rejected' ? 'OUTBOX_QUEUE_FAILED' : 'ARTICLE_REMOVAL_QUEUE_FAILED';
       emitEvent({
         ...createDiagnosticIds(), workflow: 'worker', stage: 'cycle', outcome: 'failed',
         code, durationMs: performance.now() - started, httpStatus: 500,
       });
       return Response.json({ error: 'WORKER_FAILED' }, { status: 500 });
     }
-    const processed = jobs.value.processed || outbox.value.processed;
+    const processed = jobs.value.processed || outbox.value.processed || removal.value.processed;
     if (processed) {
       emitEvent({
         ...createDiagnosticIds(), workflow: 'worker', stage: 'cycle', outcome: 'ok',

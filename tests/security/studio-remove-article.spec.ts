@@ -25,9 +25,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await dialog.dismiss();
     });
     await remove.click();
-    const dialog = page.getByRole('dialog', { name: 'Remover este artigo do estúdio?' });
+    const dialog = page.getByRole('dialog', { name: 'Excluir este artigo definitivamente?' });
     const cancel = dialog.getByRole('button', { name: 'Cancelar', exact: true });
-    const confirm = dialog.getByRole('button', { name: 'Remover artigo', exact: true });
+    const confirm = dialog.getByRole('button', { name: 'Excluir definitivamente', exact: true });
     await expect(dialog).toBeVisible();
     await expect(cancel).toBeFocused();
     await expect(confirm).toBeEnabled();
@@ -52,7 +52,7 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
   });
 }
 
-test('only confirming removes a disposable draft from the article list', async ({ page }) => {
+test('archives and restores a private draft, and only requests deletion on confirmation', async ({ page }) => {
   await page.goto('/login');
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('/studio');
@@ -66,11 +66,24 @@ test('only confirming removes a disposable draft from the article list', async (
   await expect(page.locator(`a[href="${draftPath}"]`)).toBeVisible();
   await page.goto(draftPath);
 
+  await page.getByRole('button', { name: 'Arquivar artigo', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Arquivar este artigo?' }).getByRole('button', { name: 'Arquivar artigo' }).click();
+  await expect(page.getByRole('heading', { name: 'Artigo arquivado' })).toBeVisible();
+  await page.getByRole('link', { name: 'Ver artigos arquivados' }).click();
+  await expect(page).toHaveURL('/studio?status=archived');
+  await expect(page.getByText('Arquivado', { exact: true })).toBeVisible();
+  await page.goto('/studio');
+  await expect(page.locator(`a[href="${draftPath}"]`)).toHaveCount(0);
+  await page.getByRole('link', { name: /^Arquivados/ }).click();
+  await page.locator(`a[href="${draftPath}"]`).click();
+  await page.getByRole('button', { name: 'Restaurar como rascunho' }).click();
+  await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Rascunho descartável do modal');
   await page.locator('.studio-editor-header').getByRole('button', { name: 'Remover artigo', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Remover este artigo do estúdio?' });
+  const dialog = page.getByRole('dialog', { name: 'Excluir este artigo definitivamente?' });
   await expect(dialog.getByText('Rascunho descartável do modal', { exact: true })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Remover artigo', exact: true }).click();
-  await expect(page).toHaveURL('/studio');
-  await page.reload();
+  await dialog.getByRole('button', { name: 'Excluir definitivamente', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Exclusão pendente' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Restaurar como rascunho' })).toHaveCount(0);
+  await page.goto('/studio');
   await expect(page.locator(`a[href="${draftPath}"]`)).toHaveCount(0);
 });

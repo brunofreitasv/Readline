@@ -43,6 +43,18 @@ describe('Buffer config', () => {
 });
 
 describe('Buffer GraphQL transport', () => {
+  it('cancels only the requested Buffer ID and requires a matching success receipt', async () => {
+    const { client, fetch } = setup();
+    fetch.mockResolvedValueOnce(json({ deletePost: { __typename: 'DeletePostSuccess', id: 'post-1' } }))
+      .mockResolvedValueOnce(json({ deletePost: { __typename: 'DeletePostSuccess', id: 'other' } }))
+      .mockResolvedValueOnce(json({ deletePost: { __typename: 'NotFoundError' } }));
+    await expect(client.deletePost('post-1')).resolves.toBeUndefined();
+    expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toMatchObject({
+      query: expect.stringContaining('deletePost(input: $input)'), variables: { input: { id: 'post-1' } },
+    });
+    await expect(client.deletePost('post-1')).rejects.toMatchObject({ code: 'unknown_effect' });
+    await expect(client.deletePost('post-1')).rejects.toMatchObject({ code: 'unknown_effect' });
+  });
   it('discovers organization channels with fixed HTTPS, Bearer, and no redirects', async () => {
     const { client, fetch } = setup();
     fetch.mockResolvedValueOnce(json({ account: { id: 'account-1', organizations: [{ id: 'org-1', name: 'Org' }] } }))

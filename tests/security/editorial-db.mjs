@@ -228,7 +228,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
       return eq('id') ? db.query(role, 'select * from public.article_revisions where id=$1', [eq('id')])
         : db.query(role, 'select * from public.article_revisions where article_id=$1 order by created_at desc', [eq('article_id')]);
     }
-    if (path === '/rest/v1/articles' && eq('id')) return db.query(role, 'select * from public.articles where id=$1', [eq('id')]);
+    if (path === '/rest/v1/articles' && eq('id')) return db.query(role, 'select * from public.articles where id=$1 and (not $2::boolean or deleted_at is null)', [eq('id'),params.get('deleted_at')==='is.null']);
     if (path === '/rest/v1/articles') return db.query(role, `select a.*,
       coalesce((select jsonb_agg(jsonb_build_object('locale', h.locale, 'article_revisions', jsonb_build_object('title',r.title)))
         from public.article_heads h join public.article_revisions r on r.id=h.revision_id where h.article_id=a.id), '[]'::jsonb) as article_heads,
@@ -282,6 +282,13 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     approve_and_publish_review_v5: ['select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
       ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token',
         'acknowledged_gap','expected_requirements_token','expected_effects_token','effects_attestation']],
+    request_article_removal: ['select public.request_article_removal($1,$2) as value',['article_id','intent']],
+    owner_article_removal: ['select public.owner_article_removal($1) as value',['article_id']],
+    restore_archived_article: ['select public.restore_archived_article($1) as value',['article_id']],
+    retry_article_removal: ['select public.retry_article_removal($1) as value',['article_id']],
+    claim_article_removal: ['select public.claim_article_removal() as value',[]],
+    finish_article_removal: ['select public.finish_article_removal($1,$2,$3,$4,$5) as value',['article_id','token','destination_id','post_id','result']],
+    owner_studio_archived_index: [`select coalesce(jsonb_agg(to_jsonb(x)),'[]'::jsonb) as value from public.owner_studio_archived_index() x`,[]],
     soft_delete_article: ['select public.soft_delete_article($1) as value',['article_id']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],

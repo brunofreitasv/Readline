@@ -62,6 +62,7 @@ export type DistributionDestination = SelectedChannel & {
   approvedAt: string | null;
   armedAt: string | null;
   providerStatus: BufferPostStatus | null;
+  removedFromBuffer?: boolean;
   externalUrl: string | null;
   dueAt: string | null;
   sentAt: string | null;
