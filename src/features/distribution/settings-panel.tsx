@@ -149,8 +149,8 @@ export function BufferSettingsPanel({ initial }: { initial: BufferSettingsView }
         <p className="studio-meta">{t(providerLabels[settings.providerHealth])} · {t("Última verificação:")} {formatDistributionCheck(settings.checkedAt, locale)}</p>
         {settings.checkedAt && stale && <p className="studio-meta">{t("A última verificação não é recente. Verifique a conexão.")}</p>}
         {modeMismatch && <p>{t("Confira a seleção e salve para aplicar o modo atual apenas a novas publicações.")}</p>}
-        <p>{runtimeMode === 'live' ? t("Modo de envio: novos artigos podem ser agendados no Buffer. Atualizações precisam de aprovação.")
-          : t("Modo rascunho: cria rascunhos no Buffer, sem enviar às redes.")}</p>
+        <p>{runtimeMode === 'live' ? t("Modo de envio: após sua aprovação, o Buffer coloca o post na fila.")
+          : t("Modo rascunho: após sua aprovação, cria um rascunho no Buffer sem postar na rede.")}</p>
       </>}
       <a href={bufferDashboard} target="_blank" rel="noreferrer">{t("Abrir Buffer")}</a>
     </div>

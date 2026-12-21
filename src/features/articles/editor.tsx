@@ -376,7 +376,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }, [draft.body, editorialReview, head, history]);
 
   async function deleteDraft() {
-    if (busy || applyingReview || needsReconciliation || dirty.current || !window.confirm(labels.confirmRemove)) return;
+    if (step !== 'write' || !draft.articleId || !hydrated || busy || applyingReview
+      || needsReconciliation || dirty.current || !window.confirm(labels.confirmRemove)) return;
     setBusy(true);
     try {
       await deleteDraftAction(draft.articleId);
@@ -427,13 +428,18 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         <p className="studio-save-status" role="status">{statusLabel}</p>
         {saveInHeader && !validCheckpoint && <p>{labels.noTitle}</p>}
       </div>
-      <button className="studio-button studio-button--primary" type="button"
-        disabled={!hydrated || busy || applyingReview || gate === 'conflict' || (saveInHeader && !validCheckpoint)}
-        onClick={() => saveInHeader ? void save(true) : navigate(nextStep[step])}>
-        {activeSave === 'draft' ? labels.saving : activeSave === 'version' ? labels.savingVersion : saveInHeader
-          ? step === 'write' ? labels.save : labels.saveVersionContinue
-          : nextAction[step]}
-      </button>
+      <div className="studio-editor-header-actions">
+        <button className="studio-button studio-button--primary" type="button"
+          disabled={!hydrated || busy || applyingReview || gate === 'conflict' || (saveInHeader && !validCheckpoint)}
+          onClick={() => saveInHeader ? void save(true) : navigate(nextStep[step])}>
+          {activeSave === 'draft' ? labels.saving : activeSave === 'version' ? labels.savingVersion : saveInHeader
+            ? step === 'write' ? labels.save : labels.saveVersionContinue
+            : nextAction[step]}
+        </button>
+        {step === 'write' && draft.articleId && <button className="studio-button studio-button--danger studio-edit-quiet"
+          type="button" disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
+          onClick={() => void deleteDraft()}>{labels.remove}</button>}
+      </div>
     </header>
     <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
     </div>
@@ -490,9 +496,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
           </label></div>
         </details>
       </div>
-      {!needsReconciliation && draft.articleId && <div className="studio-actions studio-panel-divider">
-        <details className="studio-secondary-menu"><summary>{labels.moreActions}</summary><button className="studio-button studio-button--danger" type="button" disabled={applyingReview || busy || hasUnsavedChanges} onClick={() => void deleteDraft()}>{labels.remove}</button></details>
-      </div>}
     </div>
     <section className={`studio-panel studio-writing-preview ${writingView === 'text' ? 'studio-writing-hidden-mobile studio-preview-hidden-desktop' : ''} ${writingView === 'preview' ? 'studio-writing-visible-mobile' : ''}`} aria-labelledby="article-preview-title">
       <h2 id="article-preview-title">{labels.preview}</h2>

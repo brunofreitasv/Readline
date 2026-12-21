@@ -97,19 +97,29 @@ export function BufferPreviewEditor({ destination, event, canEdit, canApprove, a
   }
 
   const showApprove = canApprove && (savedVersion === null || destination.previewVersion >= savedVersion);
-  const actions = <>
-    {showApprove && <button type="button" className="studio-button" disabled={disabled || saving}
-      onClick={onApprove}>{t(approvalPending ? 'Aprovando…' : 'Aprovar esta prévia')}</button>}
+  const actions = <div className="studio-actions">
     {canEdit && <button type="button" className="studio-button" disabled={disabled || saving ||
       (savedVersion !== null && destination.previewVersion < savedVersion)}
       onClick={startEditing}>{t('Editar prévia')}</button>}
-  </>;
+    {showApprove && <button type="button" className="studio-button studio-button--primary" disabled={disabled || saving}
+      onClick={onApprove}>{t(approvalPending ? 'Aprovando…' : 'Aprovar envio ao Buffer')}</button>}
+  </div>;
+  const text = <p className="studio-plain-preview" lang={contentLocale ?? undefined}>{destination.previewText}</p>;
   return <>
-    {destination.previewText ? <details className="studio-distribution-preview" open={showApprove || canEdit || undefined}>
-      <summary>{t('Prévia exata para este canal')}</summary>
-      <p className="studio-plain-preview" lang={contentLocale ?? undefined}>{destination.previewText}</p>
-      {(showApprove || canEdit) && <div className="studio-actions">{actions}</div>}
-    </details> : actions}
+    {showApprove && destination.previewText ? <div className="studio-distribution-preview studio-panel-divider">
+      <h5>{t('Prévia exata para este canal')}</h5>
+      {text}
+      <p className="studio-meta">{t(destination.mode === 'draft'
+        ? 'Ao aprovar, o Readline envia esta prévia como rascunho ao Buffer. Não posta na rede.'
+        : 'Ao aprovar, o Readline envia esta prévia para a fila do Buffer. Isso não publica na hora.')}</p>
+      {actions}
+    </div> : <>
+      {destination.previewText && <details className="studio-distribution-preview studio-panel-divider">
+        <summary>{t('Prévia exata para este canal')}</summary>
+        {text}
+      </details>}
+      {canEdit && actions}
+    </>}
     {savedVersion !== null && destination.previewVersion === savedVersion && showApprove &&
       <p className="studio-feedback" role="status">{t('Prévia salva. Aprove esta versão para enviar ao Buffer.')}</p>}
   </>;

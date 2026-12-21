@@ -107,9 +107,9 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
       async rejectDistribution() {
         if (!article) throw new Error('Article fixture required');
         const rejected = await db.query(`update public.buffer_destinations d set status='error', error_code='PROVIDER_REJECTED',
-          preview_text='Cópia de teste', preview_hash=repeat('a',64), arm_token=gen_random_uuid(), armed_at=clock_timestamp(), attempts=1
+          arm_token=gen_random_uuid(), armed_at=clock_timestamp(), attempts=1
           from public.publication_outbox o where o.event_id=d.event_id and o.article_id=$1
-            and d.status='pending' and not d.requires_approval and public.publication_event_is_current(o.event_id)
+            and d.status='ready' and d.approved_at is not null and public.publication_event_is_current(o.event_id)
           returning d.event_id, d.destination_id`, [article.article_id]);
         for (const row of rejected.rows) {
           const diagnostic = await db.query('select public.record_operational_diagnostic($1) as recorded', [JSON.stringify({
@@ -118,6 +118,22 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
           })]);
           if (!diagnostic.rows[0]?.recorded) throw new Error('Distribution diagnostic fixture rejected');
         }
+      },
+      async generateDistributionPreview(canonicalOrigin) {
+        if (!article) throw new Error('Article fixture required');
+        const { rows } = await db.query('select public.claim_buffer_preview() as result');
+        const claim = rows[0]?.result;
+        if (claim?.event?.articleId !== article.article_id || claim.channels.length !== 1) {
+          throw new Error('Expected a preview job with one test channel');
+        }
+        const fields = { hook: 'Gancho do artigo', summary: 'Este texto explica o fluxo de revisão.' };
+        const channelId = claim.channels[0].channelId;
+        const copy = [fields.hook, fields.summary, 'Veja o post completo em:\n' + canonicalOrigin + '/pt/artigos/' + claim.slug].join('\n\n');
+        const { rows: hashes } = await db.query(`select public.buffer_preview_hash(d,$3) as hash
+          from public.buffer_destinations d where event_id=$1 and channel_id=$2`, [claim.event.eventId, channelId, copy]);
+        const result = await db.query('select public.finish_buffer_preview($1,$2,$3,null,false,null,null,null) as saved',
+          [claim.job.id, claim.job.lease_token, JSON.stringify([{ channelId, fields, text: copy, previewHash: hashes[0].hash }])]);
+        if (!result.rows[0]?.saved) throw new Error('Fixture preview job did not finish');
       },
       async failDistributionPreview() {
         if (!article) throw new Error('Article fixture required');

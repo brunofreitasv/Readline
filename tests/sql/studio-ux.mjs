@@ -91,7 +91,7 @@ try {
   await db.query("insert into public.buffer_settings(owner_id,enabled,mode,account_id,organization_id,generation) values ($1,true,'draft','account','org',1)", [owner]);
   await db.query("insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at,selected) values ($1,'test-x','twitter','X test','healthy',true,true,now(),true)", [owner]);
   const first = await effects(article, 'draft');
-  assert.equal(first.channels[0].effect, 'draft');
+  assert.equal(first.channels[0].effect, 'approve');
   assert.deepEqual((await effects(article, 'live')).channels, []);
   const initialLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
   const attest = (effectToken, mode, id = revision) => asWorker(attestSql, [owner, id, effectToken, mode]);
@@ -239,7 +239,7 @@ try {
   const eventsAfterDoubleClick = (await db.query('select * from public.publication_outbox where article_id=$1', [article])).rows;
   assert.equal(eventsAfterDoubleClick.length, 1);
   const firstDestination = (await db.query('select channel_id,mode,requires_approval from public.buffer_destinations where event_id=$1', [eventsAfterDoubleClick[0].event_id])).rows;
-  assert.deepEqual(firstDestination, [{channel_id:'test-x',mode:'draft',requires_approval:false}]);
+  assert.deepEqual(firstDestination, [{channel_id:'test-x',mode:'draft',requires_approval:true}]);
   const liveLifecycle = await asOwner('select public.owner_publication_lifecycle($1) as result', [article]);
   assert.equal(await release(await requirements(revision), requiredIds, false, unavailableLease.id, 'succeeded', liveLifecycle.lifecycleToken, (await effects(article, 'draft')).token), published);
   assert.equal(await db.query('select count(*)::int n from public.publication_outbox').then(r => r.rows[0].n), 1);
@@ -250,7 +250,7 @@ try {
   await db.query("update public.buffer_settings set mode='live', generation=generation+1 where owner_id=$1", [owner]);
   const republished = await effects(article, 'live');
   assert.equal(republished.channels[0].effect, 'approve');
-  assert.equal((await effects(editorialOnly[0], 'live')).channels[0].effect, 'queue');
+  assert.equal((await effects(editorialOnly[0], 'live')).channels[0].effect, 'approve');
   await assert.rejects(asOwner('select public.approve_and_publish_review_v4($1,$2,$3,$4,$5,$6,$7,$8) as result',
     [revision, 'a'.repeat(64), requiredIds, unavailableLease.id, 'succeeded', initialLifecycle.lifecycleToken, true, req.token]), { code: '42501' });
   await assert.rejects(release(req, requiredIds, false, unavailableLease.id, 'succeeded'), { message: 'PUBLICATION_STALE' });
@@ -438,7 +438,7 @@ try {
   const sentAt = '2026-12-19T01:06:00Z';
   await db.query("insert into public.buffer_channels(owner_id,channel_id,service,name,health,can_publish,can_read,checked_at) values ($1,'test-in','linkedin','LinkedIn test','healthy',true,true,now())", [owner]);
   await db.query("update public.buffer_settings set provider_health='healthy',checked_at=now() where owner_id=$1", [owner]);
-  await db.query("update public.buffer_destinations set status='armed',preview_text='Exact X copy',preview_hash=repeat('a',64),armed_at=now(),arm_token=$2 where event_id=$1 and channel_id='test-x'", [receiptEvent, armX]);
+  await db.query("update public.buffer_destinations set status='armed',preview_text='Exact X copy',preview_hash=repeat('a',64),approved_at=now(),armed_at=now(),arm_token=$2 where event_id=$1 and channel_id='test-x'", [receiptEvent, armX]);
   await db.query("insert into public.buffer_destinations(event_id,owner_id,account_id,organization_id,channel_id,service,channel_name,generation,mode,requires_approval,status,preview_text,preview_hash,armed_at,arm_token) values ($1,$2,'account','org','test-in','linkedin','LinkedIn test',1,'draft',false,'armed','Exact LinkedIn copy',repeat('b',64),now(),$3)", [receiptEvent, owner, armLinkedIn]);
   const consultSql = 'select public.claim_buffer_consultation($1,$2,$3) as result';
   const consult = channel => asWorker(consultSql, [owner, receiptEvent, channel]);
@@ -501,8 +501,7 @@ try {
   assert.ok(Date.parse(sent.checkedAt) > Date.parse(beforeReceiptFailure.checkedAt));
   assert.equal(sent.canConsult, false);
   assert.equal((await getReceipt('test-in')).status, 'draft');
-  // A first release may dispatch its valid generated copy automatically.
-  // A local failure recovered by hand must wait for version-specific approval.
+  // Initial previews and manual recovery both wait for version-specific approval.
   await db.query("update public.buffer_channels set selected=true where owner_id=$1 and channel_id='test-in'", [owner]);
   const { editArticle, editEvent, generation } = await seedBufferPreviewRaceFixture(db, owner, asOwner, asWorker);
   const editDistribution = async () => (await asOwner('select public.owner_article_distribution($1) as result', [editArticle])).events[0];
@@ -564,11 +563,13 @@ try {
   assert.equal(await editFinish(regen, [{ channelId: 'test-in', fields: linkedinFields, text: generatedText, previewHash: generatedHash }], null, null), true);
   assert.deepEqual(await editDestination('test-x'), edited);
   const claimDelivery = () => asWorker('select public.claim_buffer_destination() as result');
-  const readyLinkedIn = await claimDelivery();
-  assert.equal(readyLinkedIn.channelId, 'test-in');
-  assert.equal(readyLinkedIn.requiresApproval, false);
-  assert.equal(readyLinkedIn.previewVersion, 1);
-  assert.deepEqual(readyLinkedIn.previewFields, linkedinFields);
+  const waitingLinkedIn = await editDestination('test-in');
+  assert.equal(waitingLinkedIn.status, 'awaiting_approval');
+  assert.equal(waitingLinkedIn.requiresApproval, true);
+  assert.equal(waitingLinkedIn.canEditPreview, true);
+  assert.equal(waitingLinkedIn.previewVersion, 1);
+  assert.deepEqual(waitingLinkedIn.previewFields, linkedinFields);
+  // A generated first-release preview isn't dispatchable until the owner approves it.
   assert.equal(await claimDelivery(), null);
 
   const approveEdit = (version, previewHash = manual.previewHash) => asOwner(
@@ -614,6 +615,10 @@ try {
   assert.equal((await editDestination('test-x')).canEditPreview, false);
   assert.equal(await saveEdit('test-x', 3), null);
 
+  assert.equal(await asOwner('select public.owner_approve_buffer_preview($1,$2,$3,$4) as result',
+    [editEvent, 'test-in', generatedHash, waitingLinkedIn.previewVersion]), true);
+  const readyLinkedIn = await claimDelivery();
+  assert.equal(readyLinkedIn.channelId, 'test-in');
   await db.query("update public.buffer_destinations set attempts=3 where event_id=$1 and channel_id='test-in'", [editEvent]);
   assert.equal(await deferEdit(readyLinkedIn), true);
   assert.equal((await editDestination('test-in')).canEditPreview, true);
@@ -687,6 +692,21 @@ try {
   assert.ok(await asOwner(releaseSql, [editorialOnly[1], 'b'.repeat(64), [], incompleteLease.id, 'failed',
     incompleteLife.lifecycleToken, false, incomplete.token, incompleteEffects.token,
     await attest(incompleteEffects.token, 'live', editorialOnly[1])]));
+
+  // Re-run the upgrade against a legacy leased automatic copy and an old provider receipt.
+  const legacyLease = randomUUID();
+  await db.query(`insert into public.buffer_destinations(event_id,owner_id,account_id,organization_id,channel_id,service,
+    channel_name,generation,mode,requires_approval,status,preview_text,preview_hash,attempts,
+    lease_token,lease_started_at,lease_until)
+    values ($1,$2,'account','org','legacy-auto','twitter','Old automatic copy',1,'draft',false,'ready',
+      'Saved legacy text',repeat('c',64),2,$3,now(),now()+interval '1 minute')`, [receiptEvent, owner, legacyLease]);
+  const oldReceipt = (await db.query("select * from public.buffer_destinations where event_id=$1 and channel_id='test-in'", [receiptEvent])).rows[0];
+  await db.exec(readFileSync(`${migrations}/0051_require_buffer_preview_approval.sql`, 'utf8'));
+  const upgraded = (await db.query(`select requires_approval,status,preview_text,attempts,lease_token
+    from public.buffer_destinations where event_id=$1 and channel_id='legacy-auto'`, [receiptEvent])).rows[0];
+  assert.deepEqual(upgraded, { requires_approval: true, status: 'awaiting_approval',
+    preview_text: 'Saved legacy text', attempts: 0, lease_token: null });
+  assert.deepEqual((await db.query("select * from public.buffer_destinations where event_id=$1 and channel_id='test-in'", [receiptEvent])).rows[0], oldReceipt);
 
   console.log('Studio review, receipt and preview recovery checks passed');
 } finally {

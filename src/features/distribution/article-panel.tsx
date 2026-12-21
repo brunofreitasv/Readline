@@ -53,7 +53,7 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
     destination.armedAt || destination.providerStatus || ['armed', 'uncertain', 'draft', 'scheduled', 'sending', 'sent'].includes(destination.status)));
 
   function rows(event: DistributionEvent, canApprove: boolean) {
-    return <ul className="studio-distribution-list">{event.destinations.map(destination => {
+    return <ul className="studio-distribution-list studio-distribution-destinations">{event.destinations.map(destination => {
       const receipt = bufferReceiptView(destination);
       const genericHint = destination.errorCode && guidance[destination.errorCode];
       const errorHint = destination.validationReason ? distributionValidationCopy(destination.validationReason, locale, destination.validationField)
@@ -68,9 +68,11 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
       const editable = canApprove && modeMatches && destination.canEditPreview && !destination.armedAt &&
         destination.providerStatus === null;
       const canEdit = editable && Boolean(event.locale && event.canonicalUrl);
-      return <li className="studio-inset" key={key}>
-        <h4>{channelServiceLabels[destination.service]} · {destination.channelName}</h4>
-        <p>{t(isExternalApproval ? "Aguardando aprovação no Buffer" : labels[destination.status])}</p>
+      return <li className="studio-inset studio-distribution-card" key={key}>
+        <div className="studio-distribution-card-heading">
+          <h4>{channelServiceLabels[destination.service]} · {destination.channelName}</h4>
+          <p className="studio-meta">{t(isExternalApproval ? "Aguardando aprovação no Buffer" : labels[destination.status])}</p>
+        </div>
         {isExternalApproval && <p className="studio-meta">{t("Ainda não publicado no canal.")}</p>}
         {receipt.scheduledAt && <p className="studio-meta">{t("Previsto em")} <time dateTime={receipt.scheduledAt}>{formatStudioTime(receipt.scheduledAt, locale)}</time></p>}
         {receipt.sentAt && <p className="studio-meta">{t("Confirmado em")} <time dateTime={receipt.sentAt}>{formatStudioTime(receipt.sentAt, locale)}</time></p>}
@@ -101,13 +103,15 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
         : t("Não há canais de distribuição para esta publicação.") : t("Não há distribuição ativa para este artigo.")}</p>}
     {retryEvent && onRetryPreview && <button type="button" className="studio-button" disabled={approving !== null || Boolean(consulting)}
       onClick={() => onRetryPreview(retryEvent.eventId)}>{approving === retryEvent.eventId ? t("Recolocando na fila…") : t("Tentar gerar prévia novamente")}</button>}
-    {previous.length > 0 && <details open={!published || undefined}>
-      <summary>{t("Distribuição de versões anteriores")}</summary>
-      {hasExternalEffects && <p>{t("Retirar do blog não remove rascunhos, agendamentos ou publicações externas. Confira o Buffer se precisar removê-los.")}</p>}
-      {previous.map(event => <div className="studio-distribution-previous" key={event.eventId}>
-        <h4>{t("Publicação")} {event.publicationVersion} · {formatDistributionCheck(event.publishedAt, locale)}</h4>
-        {rows(event, false)}
-      </div>)}
+    {previous.length > 0 && <details className="studio-distribution-history">
+      <summary>{t("Distribuição de versões anteriores")} <span className="studio-meta">({previous.length})</span></summary>
+      <div className="studio-distribution-history-list">
+        {hasExternalEffects && <p className="studio-meta">{t("Retirar do blog não remove rascunhos, agendamentos ou publicações externas. Confira o Buffer se precisar removê-los.")}</p>}
+        {previous.map(event => <details className="studio-distribution-previous" key={event.eventId}>
+          <summary>{t("Publicação")} {event.publicationVersion} <span className="studio-meta">· {formatDistributionCheck(event.publishedAt, locale)}</span></summary>
+          {rows(event, false)}
+        </details>)}
+      </div>
     </details>}
   </>;
 }
@@ -229,7 +233,9 @@ export function ArticleDistributionPanel({ articleId, published }: {
       consulting={consulting} consultFeedback={consultFeedback} onPreviewSaved={read} />}
     {error && <p className="studio-feedback" role="status">{t("Não foi possível consultar a distribuição.")}</p>}
     {(error || current && current.distribution.events.some(item => item.destinations.length)) &&
-      <button type="button" className="studio-button" onClick={() => void read()}>{t("Recarregar dados do Readline")}</button>}
+      <div className="studio-actions">
+        <button type="button" className="studio-button" onClick={() => void read()}>{t("Recarregar dados do Readline")}</button>
+      </div>}
     {message && <p className="studio-feedback" role="status">{t(message)}</p>}
   </div>;
 }

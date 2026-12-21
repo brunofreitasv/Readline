@@ -238,9 +238,10 @@ export async function startMockAuth({
           return json(response, 200, { mode, snapshot: await editorialDb.distributionSnapshot() });
         }
         if (mode === 'distribution-draft' || mode === 'distribution-live' || mode === 'distribution-rejected'
-          || mode === 'distribution-preview-failed') {
+          || mode === 'distribution-preview-failed' || mode === 'distribution-preview-generated') {
           if (mode === 'distribution-rejected') await editorialDb.rejectDistribution();
           else if (mode === 'distribution-preview-failed') await editorialDb.failDistributionPreview();
+          else if (mode === 'distribution-preview-generated') await editorialDb.generateDistributionPreview(appOrigin);
           else await editorialDb.setBufferMode(mode === 'distribution-live' ? 'live' : 'draft');
           return json(response, 200, { mode, ...(mode === 'distribution-preview-failed'
             ? { snapshot: await editorialDb.distributionSnapshot() } : {}) });

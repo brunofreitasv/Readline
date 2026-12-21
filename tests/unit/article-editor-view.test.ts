@@ -64,7 +64,7 @@ describe('one editable original', () => {
     }));
     expect(html).toContain('Rascunho salvo às 18h44');
     expect(html.match(/>Salvar versão<\/button>/g)).toHaveLength(1);
-    expect(html).toMatch(/<header class="studio-editor-header">.*>Salvar versão<\/button><\/header>/);
+    expect(html).toMatch(/<header class="studio-editor-header">.*>Salvar versão<\/button>.*>Remover artigo<\/button>.*<\/header>/);
     expect(html).not.toContain('Revisão em andamento');
   });
 

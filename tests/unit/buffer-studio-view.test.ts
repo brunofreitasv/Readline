@@ -18,7 +18,7 @@ it('announces the exact effect for each channel before confirming publication', 
   for (const [effect, message] of [
     ['draft', 'Criar rascunho no Buffer, sem postar'],
     ['queue', 'Colocar na fila de publicação automática do Buffer'],
-    ['approve', 'Gerar nova prévia. Enviar só após sua aprovação neste canal'],
+    ['approve', 'Preparar uma prévia editável. Nada é enviado ao Buffer sem sua aprovação.'],
   ] as const) {
     const html = show([{ channelId: 'test-x', name: 'X de teste', effect }]);
     expect(html).toContain('X de teste');
@@ -111,18 +111,18 @@ it('shows a field-specific failure only on the affected destination and gives ba
     { ...failed, service: 'linkedin', channelId: 'second', channelName: 'Trabalho',
       validationReason: 'prohibited_copy', validationField: 'takeaway' },
   ] }]);
-  const [, unaffected, affected] = html.split('<li class="studio-inset">');
+  const [, unaffected, affected] = html.split('<li class="studio-inset studio-distribution-card">');
   expect(unaffected).toContain('A geração não pôde concluir as prévias.');
   expect(unaffected).not.toContain('Remova links');
   expect(affected).toContain('Fechamento. Remova links, menções, hashtags ou formatação deste campo.');
 });
 
 it('offers approval only for the exact current unarmed copy, not external approval or old copies', () => {
-  expect(article([event])).toContain('Aprovar esta prévia');
+  expect(article([event])).toContain('Aprovar envio ao Buffer');
   expect(article([event])).toContain(destination.previewText);
-  expect(article([{ ...event, current: false }])).not.toContain('Aprovar esta prévia');
+  expect(article([{ ...event, current: false }])).not.toContain('Aprovar envio ao Buffer');
   for (const change of [{ providerStatus: 'needs_approval' as const }, { armedAt: now }, { previewHash: null }]) {
-    expect(article([{ ...event, destinations: [{ ...destination, ...change }] }])).not.toContain('Aprovar esta prévia');
+    expect(article([{ ...event, destinations: [{ ...destination, ...change }] }])).not.toContain('Aprovar envio ao Buffer');
   }
 });
 
@@ -138,7 +138,7 @@ it('preserves actual status and refuses arbitrary links; withdrawal does not era
     'Resultado incerto. Confira no Buffer antes de publicar novamente.', 'Retirar do blog não remove', 'https://x.com/example/status/123']) {
     expect(html).toContain(text);
   }
-  expect(html).not.toMatch(/invalid\.example|Tentar entrega novamente|Aprovar esta prévia/);
+  expect(html).not.toMatch(/invalid\.example|Tentar entrega novamente|Aprovar envio ao Buffer/);
 });
 
 it('offers retry only with current authoritative eligibility and matching server mode', () => {
@@ -164,7 +164,7 @@ it('shows English distribution controls but preserves the exact preview text', (
   const articleHtml = renderEnglish(createElement(ArticleDistributionStatus, {
     distribution: { articleId: 'article', events: [event] }, published: true, onApprove: () => {}, approving: null,
   }));
-  expect(articleHtml).toContain('Approve this preview');
+  expect(articleHtml).toContain('Approve sending to Buffer');
   expect(articleHtml).toContain(destination.previewText);
   expect(articleHtml).toContain('Pessoal');
 });
@@ -175,7 +175,7 @@ it('keeps the unclear external outcome warning visible in English', () => {
     distribution: { articleId: 'article', events }, published: true, onApprove: () => {}, approving: null,
   }));
   expect(html).toContain('Uncertain outcome. Check Buffer before publishing again.');
-  expect(html).not.toContain('Approve this preview');
+  expect(html).not.toContain('Approve sending to Buffer');
 });
 
 it('shows only recorded times as expected or confirmed in Brasília', () => {

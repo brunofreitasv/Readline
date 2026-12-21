@@ -75,7 +75,6 @@ const pt = {
   continuePublish: "Ir para publicação",
   backToWriting: "Voltar a escrever",
   details: "Detalhes",
-  moreActions: "Mais ações",
   writingView: "Visualização do texto",
   textView: "Texto",
 };
@@ -155,7 +154,6 @@ const en: typeof pt = {
   continuePublish: "Go to publishing",
   backToWriting: "Back to writing",
   details: "Details",
-  moreActions: "More actions",
   writingView: "Writing view",
   textView: "Text",
 };

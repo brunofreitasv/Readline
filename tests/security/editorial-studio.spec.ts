@@ -381,7 +381,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   };
   type FixtureControlResult = { mode: string; snapshot?: DistributionFixtureSnapshot };
   const setFixture = async (mode: 'distribution-draft' | 'distribution-live' | 'distribution-rejected'
-    | 'distribution-preview-failed' | 'effects-read-failed' | null) => {
+    | 'distribution-preview-failed' | 'distribution-preview-generated' | 'effects-read-failed' | null) => {
     const response = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault', { data: { mode } });
     expect(response.ok()).toBe(true);
     return await response.json() as FixtureControlResult;
@@ -403,6 +403,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'Markdown', exact: true });
   const first = page.getByRole('checkbox', { name: /Selecionar: Primeira frase/ });
+  await expect(first).toBeEnabled();
   await first.focus();
   await page.keyboard.press('Space');
   await expect(first).toBeChecked();
@@ -464,8 +465,8 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await second.getByRole('link', { name: 'Revisar', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Publicar artigo', exact: true })).toBeFocused();
-  await expect(page.getByText('Criar rascunho no Buffer, sem postar')).toBeVisible();
-  const publish = page.getByRole('button', { name: 'Publicar no blog e criar rascunho', exact: true });
+  await expect(page.getByText('Preparar uma prévia editável. Nada é enviado ao Buffer sem sua aprovação.')).toBeVisible();
+  const publish = page.getByRole('button', { name: 'Publicar', exact: true });
   await expect(page.getByText(/Algumas afirmações não têm evidência suficiente/)).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /Publicar apesar/ })).toHaveCount(0);
   await expect(publish).toBeEnabled();
@@ -473,7 +474,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await second.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(second.getByText('Aguarde ou cancele a revisão para publicar', { exact: true })).toBeVisible();
   await expect(second.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ })).toHaveCount(0);
-  await expect(second.getByRole('button', { name: 'Publicar no blog e criar rascunho', exact: true })).toBeDisabled();
+  await expect(second.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
   await second.getByRole('link', { name: 'Revisar', exact: true }).click();
   await second.getByRole('button', { name: 'Cancelar revisão' }).click();
   await expect(second.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
@@ -500,6 +501,22 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   } finally {
     await setFixture(null);
   }
+  // The first release only prepares a preview. Unsaved and saved edits do not send it.
+  await setFixture('distribution-preview-generated');
+  await page.reload();
+  const firstChannel = page.locator('.studio-distribution-card').first();
+  await expect(firstChannel.getByText('Aguardando sua aprovação', { exact: true })).toBeVisible();
+  await expect(firstChannel.getByText(/Gancho do artigo/)).toBeVisible();
+  await firstChannel.getByRole('button', { name: 'Editar prévia' }).click();
+  await firstChannel.getByRole('textbox', { name: 'Abertura' }).fill('Abertura revisada');
+  await expect(firstChannel.getByRole('button', { name: 'Aprovar envio ao Buffer' })).toBeHidden();
+  await firstChannel.getByRole('button', { name: 'Salvar prévia' }).click();
+  await expect(firstChannel.getByText('Prévia salva. Aprove esta versão para enviar ao Buffer.')).toBeVisible();
+  await expect(firstChannel.locator('.studio-plain-preview')).toContainText('Abertura revisada');
+  await expect(firstChannel.getByText('Aguardando sua aprovação', { exact: true })).toBeVisible();
+  await firstChannel.getByRole('button', { name: 'Aprovar envio ao Buffer' }).click();
+  await expect(firstChannel.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
+
   await setFixture('distribution-rejected');
   await page.reload();
   await expect(page.getByText('Falha na distribuição', { exact: true })).toBeVisible();
@@ -520,7 +537,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await editor.fill('Primeira edição atualizada.');
   await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
-  await expect(page.getByText('Gerar nova prévia. Enviar só após sua aprovação neste canal')).toBeVisible();
+  await expect(page.getByText('Preparar uma prévia editável. Nada é enviado ao Buffer sem sua aprovação.')).toBeVisible();
   const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });
   await expect(update).toBeEnabled();
   // The preview was approved against a live original. A concurrent
@@ -537,6 +554,14 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await update.click();
   await expect(page.getByText('Publicado no blog.', { exact: true })).toBeVisible();
   await expect(page.getByText('Na fila', { exact: true })).toBeVisible();
+
+  const distributionHistory = page.locator('.studio-distribution-history');
+  await expect(distributionHistory).toHaveJSProperty('open', false);
+  await distributionHistory.locator(':scope > summary').click();
+  const previousDistribution = distributionHistory.locator('.studio-distribution-previous').first();
+  await expect(previousDistribution).toHaveJSProperty('open', false);
+  await previousDistribution.locator(':scope > summary').click();
+  await expect(previousDistribution.locator('.studio-distribution-card').first()).toBeVisible();
 
   await page.goto('/pt/artigos/fixture-private');
   await expect(page.getByText('Primeira edição atualizada.', { exact: true }).last()).toBeVisible();
@@ -585,7 +610,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   expect(state.destinations).toHaveLength(1);
   expect(state.destinations[0]).toMatchObject({ status: 'awaiting_approval', error_code: null,
     preview_version: 1, approved_at: null, armed_at: null, provider_post_id: null });
-  const approveEditedPreview = currentDestination.getByRole('button', { name: 'Aprovar esta prévia' });
+  const approveEditedPreview = currentDestination.getByRole('button', { name: 'Aprovar envio ao Buffer' });
   await expect(approveEditedPreview).toBeVisible();
   await approveEditedPreview.click();
   await expect(currentDestination.getByText('Pronto para enviar ao Buffer', { exact: true })).toBeVisible();
