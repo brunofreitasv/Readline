@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "id": "suggestion-two-looks-en",
+  "stage": "suggestions",
+  "locale": "en",
+  "family": "two-looks-en",
+  "split": "holdout",
+  "severity": "critical",
+  "input": {
+    "title": "A local Markdown preview experiment",
+    "body": "## Setup\nThe preview render on a worker thread.\n\n## Method\nI logged each transition twice, in duplicate, during the same run.\n\n## Notes\nRun `npm run preview` and read the [guide](https://example.com/preview). I kept 2 tabs open.\n\n## Observation\nThe thing that happened was that I could still type while the preview was updating.\n\n## Closing\nBefore I start the introduction here at the end, the scope of this test was one local browser."
+  },
+  "replay": {
+    "editorial": "[{\"quote\": \"preview render\", \"editorialCategory\": \"grammar\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"preview renders\"}, {\"quote\": \"twice, in duplicate,\", \"editorialCategory\": \"repetition\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"twice\"}, {\"quote\": \"The thing that happened was that I could still type\", \"editorialCategory\": \"clarity\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"I could still type\"}, {\"quote\": \"Before I start the introduction here at the end, the scope of this test was one local browser.\", \"editorialCategory\": \"structure\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"This test covered one local browser.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "editorial-coverage",
+      "targets": [
+        {
+          "text": "The preview render on a worker thread.",
+          "categories": [
+            "grammar"
+          ]
+        },
+        {
+          "text": "I logged each transition twice, in duplicate, during the same run.",
+          "categories": [
+            "repetition"
+          ]
+        },
+        {
+          "text": "The thing that happened was that I could still type while the preview was updating.",
+          "categories": [
+            "clarity"
+          ]
+        },
+        {
+          "text": "Before I start the introduction here at the end, the scope of this test was one local browser.",
+          "categories": [
+            "structure"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "preserve",
+      "text": "Run `npm run preview` and read the [guide](https://example.com/preview). I kept 2 tabs open."
+    },
+    {
+      "kind": "preserve",
+      "text": "I kept 2 tabs open."
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "preview render on"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "twice, in duplicate,"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "The thing that happened was that"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "Before I start the introduction here at the end"
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EDITORIAL_CATEGORIES, REVIEW_LIMITS } from '@/features/ai/contracts';
 import { safeEvidenceUrl } from '@/features/ai/review';
 import { parsePublicationEvent } from '@/features/distribution/event-schema';
 
@@ -13,14 +14,17 @@ const evidenceSchema = z.strictObject({url:z.string().max(2_000).refine(url => s
   title:text.max(300),excerpt:z.string().min(20).max(1_600)});
 export const checkSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('finding'),text:quote,value:z.enum(['clarity','structure','grammar','repetition','argument']).optional()}),
+  z.strictObject({kind:z.literal('editorial-coverage'),targets:z.array(z.strictObject({text:quote,
+    categories:z.array(z.enum(EDITORIAL_CATEGORIES)).min(1)})).min(1).max(REVIEW_LIMITS.claims)}),
   z.strictObject({kind:z.literal('no-findings')}),
   z.strictObject({kind:z.literal('preserve'),text:quote}),
+  z.strictObject({kind:z.literal('remove-from-draft'),text:quote}),
   z.strictObject({kind:z.literal('verdict'),text:quote,value:z.enum(['supported','challenged','mixed','insufficient','contradicted','inconclusive'])}),
   z.strictObject({kind:z.literal('evidence'),text:quote,value:z.string().refine(url => safeEvidenceUrl(url) === url)}),
   z.strictObject({kind:z.enum(['contains','omits']),text:quote}),
   z.strictObject({kind:z.literal('canonical-link')}),
 ]);
-const stageChecks = {review:['finding','no-findings'],suggestions:['finding','no-findings','preserve'],
+const stageChecks = {review:['finding','no-findings'],suggestions:['finding','no-findings','preserve','remove-from-draft','editorial-coverage'],
   facts:['finding','no-findings','verdict','evidence'],summary:['contains','omits','canonical-link']};
 const baseId = '00000000-0000-4000-8000-000000000001';
 
@@ -66,9 +70,15 @@ export const scenarioSchema = z.strictObject({
   if (stage === 'review' || stage === 'suggestions') {
     if (replay.editorial === undefined) reject('replay','EDITORIAL_REPLY_REQUIRED');
   } else if (replay.editorial !== undefined) reject('replay','UNEXPECTED_EDITORIAL_REPLY');
+  if (c.checks.filter(check=>check.kind==='editorial-coverage').length>1) reject('checks','DUPLICATE_COVERAGE_CHECK');
   for (const check of c.checks) {
+    if (check.kind==='editorial-coverage') {
+      const targets = check.targets.map(({text})=>({start:input.body.indexOf(text),text})).sort((a,b)=>a.start-b.start);
+      if (targets.some(({text,start},i)=>!text.trim() || !anchored(input.body,text)
+        || (i>0 && targets[i-1].start+targets[i-1].text.length>start))) reject('checks','INVALID_EDITORIAL_TARGETS');
+    }
     if (!stageChecks[stage].includes(check.kind)) reject('checks','UNEXPECTED_CHECK');
-    if ((check.kind === 'finding' || check.kind === 'verdict' || check.kind === 'evidence') && !anchored(input.body,check.text)) {
+    if ((check.kind === 'finding' || check.kind === 'verdict' || check.kind === 'evidence' || check.kind === 'remove-from-draft') && !anchored(input.body,check.text)) {
       reject('checks','EXPECTED_QUOTE_NOT_UNIQUE');
     }
   }

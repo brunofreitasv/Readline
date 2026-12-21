@@ -57,3 +57,27 @@ Run again with `--grades my-grades`. Grades bind the exact output and rubric; ch
 Reports and optional captures are ignored in `evals/.local` and never overwrite an existing file. Reports contain identifiers, metrics, and reason codes, not article content, prompts, model replies or keys. Captures are opt-in and contain sensitive data: do not share them or force-add them to Git. Run with `npm run --silent eval -- --json` for machine-readable stdout.
 
 Exit codes: **0** fully adjudicated and all pass; **1** quality failure when complete; **2** incomplete, provider error, invalid config, or budget-blocked run. A comparison exits **1** if the candidate has failures and **2** if either side is incomplete.
+
+### Comparing editorial prompts
+
+The editorial stage uses one request. Compare the prior instruction (`baseline`) to
+the two-read instruction (`two-looks`, the default) on the same checkout and with
+the same Gemini model, budget, evidence mode and grading inputs. For example, run
+the labeled suggestion cases three times per variant (set the cap and the
+server-side Gemini settings for your configured model):
+
+```sh
+npm run eval -- --mode live --env-file .env.local --stage suggestions --repeat 3 --max-usd 0.05 --editorial-prompt baseline --report suggestions-baseline
+npm run eval -- --mode live --env-file .env.local --stage suggestions --repeat 3 --max-usd 0.05 --editorial-prompt two-looks --report suggestions-two-looks
+npm run eval -- --baseline suggestions-baseline --candidate suggestions-two-looks
+```
+
+Run the clean controls with `--stage review` under each variant as well. The
+comparison includes cost, token and latency deltas and, on labeled cases, how
+many defects were detected and how many edits did not match a labeled defect.
+Each accepted edit must cover exactly one labeled region with an allowed
+category, each region counts at most once, and unrelated edits fail the case.
+Voice and meaning still need human review; a matching region does not prove
+the replacement is good. Replay uses stored answers and **does not** compare
+real model output. Use `--case suggestion-two-looks-only-one` to demonstrate
+the intentional 1/4 failure without spending tokens.

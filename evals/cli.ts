@@ -1,3 +1,4 @@
+import { editorialPromptVariants } from '@/features/ai/gemini';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,7 +17,7 @@ import { InvalidEdit, runStage } from './stages';
 const help = `Readline editorial evals (no Studio or database)
   npm run eval -- [--mode replay|live] [--case ID] [--stage STAGE] [--family ID] [--split tuning|holdout]
                   [--smoke] [--include-negative] [--repeat 1..20] [--report NAME] [--json]
-                  [--max-usd 0.05] [--env-file PATH] [--live-search] [--grades NAME] [--capture NAME]
+                  [--editorial-prompt baseline|two-looks] [--max-usd 0.05] [--env-file PATH] [--live-search] [--grades NAME] [--capture NAME]
   npm run eval:case -- --stage review|suggestions|facts|summary --id ID [--locale pt|en]
   npm run eval -- --baseline NAME --candidate NAME
   npm run eval -- --adjudicate NAME --grades NAME --report NAME
@@ -26,7 +27,7 @@ Use --smoke for offline objective checks. Full runs may need human grading.`;
 const files = {options:{mode:{type:'string'},case:{type:'string'},stage:{type:'string'},family:{type:'string'},
   split:{type:'string'},repeat:{type:'string'},report:{type:'string'},grades:{type:'string'},capture:{type:'string'},
   baseline:{type:'string'},candidate:{type:'string'},adjudicate:{type:'string'},'env-file':{type:'string'},'max-usd':{type:'string'},'live-search':{type:'boolean'},
-  'include-negative':{type:'boolean'},smoke:{type:'boolean'},json:{type:'boolean'},help:{type:'boolean'}}} as const;
+  'editorial-prompt':{type:'string'},'include-negative':{type:'boolean'},smoke:{type:'boolean'},json:{type:'boolean'},help:{type:'boolean'}}} as const;
 export function parseOptions(args:string[]) {
   const {values:v} = parseArgs({args, ...files});
   for (const field of ['case','family','report','grades','capture','baseline','candidate','adjudicate'] as const) {
@@ -47,7 +48,7 @@ export function parseOptions(args:string[]) {
   if (v['live-search'] && !v.case) throw new Error('LIVE_SEARCH_REQUIRES_EXPLICIT_CASE');
   if (v.smoke && (mode!=='replay' || v['include-negative'])) throw new Error('SMOKE_IS_OFFLINE_POSITIVE_ONLY');
   if (v.capture && v.capture===v.report) throw new Error('CAPTURE_REPORT_MUST_DIFFER');
-  return {...v, mode,stage,split,repeat:Number(repeat)};
+  return {...v, mode,stage,split,repeat:Number(repeat),'editorial-prompt':z.enum(editorialPromptVariants).parse(v['editorial-prompt'] ?? 'two-looks')};
 }
 function localFile(root:string, id:string) {
   return join(root,idSchema.parse(id)+'.json');
@@ -104,12 +105,13 @@ const attemptSchema = z.object({
   id:idSchema,stage:z.enum(stages),split:z.enum(['tuning','holdout']),severity:z.enum(['normal','critical']),index:z.int().positive(),
   status:z.enum(statuses),reasons:z.array(z.string()),latencyMs:z.number().nonnegative(),estimatedUsd:z.number().nonnegative(),
   inputTokens:z.int().nonnegative(),outputTokens:z.int().nonnegative(),searchRequests:z.int().nonnegative(),unknownUsage:z.int().nonnegative(),
+  editorialCoverage:z.object({expected:z.int().positive(),detected:z.int().nonnegative(),unexpected:z.int().nonnegative()}).optional(),
   outputFingerprint:z.string().regex(/^[a-f0-9]{64}$/).optional(),modelVersions:z.array(z.string()).optional(),
   retrieval:z.object({queries:z.int(),sources:z.int(),skipped:z.int(),expectedSourcesFound:z.int(),expectedSourcesMissing:z.int()}).optional(),
 });
 const rateSchema = z.object({inputUsdPerMillion:z.number(),outputUsdPerMillion:z.number(),searchUsdPerRequest:z.number()});
 const reportSchema = z.object({version:z.literal(1),mode:z.enum(['live','replay']),sources:z.enum(['live-tavily','frozen']),
-  repeat:z.int().positive(),asOf:z.iso.datetime(),model:z.string(),rates:rateSchema.nullable(),capUsd:z.number().nullable(),
+  editorialPrompt:z.enum(editorialPromptVariants).optional(),repeat:z.int().positive(),asOf:z.iso.datetime(),model:z.string(),rates:rateSchema.nullable(),capUsd:z.number().nullable(),
   commit:z.string().nullable(),promptAndPipelineFingerprint:z.string(),gradeInputFingerprint:z.string(),graderVersion:z.string(),
   configurationFingerprint:z.string(),fingerprint:z.string(),budgetOverrun:z.boolean(),attempts:z.array(attemptSchema).min(1)});
 const reportMetrics = (attempts:Attempt[])=>({totals:summarize(attempts),
@@ -147,6 +149,10 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
     if (o.baseline && o.candidate) {
       const baseline = reportSchema.parse(jsonRead(localFile(output,o.baseline)));
       const candidate = reportSchema.parse(jsonRead(localFile(output,o.candidate)));
+      if (baseline.editorialPrompt && candidate.editorialPrompt && baseline.editorialPrompt!==candidate.editorialPrompt
+        && (baseline.configurationFingerprint!==candidate.configurationFingerprint
+          || baseline.promptAndPipelineFingerprint!==candidate.promptAndPipelineFingerprint
+          || baseline.gradeInputFingerprint!==candidate.gradeInputFingerprint)) throw new Error('INCOMPARABLE_REPORTS');
       const result = compare(baseline,candidate);
       emit(JSON.stringify(result,null,2));
       return result.incomplete.length || baseline.budgetOverrun || candidate.budgetOverrun
@@ -189,7 +195,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
       const models = new Set<string>();
       const raw:string[] = [];
       const base = {id:c.id,stage:c.stage,split:c.split,severity:c.severity,index};
-      let result:Pick<Attempt,'status'|'reasons'|'outputFingerprint'>;
+      let result:Pick<Attempt,'status'|'reasons'|'outputFingerprint'|'editorialCoverage'>;
       let retrieval;
       let callStarted = false;
       try {
@@ -200,11 +206,11 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
           if (answer.modelVersion && /^[\w./-]{1,100}$/.test(answer.modelVersion)) models.add(answer.modelVersion);
           if (o.capture) raw.push(answer.text ?? '');
           return answer;
-        },config?.model,lookup);
+        },config?.model,lookup,o['editorial-prompt']);
         replay?.verify();
         retrieval = evaluated.retrieval;
         const graded = grade(c,evaluated,grades);
-        result = {status:graded.status,reasons:graded.reasons,outputFingerprint:graded.fingerprint};
+        result = {status:graded.status,reasons:graded.reasons,outputFingerprint:graded.fingerprint,editorialCoverage:graded.editorialCoverage};
         if (o.capture) captures.push({fingerprint:graded.fingerprint,rubric:c.rubric ?? [],output:evaluated,raw});
       } catch (e) {
         if (e instanceof BudgetExceeded) exhausted=true;
@@ -223,7 +229,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
     }
     let commit:string|null = null;
     try { commit=execFileSync('git',['rev-parse','HEAD'],{cwd,stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim(); } catch {}
-    const stageSources = ['src/features/ai/gemini.ts','src/features/ai/review.ts','src/features/distribution/preview.ts','evals/stages.ts'];
+    const stageSources = ['src/features/ai/gemini.ts','src/features/ai/review.ts','src/features/ai/editorial-protection.ts','src/features/ai/editorial-draft.ts','src/features/distribution/preview.ts','evals/stages.ts'];
     const gradingSources = ['evals/schema.ts','evals/grade.ts','evals/report.ts'];
     const digest = (paths:string[])=>hash(paths.map(p=>readFileSync(join(cwd,p),'utf8')));
     const comparable = cases.map(c=>{
@@ -233,7 +239,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
       return fixture;
     });
     const report = {version:1,mode:o.mode,sources:search?'live-tavily':'frozen',repeat:o.repeat,asOf:new Date().toISOString(),
-      model:config?.model ?? 'replay',rates:config?.rates ?? null,capUsd:config?.maxUsd ?? null,commit,
+      editorialPrompt:o['editorial-prompt'],model:config?.model ?? 'replay',rates:config?.rates ?? null,capUsd:config?.maxUsd ?? null,commit,
       promptAndPipelineFingerprint:digest(stageSources),graderVersion,gradeInputFingerprint:hash(grades),
       configurationFingerprint:hash([config?.model,config?.rates,config?.maxUsd,search]),
       budgetOverrun:Boolean(config && budget && budget.snapshot().estimatedUsd>config.maxUsd),
@@ -248,6 +254,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
       const percent=(n:number|null)=>n===null?'n/a':(n*100).toFixed(1)+'%';
       emit(`PASS ${t.pass} | FAIL ${t.fail} | ERROR ${t.error} | PENDING ${t.pending} | NOT RUN ${t.notRun} | pass rate ${percent(t.passRate)} | completion ${percent(t.completion)} | coverage ${percent(t.coverage)}`);
       emit(`Estimated USD ${t.estimatedUsd.toFixed(6)} | USD/pass ${t.costPerPass?.toFixed(6) ?? 'n/a'} | unknown usage ${t.unknownUsage} | ${t.totalLatencyMs}ms`);
+      if (t.editorialCoverage) emit(`Editorial defects: ${t.editorialCoverage.detected}/${t.editorialCoverage.expected} | unexpected edits: ${t.editorialCoverage.unexpected}`);
       if (report.budgetOverrun) emit('BUDGET_OVERRUN: observed estimate exceeded the local cap.');
       if (t.unknownUsage) emit('Usage incomplete: the estimate includes reservations for unknown usage.');
       if (report.unstable.length) emit('Unstable: '+report.unstable.join(', '));

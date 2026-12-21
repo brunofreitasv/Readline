@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import type { Scenario } from './schema';
 
 export const statuses = ['PASS','FAIL','ERROR','PENDING','NOT RUN'] as const;
+export type EditorialCoverage = {expected:number;detected:number;unexpected:number};
 export type Attempt = {
   id:string; stage:Scenario['stage']; split:Scenario['split']; severity:Scenario['severity']; index:number;
   status:typeof statuses[number]; reasons:string[]; latencyMs:number; estimatedUsd:number;
   inputTokens:number; outputTokens:number; searchRequests:number; unknownUsage:number;
+  editorialCoverage?:EditorialCoverage;
   outputFingerprint?:string; modelVersions?:string[]; retrieval?:{queries:number;sources:number;skipped:number;expectedSourcesFound:number;expectedSourcesMissing:number};
 };
 export type ComparableReport = {fingerprint:string; attempts:Attempt[]};
@@ -18,7 +20,10 @@ export function summarize(rows: Attempt[]) {
   const attempted = rows.length-notRun;
   const estimatedUsd = rows.reduce((sum,r)=>sum+r.estimatedUsd,0);
   const totalLatencyMs = rows.reduce((sum,r)=>sum+r.latencyMs,0);
-  return {pass,fail,error,pending,notRun,attempted,selected:rows.length,passRate:pass+fail ? pass/(pass+fail) : null,
+  const checked = rows.flatMap(r=>r.editorialCoverage ? [r.editorialCoverage] : []);
+  const editorialCoverage = checked.length ? checked.reduce((a,b)=>({expected:a.expected+b.expected,
+    detected:a.detected+b.detected,unexpected:a.unexpected+b.unexpected}),{expected:0,detected:0,unexpected:0}) : null;
+  return {editorialCoverage,pass,fail,error,pending,notRun,attempted,selected:rows.length,passRate:pass+fail ? pass/(pass+fail) : null,
     completion:attempted ? (pass+fail)/attempted : null, coverage:rows.length ? (pass+fail)/rows.length : null,
     estimatedUsd,totalLatencyMs,costPerPass:pass ? estimatedUsd/pass : null,
     inputTokens:rows.reduce((sum,r)=>sum+r.inputTokens,0),outputTokens:rows.reduce((sum,r)=>sum+r.outputTokens,0),
@@ -48,5 +53,7 @@ export function compare(baseline:ComparableReport,candidate:ComparableReport) {
   return { newlyPassing:flipped('FAIL','PASS'),newlyFailing:flipped('PASS','FAIL'),criticalRegressions:flipped('PASS','FAIL',true),
     unstable:unstableCases(candidate.attempts), baselineUnstable:unstableCases(baseline.attempts),
     incomplete:[...new Set([...baseline.attempts,...candidate.attempts].filter(r=>!['PASS','FAIL'].includes(r.status)).map(r=>r.id))].sort(),
+    editorialCoverage:{baseline:a.editorialCoverage,candidate:b.editorialCoverage},
+    deltaInputTokens:b.inputTokens-a.inputTokens,deltaOutputTokens:b.outputTokens-a.outputTokens,
     deltaUsd:b.estimatedUsd-a.estimatedUsd,deltaLatencyMs:b.totalLatencyMs-a.totalLatencyMs };
 }

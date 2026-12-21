@@ -1,3 +1,4 @@
+import { protectedEditorialFragments } from './editorial-protection';
 import { REVIEW_LIMITS } from './contracts';
 
 type Suggestion = { id: string; quote: string; suggestion: string };
@@ -63,49 +64,6 @@ export function renderEditorialDraft(body: string, hunks: readonly EditorialDraf
   return result;
 }
 
-function protectedFragments(body: string): string {
-  const codes: string[] = [];
-  let cursor = 0;
-  let opener: { index: number; marker: string } | undefined;
-  // Group inline backtick runs by size without scanning the rest of a long
-  // article again for every unmatched run.
-  const inline = (text: string) => {
-    const candidates = [...text.matchAll(/`+/gu)];
-    const nextByLength = new Map<number, number>();
-    const partners: number[] = [];
-    for (let i = candidates.length - 1; i >= 0; i--) {
-      const length = candidates[i][0].length;
-      partners[i] = nextByLength.get(length) ?? -1;
-      nextByLength.set(length, i);
-    }
-    for (let i = 0; i < candidates.length; i++) {
-      const end = partners[i];
-      if (end < 0) continue;
-      codes.push(text.slice(candidates[i].index, candidates[end].index + candidates[end][0].length));
-      i = end;
-    }
-  };
-  for (const match of body.matchAll(/^ {0,3}(`{3,}|~{3,})([^\r\n]*)/gmu)) {
-    const [line, marker, rest] = match;
-    if (opener) {
-      if (marker[0] === opener.marker[0] && marker.length >= opener.marker.length && !rest.trim()) {
-        cursor = match.index + line.length;
-        codes.push(body.slice(opener.index, cursor));
-        opener = undefined;
-      }
-    } else if (marker[0] === '~' || !rest.includes('`')) {
-      inline(body.slice(cursor, match.index));
-      opener = { index: match.index, marker };
-    }
-  }
-  if (opener) codes.push(body.slice(opener.index));
-  else inline(body.slice(cursor));
-
-  const urls = body.match(/(?:https?:\/\/|www\.)[^\s<>{}\[\]`]+/giu) ?? [];
-  const numbers = body.match(/[+-]?\p{Nd}+(?:[.,:/-]\p{Nd}+)*%?/gu) ?? [];
-  return JSON.stringify([codes, urls, numbers]);
-}
-
 export function planEditorialDraft(body: string, edits: readonly Suggestion[]): EditorialDraftPlan {
   const deferred = new Set<string>();
   const candidates = edits.flatMap(edit => {
@@ -114,7 +72,7 @@ export function planEditorialDraft(body: string, edits: readonly Suggestion[]): 
     return candidate ? [candidate] : [];
   }).sort((a, b) => a.before.length - b.before.length || a.start - b.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 
-  const protectedBefore = protectedFragments(body);
+  const protectedBefore = protectedEditorialFragments(body);
   const accepted: Patch[] = [];
   const seenIds = new Set<string>();
   let possibleGrowth = 0;
@@ -130,8 +88,8 @@ export function planEditorialDraft(body: string, edits: readonly Suggestion[]): 
     const growth = Math.max(0, candidate.after.length - candidate.before.length);
     if (body.length + possibleGrowth + growth > REVIEW_LIMITS.characters
       || accepted.some(other => conflict(other, candidate))
-      || protectedFragments(apply(body, [candidate], new Set())) !== protectedBefore
-      || protectedFragments(apply(body, [...accepted, candidate], new Set())) !== protectedBefore) {
+      || protectedEditorialFragments(apply(body, [candidate], new Set())) !== protectedBefore
+      || protectedEditorialFragments(apply(body, [...accepted, candidate], new Set())) !== protectedBefore) {
       deferred.add(candidate.id);
       continue;
     }

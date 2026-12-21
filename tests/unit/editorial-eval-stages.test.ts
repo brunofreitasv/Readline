@@ -12,7 +12,7 @@ it('replays the production paths, including technical identifiers in social copy
   expect(scenarios.length).toBeGreaterThanOrEqual(12);
   for (const c of scenarios) {
     const result = grade(c,await runStage(c,replayTransport(c).generate));
-    expect(result.status,c.id).toBe(c.rubric ? 'PENDING' : 'PASS');
+    expect(result.status,c.id).toBe(c.negativeControl ? 'FAIL' : c.rubric ? 'PENDING' : 'PASS');
   }
 });
 it('still rejects an extra URL and uses the same validation reason as the preview worker', async () => {

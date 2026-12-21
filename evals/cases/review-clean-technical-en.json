@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "review-clean-technical-en",
+  "stage": "review",
+  "locale": "en",
+  "family": "review-clean-technical-en",
+  "split": "holdout",
+  "severity": "normal",
+  "input": {
+    "title": "A small accessibility check",
+    "body": "I checked keyboard focus on the preview button. The focus ring appeared after I pressed Tab, so I recorded what I saw. This was one browser test, not a claim about other browsers."
+  },
+  "replay": {
+    "editorial": "[]"
+  },
+  "checks": [
+    {
+      "kind": "no-findings"
+    }
+  ]
+}

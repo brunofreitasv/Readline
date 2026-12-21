@@ -1,5 +1,6 @@
-import { GeminiProvider, type GeminiTransport } from '@/features/ai/gemini';
-import { applyEditorialEdits, parseFactualClaims } from '@/features/ai/review';
+import { GeminiProvider, type GeminiTransport, type EditorialPromptVariant } from '@/features/ai/gemini';
+import { parseFactualClaims } from '@/features/ai/review';
+import { planEditorialDraft } from '@/features/ai/editorial-draft';
 import type { Evidence, ReviewV2Finding } from '@/features/ai/contracts';
 import type { Revision } from '@/features/articles/types';
 import { generateDistributionPreview } from '@/features/distribution/preview';
@@ -15,7 +16,7 @@ function withoutId(finding: ReviewV2Finding):StrippedFinding {
   return result as StrippedFinding;
 }
 export class InvalidEdit extends Error { constructor() { super('EDIT_APPLICATION_REJECTED'); } }
-export async function runStage(c:Scenario, transport:GeminiTransport, model = 'replay', lookup?:SourceLookup): Promise<StageResult> {
+export async function runStage(c:Scenario, transport:GeminiTransport, model = 'replay', lookup?:SourceLookup, prompt?:EditorialPromptVariant): Promise<StageResult> {
   const signal = () => AbortSignal.timeout(30_000);
   if (c.stage==='summary') {
     const event = publication(c.locale, {...c.input,canonicalUrl:c.input.canonicalUrl!});
@@ -36,13 +37,15 @@ export async function runStage(c:Scenario, transport:GeminiTransport, model = 'r
   const revision:Revision = {id:'eval-revision',articleId:'eval-article',locale:c.locale,title:c.input.title,slug:c.id,
     body:c.input.body,tags:[],hash:'',sourceRevisionId:null,createdAt:'2026-01-01T00:00:00.000Z'};
   if (c.stage==='review' || c.stage==='suggestions') {
-    const {findings} = await provider.extractEditorial(revision,signal());
-    let editedBody:string|undefined;
-    if (c.stage==='suggestions') {
-      try { editedBody = findings.length ? applyEditorialEdits(revision.body,findings) : revision.body; }
-      catch { throw new InvalidEdit(); }
-    }
-    return {findings:findings.map(withoutId),editedBody,discardedFindings:listedFindings-findings.length};
+    const {findings} = await provider.extractEditorial(revision,signal(),prompt);
+    if (c.stage==='review') return {findings:findings.map(withoutId),discardedFindings:listedFindings-findings.length};
+    try {
+      const plan=planEditorialDraft(revision.body,findings.flatMap(f=>typeof f.suggestion==='string'
+        ? [{id:f.id,quote:f.quote,suggestion:f.suggestion}] : []));
+      const unapplied=new Set(plan.deferredIds);
+      return {findings:findings.filter(f=>!unapplied.has(f.id)).map(withoutId),editedBody:plan.body,
+        discardedFindings:listedFindings-findings.length+unapplied.size};
+    } catch { throw new InvalidEdit(); }
   }
   const claims = c.input.factMode==='assessment'
     ? parseFactualClaims(revision.body,[{quote:c.input.quote,searchTopic:null}],c.locale)
