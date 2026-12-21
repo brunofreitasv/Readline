@@ -311,14 +311,15 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     setStatus('reviewApplied');
   }
 
-  const applyEditorialDraft = useCallback(async (jobId: string, hunk?: string | null) => {
+  const [factualStarted, setFactualStarted] = useState(0);
+  const applyEditorialDraft = useCallback(async (jobId: string, hunk?: string | null, checkpoint = false) => {
     if (!head || saving.current || conflicting.current || dirty.current
-      || (hunk === undefined ? draftToken !== null : !draftToken)) return 'conflict' as const;
+      || (hunk === undefined ? draftToken !== null : !checkpoint && !draftToken)) return 'conflict' as const;
     saving.current = true;
     setApplyingReview(true);
     try {
       const result = await saveEditorialDraftAction(head.id, jobId,
-        hunk !== undefined && draftToken ? { token: draftToken, hunkId: hunk } : undefined);
+        hunk !== undefined ? { token: draftToken, hunkId: hunk, checkpoint } : undefined);
       if (!result.ok) {
         if (result.code !== 'CONFLICT') return 'actionFailed' as const;
         conflicting.current = true;
@@ -331,8 +332,19 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       setDraft(current => ({ ...current, body: result.body }));
       setDraftToken(result.token);
       setSavedAt(result.savedAt);
-      if (result.token) setStatus('draftSaved');
-      setEditorialReview(result.receipt);
+      if (result.checkpoint) {
+        const checkpoint = result.checkpoint;
+        if (checkpoint.id !== head.id) {
+          setHead(checkpoint);
+          setHistory(items => [checkpoint, ...items]);
+        }
+        setEditorialReview(null);
+        setStatus('versionSaved');
+        setFactualStarted(value => value + 1);
+      } else {
+        if (result.token) setStatus('draftSaved');
+        setEditorialReview(result.receipt);
+      }
       return '' as const;
     } catch {
       return 'actionFailed' as const;
@@ -343,7 +355,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }, [head, draftToken, loadCompetingDraft, setApplyingReview]);
 
   const [factQueueFailed, setFactQueueFailed] = useState(false);
-  const [factualStarted, setFactualStarted] = useState(0);
   async function finalizeEditorialReview(options?: { sources: string; recheck: boolean }) {
     setFactQueueFailed(false);
     const id = await save(true);
@@ -357,10 +368,12 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   }
 
   const diffMatchesDraft = useMemo(() => {
-    if (!editorialReview || !head || head.id !== editorialReview.revisionId) return false;
-    try { return draft.body === renderEditorialDraft(head.body, editorialReview.hunks, editorialReview.revertedIds); }
+    if (!editorialReview || !head) return false;
+    const source = editorialReview.revisionId === head.id ? head : history.find(item => item.id === editorialReview.revisionId);
+    if (!source) return false;
+    try { return draft.body === renderEditorialDraft(source.body, editorialReview.hunks, editorialReview.revertedIds); }
     catch { return false; }
-  }, [draft.body, editorialReview, head]);
+  }, [draft.body, editorialReview, head, history]);
 
   async function deleteDraft() {
     if (busy || applyingReview || needsReconciliation || dirty.current || !window.confirm(labels.confirmRemove)) return;

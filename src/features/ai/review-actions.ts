@@ -11,6 +11,7 @@ import { reviewOptions } from './review-source-hints';
 import { cacheReviewCoverage } from './review-coverage';
 import type { AppliedReviewEdit, PriorFinding } from './review-continuity';
 import { applyEditorialEdits } from './review';
+import { editorialDraftReceipt } from './editorial-draft-receipt';
 import { resolveReviewAttempts, type PhaseRef, type ReviewPhase } from './review-attempts';
 
 export type ReviewFinding = Finding & {
@@ -20,6 +21,24 @@ export type ReviewFinding = Finding & {
   outcome: FactualOutcome | 'suggestion' | null;
   jobId: string | null;
 };
+
+const priorReviewResult = z.object({ revisionId: z.uuid(), jobId: z.uuid() });
+const previousResults = z.object({
+  editorial: priorReviewResult.nullable(), factual: priorReviewResult.nullable(), editorialDiff: editorialDraftReceipt.nullable(),
+});
+
+export async function loadPreviousPhaseAction(revisionId: string, phase: ReviewPhase) {
+  await requireOwner();
+  if (!z.uuid().safeParse(revisionId).success || (phase !== 'editorial' && phase !== 'factual')) throw new Error('INVALID_REVIEW_PHASE');
+  const client = await createClient();
+  const prior = previousResults.parse((await client.rpc('owner_previous_review_results', { p_revision_id: revisionId })).data)[phase];
+  if (!prior) return [];
+  const { data, error } = await client.from('review_findings')
+    .select('id,quote,category,status,explanation,suggestion,evidence,decision,phase,editorialCategory:editorial_category,outcome,jobId:job_id')
+    .eq('revision_id', prior.revisionId).eq('job_id', prior.jobId).eq('phase', phase).order('created_at').limit(80);
+  if (error) throw new Error('REVIEW_READ_FAILED');
+  return (data ?? []) as ReviewFinding[];
+}
 
 export async function loadReviewAction(revisionId: string) {
   const owner = await requireOwner();
@@ -35,13 +54,14 @@ export async function loadReviewAction(revisionId: string) {
   if (sources.length > 1) history.or('job_id.is.null,job_id.not.in.(' + sources.join(',') + ')');
   else if (sources.length === 1) history.or('job_id.is.null,job_id.neq.' + sources[0]);
   // Separate the current sources from the capped history query.
-  const [current, previous, continuity, provenance, editorialDraftJob] = await Promise.all([
+  const [current, previous, continuity, provenance, editorialDraftJob, previousPhaseResults] = await Promise.all([
     Promise.all(sources.map(id => selectFindings().eq('job_id', id).order('created_at').order('id'))),
     history.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(80),
     cacheReviewCoverage(client, revisionId).then(() => client.rpc('owner_review_continuity', { p_revision_id: revisionId })),
     client.rpc('owner_applied_review_edits', { p_revision_id: revisionId }),
     job?.reviewScope === 'factual' || job?.reviewScope === 'claim'
       ? latestEditorialJob(owner, revisionId) : Promise.resolve(job),
+    client.rpc('owner_previous_review_results', { p_revision_id: revisionId }),
   ]);
   if (current.some(result => result.error) || previous.error || continuity.error || provenance.error || !Array.isArray(continuity.data)) {
     throw new Error('REVIEW_READ_FAILED');
@@ -59,6 +79,7 @@ export async function loadReviewAction(revisionId: string) {
   };
   return {
     ...attempts,
+    priorResults: previousResults.safeParse(previousPhaseResults.data).data ?? null,
     enabled,
     searchEnabled,
     continuity: continuity.data as PriorFinding[],
@@ -182,7 +203,7 @@ export async function recheckClaimAction(revisionId: string, findingId: string):
   return data;
 }
 
-export async function requestScopedReviewAction(revisionId: string, phase: ReviewPhase, input?: unknown) {
+export async function requestScopedReviewAction(revisionId: string, phase: ReviewPhase, input?: unknown, factualAfterEditorial = false) {
   await requireOwner();
   if (!z.uuid().safeParse(revisionId).success || (phase !== 'editorial' && phase !== 'factual')) {
     return { ok: false as const, code: 'INVALID_REVIEW_PHASE' };
@@ -193,13 +214,13 @@ export async function requestScopedReviewAction(revisionId: string, phase: Revie
   try { options = reviewOptions(input); }
   catch { return { ok: false as const, code: 'INVALID_REVIEW_OPTIONS' }; }
   const hasOptions = options.sources.length > 0 || options.recheck;
-  if (phase === 'editorial' && hasOptions) return { ok: false as const, code: 'INVALID_REVIEW_OPTIONS' };
-  if (phase === 'factual' && !readReviewSearchKey(config)) return { ok: false as const, code: 'REVIEW_SEARCH_DISABLED' };
+  if ((phase === 'editorial' && hasOptions && !factualAfterEditorial) || (phase === 'factual' && factualAfterEditorial)) return { ok: false as const, code: 'INVALID_REVIEW_OPTIONS' };
+  if ((phase === 'factual' || factualAfterEditorial) && !readReviewSearchKey(config)) return { ok: false as const, code: 'REVIEW_SEARCH_DISABLED' };
 
   try {
     const client = await createClient();
     const { data, error } = await client.rpc('enqueue_scoped_review', {
-      p_revision_id: revisionId, p_phase: phase, p_payload: hasOptions ? { reviewOptions: options } : {},
+      p_revision_id: revisionId, p_phase: phase, p_payload: factualAfterEditorial ? { factualAfterEditorial: options } : hasOptions ? { reviewOptions: options } : {},
     });
     if (error || !z.uuid().safeParse(data).success) {
       const reason = error?.message;

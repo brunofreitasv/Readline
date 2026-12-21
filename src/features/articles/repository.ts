@@ -116,6 +116,6 @@ export async function getArticleDraftSnapshot(owner: Owner, articleId: string, l
     : current ?? { articleId, locale, title: '', slug: '', body: '', tags: [], sourceRevisionId: null };
   const receipt = editorialDraftReceipt.safeParse(working?.editorial_review);
   return { initial, current, workingToken: working?.token ?? null, savedAt: working?.saved_at ?? null,
-    editorialReview: receipt.success && receipt.data.revisionId === current?.id ? receipt.data : null,
+    editorialReview: receipt.success && working?.base_revision_id === current?.id ? receipt.data : null,
     recoveredConflict: !!working && working.base_revision_id !== (current?.id ?? null) };
 }

@@ -9,7 +9,7 @@ import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel, ConfirmedPublicationStatus, type ConfirmedPublication } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
 import type { PublicationPreview } from '@/features/publishing/service';
-import { applyReviewSuggestionsAction, cancelReviewAction, loadReviewAction, requestScopedReviewAction, retryPhaseAction, recheckClaimAction } from './review-actions';
+import { applyReviewSuggestionsAction, cancelReviewAction, loadPreviousPhaseAction, loadReviewAction, requestScopedReviewAction, recheckClaimAction } from './review-actions';
 import { applyEditorialEdits, reviewEditPreview } from './review';
 import { claimRechecks, withoutSupersededFindings } from './review-continuity';
 import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
@@ -30,12 +30,34 @@ type Props = {
   canRevertEditorial?: boolean;
   editorMutationBusy?: boolean;
   factualStarted?: number;
-  onEditorialDraft?: (jobId: string, hunk?: string | null) => Promise<'' | 'conflict' | 'actionFailed'>;
+  onEditorialDraft?: (jobId: string, hunk?: string | null, checkpoint?: boolean) => Promise<'' | 'conflict' | 'actionFailed'>;
   onFinalizeEditorial?: (options?: { sources: string; recheck: boolean }) => Promise<boolean>;
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
 type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
+
+function PreviousPhase({ revision, phase, title }: { revision: Revision; phase: ReviewPhase; title: string }) {
+  const labels = copy[useInterfaceLocale()];
+  const [findings, setFindings] = useState<Finding[] | 'error' | null>(null);
+  return <details className="studio-inset studio-history-details" onToggle={event => {
+    if (event.currentTarget.open && (findings === null || findings === 'error')) {
+      void loadPreviousPhaseAction(revision.id, phase).then(setFindings, () => setFindings('error'));
+    }
+  }}>
+    <summary>{title}</summary>
+    <p>{labels.priorNotice}</p>
+    {findings === null ? <p role="status">{labels.loadingRevisionEvidence}</p>
+      : findings === 'error' ? <p role="status">{labels.revisionEvidenceFailed}</p>
+      : findings.length === 0 ? <p>{labels.noPhaseFindings}</p>
+      : <ul className="studio-findings">{findings.map(finding => <li key={finding.id}>
+        <blockquote lang={revision.locale}>{finding.quote}</blockquote>
+        <p lang={revision.locale}>{finding.explanation}</p>
+        {finding.suggestion && <p lang={revision.locale}>{finding.suggestion}</p>}
+        <EvidenceList finding={finding} />
+      </li>)}</ul>}
+  </details>;
+}
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false, focusAppliedResult = false, editorialDraft = null, canRevertEditorial = false, editorMutationBusy = false, factualStarted = 0,
   onEditorialDraft, onFinalizeEditorial }: Props) {
@@ -46,7 +68,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const [confirmed, setConfirmed] = useState<ConfirmedPublication | null>(null);
   const state = typeof snapshot === 'object' ? snapshot.state : null;
   const publication = typeof snapshot === 'object' ? snapshot.publication : null;
-  const [message, setMessage] = useState<Exclude<keyof typeof labels, 'reviewedVersion'> | ''>('');
+  const [message, setMessage] = useState<Exclude<keyof typeof labels, 'reviewedVersion' | 'previousEditorial' | 'previousFactual'> | ''>('');
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDiff, setShowDiff] = useState(false);
@@ -54,11 +76,16 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const sourceHelpId = sourceFieldId + '-help';
   const [sourceHints, setSourceHints] = useState('');
   const [recheck, setRecheck] = useState(false);
+  const [wantEditorial, setWantEditorial] = useState(true);
+  const [wantFactual, setWantFactual] = useState(true);
   const request = useRef(0);
   const previousKey = useRef<string | null>(null);
   const activeJobId = state?.active ? state.job?.id : null;
   const active = Boolean(state?.active);
   const draftJob = state?.editorialDraftJob;
+  const checkpointDiff = state?.priorResults?.editorialDiff;
+  const shownEditorialDiff = editorialDraft ?? checkpointDiff;
+  const canUndoShownDiff = Boolean(!active && (editorialDraft ? canRevertEditorial : checkpointDiff && !dirty && !conflict));
   const attemptedDraft = useRef<string | null>(null);
   const awaitingEditorialDraft = Boolean(draftJob?.ready && !editorialDraft && !dirty && onEditorialDraft);
   const waitingForEditorialDraft = awaitingEditorialDraft && !conflict && !message;
@@ -197,20 +224,10 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   }
 
   const factualPhaseStatus = phaseStatus('factual');
-
-  function retryButton(phase: ReviewPhase) {
-    const ref = state?.phases[phase];
-    if (!ref || !ref.generation || !state.enabled || (phase === 'factual' && !state.searchEnabled)
-      || ref.status === 'not_started' || ref.status === 'queued' || ref.status === 'running') return null;
-    return <button type="button" className="studio-button" disabled={busy || editorBusy || active || refreshing || dirty || conflict}
-      onClick={() => void perform(async () => {
-        if (phase === 'editorial') {
-          const result = await requestScopedReviewAction(revision.id, 'editorial');
-          if (!result.ok) throw new Error(result.code);
-        } else await retryPhaseAction(revision.id, phase, ref.generation);
-      })}>
-      {phase === 'editorial' ? labels.retryEditorial : labels.retryFactual}
-    </button>;
+  function previousTitle(phase: ReviewPhase, revisionId: string) {
+    const version = revisionNumber?.(revisionId);
+    if (phase === 'editorial') return version ? labels.previousEditorial(version) : labels.previousEditorialFallback;
+    return version ? labels.previousFactual(version) : labels.previousFactualFallback;
   }
 
   async function copyCorrection(text: string) {
@@ -246,24 +263,28 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   }
 
   async function updateEditorial(hunkId: string | null) {
-    if (!editorialDraft || !onEditorialDraft || busy || !canRevertEditorial) return;
+    if (!shownEditorialDiff || !onEditorialDraft || busy || !canUndoShownDiff) return;
     setBusy(true);
-    try { setMessage(await onEditorialDraft(editorialDraft.jobId, hunkId)); }
+    try { setMessage(await onEditorialDraft(shownEditorialDiff.jobId, hunkId, shownEditorialDiff.revisionId !== revision.id)); }
     finally { setBusy(false); }
   }
 
-  async function checkFacts() {
-    if (editorialDraft?.hunks.length && dirty && onFinalizeEditorial) {
+  async function requestReview() {
+    const factualSelected = Boolean(state?.searchEnabled && wantFactual);
+    if (!wantEditorial && !factualSelected) return;
+    if (!wantEditorial && factualSelected && editorialDraft?.hunks.length && dirty && onFinalizeEditorial) {
       setBusy(true);
       try { if (!(await onFinalizeEditorial(state?.searchEnabled ? { sources: sourceHints, recheck } : undefined))) setMessage('actionFailed'); }
       finally { setBusy(false); }
       return;
     }
     await perform(async () => {
-      const result = await requestScopedReviewAction(revision.id, 'factual', { sources: sourceHints, recheck });
+      const options = factualSelected ? { sources: sourceHints, recheck } : undefined;
+      const result = await requestScopedReviewAction(revision.id, wantEditorial ? 'editorial' : 'factual', options, wantEditorial && factualSelected);
       if (!result.ok) throw new Error(result.code);
-      setSourceHints('');
-      setRecheck(false);
+      setSelected(new Set());
+      setShowDiff(false);
+      if (factualSelected) { setSourceHints(''); setRecheck(false); }
     });
   }
 
@@ -302,14 +323,28 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           </>}
         </li>)}</ol>
       </div>}
+      <fieldset className="studio-inset studio-stack">
+        <legend>{labels.reviewSelection}</legend>
+        <label className="studio-check">
+          <input type="checkbox" checked={wantEditorial} disabled={busy || active || refreshing}
+            onChange={event => setWantEditorial(event.target.checked)} />
+          <span>{labels.editorialReview}</span>
+        </label>
+        <label className="studio-check">
+          <input type="checkbox" checked={Boolean(state?.searchEnabled && wantFactual)} disabled={!state?.searchEnabled || busy || active || refreshing}
+            onChange={event => setWantFactual(event.target.checked)} />
+          <span>{labels.factCheck}</span>
+        </label>
+      </fieldset>
       <div className="studio-actions">
-        <button className="studio-button" type="button" disabled={draftGate !== 'ready' || refreshing || !state?.enabled}
-          onClick={() => void perform(async () => {
-            const result = await requestScopedReviewAction(revision.id, 'editorial');
-            if (!result.ok) throw new Error(result.code);
-            setSelected(new Set());
-            setShowDiff(false);
-          })}>{labels.request}</button>
+        <button className="studio-button studio-button--primary" type="button"
+          disabled={
+            (!wantEditorial && !(state?.searchEnabled && wantFactual))
+            || (draftGate !== 'ready' && !(dirty && !wantEditorial && state?.searchEnabled && wantFactual
+              && editorialDraft?.hunks.length && canRevertEditorial && !conflict && !busy && !active && !editorMutationBusy))
+            || refreshing || !state?.enabled
+          }
+          onClick={() => void requestReview()}>{labels.request}</button>
         {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
           onClick={() => void perform(() => cancelReviewAction(activeJobId))}>{labels.cancel}</button>}
       </div>
@@ -329,33 +364,36 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
       <div className="studio-stack studio-panel-divider">
         <h3>{labels.editorialReview}</h3>
-        <p className="studio-meta" role="status">{state ? labels[phaseStatus('editorial')] : labels.reviewUnavailable}
+        <p className="studio-meta" role="status">{state && phaseStatus('editorial') === 'not_started' && state.priorResults?.editorial
+          ? labels.editorialFromPrevious : state ? labels[phaseStatus('editorial')] : labels.reviewUnavailable}
           {state?.editorialStatus === 'completed' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
-        {retryButton('editorial')}
+        {state?.priorResults?.editorial && state.editorialStatus !== 'completed' && <PreviousPhase
+          key={state.priorResults.editorial.jobId} revision={revision} phase="editorial"
+          title={previousTitle('editorial', state.priorResults.editorial.revisionId)} />}
         {waitingForEditorialDraft && <p role="status">{labels.applyingDraft}</p>}
         {draftJob?.ready && !editorialDraft && message === 'actionFailed' && onEditorialDraft
           && <button type="button" className="studio-button" disabled={editorBusy || busy || active || dirty || conflict}
             onClick={() => void onEditorialDraft(draftJob.id).then(setMessage)}>{labels.retryDraft}</button>}
-        {editorialDraft && <section className="studio-inset studio-stack" aria-labelledby="editorial-draft-changes">
+        {shownEditorialDiff && <section className="studio-inset studio-stack" aria-labelledby="editorial-draft-changes">
           <h4 id="editorial-draft-changes">{labels.draftChanges}</h4>
-          <p>{editorialDraft.hunks.length ? labels.draftChangesHelp : labels.draftSavedNoChanges}</p>
-          {editorialDraft.deferredCount > 0 && <p role="status">{labels.deferEditorial}</p>}
-          {editorialDraft.hunks.length > 0 && <>
-            {!canRevertEditorial && !editorBusy && <p>{labels.editedAfterReview}</p>}
+          <p>{shownEditorialDiff.hunks.length ? labels.draftChangesHelp : labels.draftSavedNoChanges}</p>
+          {shownEditorialDiff.deferredCount > 0 && <p role="status">{labels.deferEditorial}</p>}
+          {shownEditorialDiff.hunks.length > 0 && <>
+            {!canUndoShownDiff && !active && !editorBusy && <p>{labels.editedAfterReview}</p>}
             <ol className="studio-findings">
-              {editorialDraft.hunks.map(hunk => {
-                const reverted = editorialDraft.revertedIds.includes(hunk.id);
+              {shownEditorialDiff.hunks.map(hunk => {
+                const reverted = shownEditorialDiff.revertedIds.includes(hunk.id);
                 return <li key={hunk.id}>
                   {reverted && <p role="status">{labels.reverted}</p>}
                   <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{hunk.before}</del></pre>
                   <p>{labels.after}</p><pre className="studio-plain-preview">{hunk.after ? <ins lang={revision.locale}>{hunk.after}</ins> : labels.removed}</pre>
-                  <button type="button" className="studio-button" disabled={!canRevertEditorial || busy || active || conflict}
+                  <button type="button" className="studio-button" disabled={!canUndoShownDiff || busy || active || conflict}
                     onClick={() => void updateEditorial(hunk.id)}>{reverted ? labels.restoreHunk : labels.revertHunk}</button>
                 </li>;
               })}
             </ol>
-            <button type="button" className="studio-button" disabled={!canRevertEditorial || busy || active || conflict
-              || editorialDraft.revertedIds.length === editorialDraft.hunks.length}
+            <button type="button" className="studio-button" disabled={!canUndoShownDiff || busy || active || conflict
+              || shownEditorialDiff.revertedIds.length === shownEditorialDiff.hunks.length}
               onClick={() => void updateEditorial(null)}>{labels.revertAll}</button>
           </>}
         </section>}
@@ -399,20 +437,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           </label>
         </div>
       </details>}
-        {editorialDraft?.hunks.length && dirty ? <button type="button" className="studio-button studio-button--primary"
-          disabled={busy || active || editorMutationBusy || refreshing || conflict || !canRevertEditorial} onClick={() => void checkFacts()}>
-          {state?.searchEnabled ? labels.finalizeAndCheck : labels.finalizeEditorial}
-        </button> : state?.searchEnabled && <button type="button" className="studio-button"
-          disabled={draftGate !== 'ready' || refreshing} onClick={() => void checkFacts()}>{labels.checkFacts}</button>}
+        {editorialDraft?.hunks.length && dirty && onFinalizeEditorial ? <button type="button" className="studio-button"
+          disabled={busy || active || editorMutationBusy || refreshing || conflict || !canRevertEditorial}
+          onClick={() => void onFinalizeEditorial()}>{labels.finalizeEditorial}</button> : null}
         {(!checks.length || (state?.phases.factual && factualPhaseStatus !== 'not_started')) && <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
+          : factualPhaseStatus === 'not_started' && state.priorResults?.factual ? labels.factualFromPrevious
           : state.factualStatus !== 'completed' ? labels[factualPhaseStatus]
           : !factual.length && !prior.length && !scoped.length ? labels.noClaims
           : labels.limitedCoverage}</p>}
+        {dirty && state?.factualStatus === 'completed' && <p className="studio-meta">{labels.factsAboutCheckpoint}</p>}
         {checks.map(check => <p key={check.id} className="studio-meta" role="status">
           {labels.claimOnly} · {labels[check.recheckStatus]}{check.suggestion && <> · <span lang={revision.locale}>{check.suggestion}</span></>}
         </p>)}
         {state?.observedSearch && <p className="studio-meta">{labels.searchObserved}</p>}
-        {retryButton('factual')}
+        {state?.priorResults?.factual && state.factualStatus !== 'completed' && <PreviousPhase
+          key={state.priorResults.factual.jobId} revision={revision} phase="factual"
+          title={previousTitle('factual', state.priorResults.factual.revisionId)} />}
         {needsAttention.some(finding => finding.outcome === 'insufficient') && <p className="studio-meta">{labels.optionalFactNotice}</p>}
         {needsAttention.length > 0 && <ol className="studio-findings">{needsAttention.map(finding => <li key={finding.id}>
           <p>{finding.outcome ? labels[finding.outcome] : labels.inconclusive}</p>

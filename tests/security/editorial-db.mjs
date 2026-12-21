@@ -84,6 +84,13 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
           values($1,$2,'Primeira frase.','Frase inicial.','inconclusive','opinion','editorial','clarity','suggestion','Clarificar.','[]'),
           ($1,$2,'Segunda frase.','Última frase.','inconclusive','opinion','editorial','repetition','suggestion','Evitar a repetição.','[]')`, [id, revisionId]);
       },
+      async completeFactual(articleId) {
+        const result = await db.query(`update public.jobs j set status='succeeded',
+          checkpoint='{"version":2,"nextPhase":"done","factualStatus":"completed","editorialStatus":"not_started","calls":[]}'
+          from public.article_heads h where h.article_id=$1 and h.revision_id=j.revision_id
+          and j.review_scope='factual' and j.status='queued' returning j.id`, [articleId]);
+        if (result.rows.length !== 1) throw new Error('Expected a queued factual review');
+      },
       async getFactualJob(articleId) {
         const { rows } = await db.query(`select r.body,j.payload from public.jobs j join public.article_revisions r on r.id=j.revision_id
           where r.article_id=$1 and j.review_scope='factual' order by j.review_generation desc limit 1`, [articleId]);
@@ -222,14 +229,20 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     if (path === '/rest/v1/review_findings' && eq('revision_id')) return db.query(role, `select *,editorial_category as "editorialCategory",job_id as "jobId"
       from public.review_findings where revision_id=$1 and ($2::uuid is null or job_id=$2)
       and ($3::uuid[] is null or id=any($3)) and ($4::uuid[] is null or job_id is null or job_id<>all($4))
+      and ($6::text is null or phase=$6)
       order by created_at ${params.get('order')?.startsWith('created_at.desc') ? 'desc' : 'asc'},id limit $5`,
       [eq('revision_id'),eq('job_id'),params.get('id')?.slice(4,-1).split(',') ?? null,
-        /job_id\.(?:neq\.|not\.in\()([0-9a-f,-]+)\b/.exec(params.get('or') ?? '')?.[1]?.split(',') ?? null, params.get('limit') ?? null]);
+        /job_id\.(?:neq\.|not\.in\()([0-9a-f,-]+)\b/.exec(params.get('or') ?? '')?.[1]?.split(',') ?? null, params.get('limit') ?? null, eq('phase')]);
   }
   if (method !== 'POST') return undefined;
   const contracts = {
     enqueue_job: ['select public.enqueue_job($1,$2,$3) as value', ['kind','revision_id','payload']],
     enqueue_scoped_review: ['select public.enqueue_scoped_review($1,$2,$3) as value',['revision_id','phase','payload']],
+    owner_previous_review_results: ['select public.owner_previous_review_results($1) as value',['revision_id']],
+    save_checkpoint_editorial_undo: ['select public.save_checkpoint_editorial_undo($1,$2,$3,$4,$5) as value',
+      ['revision_id','job_id','expected_token','body','review']],
+    finish_editorial_with_facts: ['select public.finish_editorial_with_facts($1,$2,$3,$4,$5) as value',
+      ['revision_id','job_id','body','hash','review']],
     save_editorial_working_draft: ['select public.save_editorial_working_draft($1,$2,$3,$4,$5) as value',
       ['revision_id','job_id','expected_token','body','review']],
     cancel_job: ['select public.cancel_job($1) as value',['job_id']],

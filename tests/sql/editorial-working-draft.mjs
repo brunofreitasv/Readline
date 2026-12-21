@@ -91,7 +91,64 @@ try {
   assert.equal(await working(), undefined);
   await assert.rejects(saveReview(null, 'Original.', empty), { message: 'STALE' });
 
-  console.log('Private editorial draft, granular undo, ownership, and stale-write checks passed');
+  const queueCombined = () => rpc('authenticated',
+    'select public.enqueue_scoped_review($1, $2, $3) as result',
+    [revision, 'editorial', JSON.stringify({ factualAfterEditorial: { sources: ['Git history'], recheck: false } })]);
+  const combinedJob = await queueCombined();
+  assert.equal(await queueCombined(), combinedJob);
+  await db.query(`update public.jobs set status='succeeded',
+    checkpoint='{"version":2,"editorialStatus":"completed"}' where id=$1`, [combinedJob]);
+  const combinedReceipt = { ...plan, jobId: combinedJob };
+  const finalize = (userId = owner) => rpc('authenticated',
+    "select public.finish_editorial_with_facts($1,$2,$3,repeat('c',64),$4) as result",
+    [revision, combinedJob, 'Revisado.', JSON.stringify(combinedReceipt)], userId);
+  await assert.rejects(finalize(other), { message: 'NOT_FOUND' });
+  const intervening = await write(null, 'Mudança em outra aba.');
+  await assert.rejects(finalize(), { message: 'CONFLICT' });
+  assert.equal((await working()).body, 'Mudança em outra aba.');
+  await write(intervening.token, 'Original.');
+  const combined = await finalize();
+  assert.notEqual(combined.revisionId, revision);
+  assert.deepEqual(await finalize(), combined);
+  const factualJobs = await db.query(`select r.body,j.payload from public.jobs j
+    join public.article_revisions r on r.id=j.revision_id where r.article_id=$1 and j.review_scope='factual'`, [article]);
+  assert.deepEqual(factualJobs.rows, [
+    { body: 'Revisado.', payload: { reviewOptions: { sources: ['Git history'], recheck: false } } },
+  ]);
+  const historical = await rpc('authenticated',
+    'select public.owner_previous_review_results($1) as result', [combined.revisionId]);
+  assert.deepEqual(historical.editorial, { revisionId: revision, jobId: combinedJob });
+  assert.equal(historical.factual, null);
+  assert.deepEqual(historical.editorialDiff, combinedReceipt);
+  const undoCheckpoint = (expected, body, receipt, userId = owner) => rpc('authenticated',
+    'select public.save_checkpoint_editorial_undo($1,$2,$3,$4,$5) as result',
+    [combined.revisionId, combinedJob, expected, body, JSON.stringify(receipt)], userId);
+  const reversed = { ...combinedReceipt, revertedIds: [hunk] };
+  await assert.rejects(undoCheckpoint(null, 'Original.', reversed, other), { message: 'NOT_FOUND' });
+  const draftUndo = await undoCheckpoint(null, 'Original.', reversed);
+  assert.equal((await working()).body, 'Original.');
+  assert.deepEqual((await working()).editorial_review, reversed);
+  assert.notEqual(draftUndo.token, null);
+  await assert.rejects(undoCheckpoint(null, 'Revisado.', combinedReceipt), { message: 'CONFLICT' });
+  const draftRestore = await undoCheckpoint(draftUndo.token, 'Revisado.', combinedReceipt);
+  assert.notEqual(draftRestore.token, draftUndo.token);
+  assert.equal((await working()).body, 'Revisado.');
+  assert.equal((await db.query('select body from public.article_revisions where id=$1', [combined.revisionId])).rows[0].body, 'Revisado.');
+  await db.query(`update public.jobs set status='succeeded',
+    checkpoint='{"version":2,"factualStatus":"completed","editorialStatus":"not_started"}' where id=$1`, [combined.factualJobId]);
+  const nextVersion = await rpc('authenticated',
+    "select public.save_working_article($1,'pt','Fixture','fixture','Nova versão.','{}',repeat('d',64),$2,$3,true) as result",
+    [article, combined.revisionId, draftRestore.token]);
+  await rpc('authenticated', 'select public.enqueue_scoped_review($1,$2,$3) as result', [nextVersion.revisionId, 'editorial', '{}']);
+  const priorAfterNewEditorial = await rpc('authenticated',
+    'select public.owner_previous_review_results($1) as result', [nextVersion.revisionId]);
+  assert.deepEqual(priorAfterNewEditorial.factual, { revisionId: combined.revisionId, jobId: combined.factualJobId });
+  await assert.rejects(finalize(), { message: 'STALE' });
+
+
+  assert.equal((await db.query('select count(*)::int from public.publications where article_id=$1', [article])).rows[0].count, 0);
+
+  console.log('Private editorial draft, granular undo, ownership, stale writes, and combined review checks passed');
 } finally {
   await db.close();
 }

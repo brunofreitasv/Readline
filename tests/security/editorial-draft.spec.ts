@@ -14,6 +14,12 @@ test('an editorial review saves a private draft and lets the author undo individ
   await expect(page).toHaveURL(/articles\/[0-9a-f-]{36}/);
   const articleId = new URL(page.url()).pathname.split('/').at(-1);
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  if (process.env.READLINE_TEST_SOURCE_FORM === '1') {
+    const facts = page.getByRole('checkbox', { name: 'Checagem factual', exact: true });
+    await expect(facts).toBeChecked();
+    await facts.uncheck();
+    await expect(facts).not.toBeChecked();
+  }
   await page.getByRole('button', { name: 'Revisar com IA', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
   const finish = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault',
@@ -52,7 +58,9 @@ test('an editorial review saves a private draft and lets the author undo individ
   if (process.env.READLINE_TEST_SOURCE_FORM === '1') {
     await page.getByText('Opções de checagem factual', { exact: true }).click();
     await page.getByRole('textbox', { name: 'Fontes para uma nova revisão' }).fill('Git public history');
-    await page.getByRole('button', { name: 'Salvar versão e checar fatos', exact: true }).click();
+    await page.getByRole('checkbox', { name: 'Revisão editorial', exact: true }).uncheck();
+    await page.getByRole('checkbox', { name: 'Checagem factual', exact: true }).check();
+    await page.getByRole('button', { name: 'Revisar com IA', exact: true }).click();
     await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
     const job = await request.post('http://127.0.0.1:54389/rest/v1/editorial_fixture_fault',
       { data: { mode: 'factual-job', articleId } });
@@ -69,4 +77,44 @@ test('an editorial review saves a private draft and lets the author undo individ
   await page.getByText('Histórico de versões', { exact: true }).click();
   await expect(page.locator('.studio-history > li')).toHaveCount(2);
   await expect(editor).toHaveValue('Primeira frase. Última frase.');
+});
+
+test('a full review checks the exact edited checkpoint and retains the editorial result on reload', async ({ page, request }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1' || process.env.READLINE_TEST_SOURCE_FORM !== '1', 'Requires source search fixture');
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/new');
+  await page.getByRole('textbox', { name: 'Título', exact: true }).fill('Revisão completa automática');
+  await page.getByRole('textbox', { name: 'Markdown', exact: true }).fill('Primeira frase. Segunda frase.');
+  await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
+  await expect(page).toHaveURL(/articles\/[0-9a-f-]{36}/);
+  const articleId = new URL(page.url()).pathname.split('/').at(-1);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await expect(page.getByRole('checkbox', { name: 'Revisão editorial', exact: true })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Checagem factual', exact: true })).toBeChecked();
+  await page.getByRole('button', { name: 'Revisar com IA', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
+  const fixture = 'http://127.0.0.1:54389/rest/v1/editorial_fixture_fault';
+  expect((await request.post(fixture, { data: { mode: 'complete-editorial', articleId } })).ok()).toBe(true);
+  await expect.poll(async () => {
+    const res = await request.post(fixture, { data: { mode: 'factual-job', articleId } });
+    return (await res.json())?.body;
+  }, { timeout: 7000 }).toBe('Frase inicial. Última frase.');
+  await page.reload();
+  await expect(page.getByText('Resultado editorial da v1', { exact: true })).toBeVisible();
+  const diff = page.getByRole('region', { name: 'Mudanças no rascunho' });
+  await expect(diff.getByText('Frase inicial.', { exact: true })).toBeVisible();
+  expect((await request.post(fixture, { data: { mode: 'complete-factual', articleId } })).ok()).toBe(true);
+  await expect(page.getByText('Checagem concluída · Nenhuma afirmação verificável identificada', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^(Checar fatos|Repetir checagem factual)$/ })).toHaveCount(0);
+  await diff.getByRole('button', { name: 'Reverter trecho' }).first().click();
+  await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(1);
+  await expect(page.getByText('A checagem é da versão salva. As mudanças no rascunho ainda não foram checadas.', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(1);
+  await page.getByRole('link', { name: 'Escrever', exact: true }).click();
+  await expect(page.getByRole('textbox', { name: 'Markdown', exact: true })).toHaveValue('Primeira frase. Última frase.');
+
+  expect((await request.get('/pt/artigos/revisao-completa-automatica')).status()).toBe(404);
 });
