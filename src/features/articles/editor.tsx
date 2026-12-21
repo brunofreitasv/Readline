@@ -12,7 +12,7 @@ import { interfaceLanguageTag } from '@/features/interface-language/locale';
 import { copy } from './editor-copy';
 import { StudioStepNavigation, useStudioStep, type EditorStep } from './studio-steps';
 import type { ArticleDraftSnapshot, Revision } from './types';
-import { deleteDraftAction, loadArticleDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
+import { changeArticleLifecycle, loadArticleDraftAction, renderMarkdownAction, saveWorkingArticleAction } from './actions';
 import { publishGate } from '@/features/publishing/publish-gate';
 import { ArticlePreview } from './article-preview';
 import { ArticleDiagnostics } from '@/features/observability/diagnostic-timeline';
@@ -103,6 +103,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const mainRef = useRef<HTMLElement>(null);
   const stickyHeaderRef = useRef<HTMLDivElement>(null);
   const removeDialogRef = useRef<HTMLDialogElement>(null);
+  const [removalIntent, setRemovalIntent] = useState<'archive' | 'delete'>('archive');
   const [removeFailed, setRemoveFailed] = useState(false);
   const [draft, setDraft] = useState(initial);
   const [tagText, setTagText] = useState(initial.tags.join(', '));
@@ -378,8 +379,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     catch { return false; }
   }, [draft.body, editorialReview, head, history]);
 
-  function openRemoveDialog() {
+  function openRemoveDialog(intent: 'archive' | 'delete') {
     if (dirty.current) return;
+    setRemovalIntent(intent);
     setRemoveFailed(false);
     removeDialogRef.current?.showModal();
   }
@@ -391,9 +393,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     setBusy(true);
     setRemoveFailed(false);
     try {
-      await deleteDraftAction(draft.articleId);
+      await changeArticleLifecycle(draft.articleId, removalIntent);
       dialog.close();
-      router.replace('/studio');
+      router.refresh();
     } catch {
       setRemoveFailed(true);
     } finally {
@@ -448,9 +450,14 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
             ? step === 'write' ? labels.save : labels.saveVersionContinue
             : nextAction[step]}
         </button>
-        {step === 'write' && draft.articleId && <button className="studio-button studio-button--danger"
-          type="button" aria-haspopup="dialog" disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
-          onClick={openRemoveDialog}>{labels.remove}</button>}
+        {step === 'write' && draft.articleId && <>
+          <button className="studio-button" type="button" aria-haspopup="dialog"
+            disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
+            onClick={() => openRemoveDialog('archive')}>{labels.archiveArticle}</button>
+          <button className="studio-button studio-button--danger" type="button" aria-haspopup="dialog"
+            disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
+            onClick={() => openRemoveDialog('delete')}>{labels.remove}</button>
+        </>}
       </div>
     </header>
     <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
@@ -459,16 +466,16 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
       aria-labelledby="remove-article-title" aria-describedby="remove-article-description"
       onCancel={event => { if (busy) event.preventDefault(); }}>
       <div className="studio-dialog-content">
-        <h2 id="remove-article-title">{labels.confirmRemove}</h2>
+        <h2 id="remove-article-title">{removalIntent === 'archive' ? labels.confirmArchive : labels.confirmRemove}</h2>
         <p><strong lang={draft.locale}>{draft.title || labels.untitled}</strong></p>
-        <p id="remove-article-description">{labels.removeDescription}</p>
+        <p id="remove-article-description">{removalIntent === 'archive' ? labels.archiveDescription : labels.removeDescription}</p>
         {removeFailed && <p className="studio-feedback" role="alert">{labels.removeFailed}</p>}
         <div className="studio-actions">
           <button className="studio-button" type="button" disabled={busy}
             onClick={() => removeDialogRef.current?.close()}>{labels.cancelRemove}</button>
-          <button className="studio-button studio-button--danger" type="button"
+          <button className={removalIntent === 'archive' ? 'studio-button studio-button--primary' : 'studio-button studio-button--danger'} type="button"
             disabled={busy || applyingReview || hasUnsavedChanges || needsReconciliation}
-            onClick={() => void deleteDraft()}>{busy ? labels.removing : labels.remove}</button>
+            onClick={() => void deleteDraft()}>{busy ? labels.removing : removalIntent === 'archive' ? labels.archiveArticle : labels.deletePermanently}</button>
         </div>
       </div>
     </dialog>}

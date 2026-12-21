@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/internal/worker/route';
 
+vi.mock('@/features/distribution/removal-worker', () => ({
+  runArticleRemovalCleanup: vi.fn(async () => ({ processed: false })),
+  pruneArticleRemovalReceipts: vi.fn(async () => undefined),
+}));
 vi.mock('@/features/distribution/outbox', () => ({ runPublicationOutbox: vi.fn() }));
 vi.mock('@/features/jobs/runner', () => ({ runNext: vi.fn() }));
 

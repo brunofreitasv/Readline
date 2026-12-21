@@ -7,6 +7,10 @@ const hooks = vi.hoisted(() => ({
 vi.mock('next/server', () => ({ after: hooks.after }));
 vi.mock('@/features/observability/storage', () => ({ pruneDiagnostics: hooks.prune }));
 vi.mock('@/features/jobs/runner', () => ({ runNext: async () => ({ processed: false }) }));
+vi.mock('@/features/distribution/removal-worker', () => ({
+  runArticleRemovalCleanup: vi.fn(async () => ({ processed: false })),
+  pruneArticleRemovalReceipts: vi.fn(async () => undefined),
+}));
 vi.mock('@/features/distribution/outbox', () => ({ runPublicationOutbox: async () => ({ processed: false }) }));
 
 const request = (secret = 'retention-test') => new Request('http://localhost/api/internal/worker', {

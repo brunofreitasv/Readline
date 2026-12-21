@@ -94,6 +94,7 @@ const english = {
   "O Buffer recusou a solicitação. Confira o canal no Buffer.": "Buffer rejected the request. Check the channel in Buffer.",
   "O Buffer informou uma falha na postagem.": "Buffer reported a posting failure.",
   "A publicação ou a seleção de canais mudou antes do envio.": "The publication or channel selection changed before sending.",
+  "Removido do Buffer": "Removed from Buffer",
   "Aguardando aprovação no Buffer": "Awaiting approval in Buffer",
   "Resultado incerto. Confira no Buffer antes de publicar novamente.": "Uncertain outcome. Check Buffer before publishing again.",
   "A conexão ou o modo do servidor mudou. Esta prévia não pode ser aprovada neste modo.": "The connection or server mode changed. This preview cannot be approved in the current mode.",

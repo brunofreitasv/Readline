@@ -843,3 +843,7 @@
   gap: 0.35rem;
   max-width: 26rem;
 }
+
+.studio-article-state[data-status='archived'] {
+  border-style: dashed;
+}

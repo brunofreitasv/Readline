@@ -29,3 +29,11 @@ Distinguish an invalid/expired key from insufficient scope, rate limiting and a 
 For planned key rotation, pause distribution and worker calls, drain in-flight work, and reconcile open or uncertain items in Buffer. Create a replacement for the same account with minimum scopes; update the server environment and restart/redeploy. Check the identity, exact channel selection, and connection while disabled; re-enable deliberately once reconciled, then revoke the superseded key. Revoke a suspected compromised key immediately. A different account, organization or repurposed channel requires deliberate selection and new intent. Do not move an old approval or item to the new identity.
 
 See [deployment](deployment.md#7-upgrade-to-buffer), [local draft testing](testing.md#test-buffer-drafts-locally) and [recovery](restore.md#full-disaster-recovery).
+
+### Arquivar ou excluir um artigo
+
+- **Arquivar artigo** retira o artigo do blog e impede novos envios. O Studio mostra o artigo em **Arquivados**; após concluir a limpeza, **Restaurar como rascunho** não republica nem reenvia.
+- **Excluir definitivamente** retira o artigo do ar imediatamente e aguarda a limpeza antes de apagar o texto e o histórico. Um envio em andamento ou sem confirmação mantém a exclusão pendente. O worker usa apenas os IDs exatos do Buffer para a conta e o canal vinculados, inclusive para publicações antigas.
+- Se o Buffer estiver indisponível ou a conta tiver mudado, verifique a conexão e tente novamente na tela do artigo. O sistema não assume cancelamento quando não consegue confirmar o resultado. Posts já publicados precisam ser removidos na própria rede; o Buffer não os remove de lá.
+- Se a confirmação se perder ou um post desaparecer do Buffer sem uma resposta verificável, a exclusão permanece pendente mesmo após uma nova tentativa. Não há confirmação forçada: confira a conta e o canal vinculados. Para um agendamento muito próximo do horário de envio, confira também a própria rede.
+- Backups editoriais portáteis não carregam recibos do Buffer: artigos arquivados continuam privados e aparecem como arquivados no destino, mas não permitem restauração ou exclusão definitiva pelo Studio sem os recibos originais.

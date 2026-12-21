@@ -71,7 +71,7 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
       return <li className="studio-inset studio-distribution-card" key={key}>
         <div className="studio-distribution-card-heading">
           <h4>{channelServiceLabels[destination.service]} · {destination.channelName}</h4>
-          <p className="studio-meta">{t(isExternalApproval ? "Aguardando aprovação no Buffer" : labels[destination.status])}</p>
+          <p className="studio-meta">{t(destination.removedFromBuffer ? "Removido do Buffer" : isExternalApproval ? "Aguardando aprovação no Buffer" : labels[destination.status])}</p>
         </div>
         {isExternalApproval && <p className="studio-meta">{t("Ainda não publicado no canal.")}</p>}
         {receipt.scheduledAt && <p className="studio-meta">{t("Previsto em")} <time dateTime={receipt.scheduledAt}>{formatStudioTime(receipt.scheduledAt, locale)}</time></p>}

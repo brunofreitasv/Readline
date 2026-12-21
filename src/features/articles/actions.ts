@@ -1,7 +1,9 @@
 'use server';
 
+import { revalidatePath } from 'next/cache';
+import { createClient } from '@/lib/supabase/server';
 import { requireOwner } from '@/features/auth/owner';
-import { ArticleError, getArticleDraftSnapshot, getArticleSourceLocale, saveWorkingArticle, softDeleteArticle } from './repository';
+import { ArticleError, getArticleDraftSnapshot, getArticleSourceLocale, saveWorkingArticle } from './repository';
 import type { Revision, RevisionInput } from './types';
 import { renderMarkdown } from '@/lib/markdown';
 import { isSameOriginRequest } from '@/lib/security/same-origin';
@@ -38,9 +40,21 @@ export async function loadArticleDraftAction(articleId: string) {
   return getArticleDraftSnapshot(owner, articleId, locale);
 }
 
-export async function deleteDraftAction(articleId: string) {
-  const owner = await requireOwner();
-  await softDeleteArticle(owner, articleId);
+export async function changeArticleLifecycle(articleId: string, intent: 'archive' | 'delete' | 'restore' | 'retry') {
+  if (!(await isSameOriginRequest()) || !z.uuid().safeParse(articleId).success
+    || !['archive', 'delete', 'restore', 'retry'].includes(intent)) throw new Error('INVALID_ARTICLE_ACTION');
+  await requireOwner();
+  const client = await createClient();
+  const { error } = intent === 'restore' ? await client.rpc('restore_archived_article', { p_article_id: articleId })
+    : intent === 'retry' ? await client.rpc('retry_article_removal', { p_article_id: articleId })
+    : await client.rpc('request_article_removal', { p_article_id: articleId, p_intent: intent });
+  if (error) throw new Error('ARTICLE_ACTION_FAILED');
+  if (intent === 'archive' || intent === 'delete') {
+    for (const path of ['/', '/pt', '/en', '/pt/blog', '/en/blog', '/pt/rss.xml', '/en/rss.xml', '/sitemap.xml']) revalidatePath(path);
+    for (const path of ['/pt/artigos/[slug]', '/en/articles/[slug]']) revalidatePath(path, 'page');
+  }
+  revalidatePath('/studio');
+  revalidatePath(`/studio/articles/${articleId}`);
 }
 
 export async function renderMarkdownAction(markdown: string) {
