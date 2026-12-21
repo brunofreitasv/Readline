@@ -67,7 +67,9 @@ test('archives and restores a private draft, and only requests deletion on confi
   await page.goto(draftPath);
 
   await page.getByRole('button', { name: 'Arquivar artigo', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Arquivar este artigo?' }).getByRole('button', { name: 'Arquivar artigo' }).click();
+  const archive = page.getByRole('dialog', { name: 'Arquivar este artigo?' });
+  await expect(archive.getByText(/tentará cancelar/)).toBeVisible();
+  await archive.getByRole('button', { name: 'Arquivar artigo' }).click();
   await expect(page.getByRole('heading', { name: 'Artigo arquivado' })).toBeVisible();
   await page.getByRole('link', { name: 'Ver artigos arquivados' }).click();
   await expect(page).toHaveURL('/studio?status=archived');

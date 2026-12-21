@@ -5,6 +5,7 @@ import { diagnosticCodeLabel, isKnownDiagnosticCode } from '@/features/observabi
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { EvidenceList } from './review-evidence';
 import { copy } from './review-copy';
+import { inspectReviewSourceHints } from './review-source-hints';
 import type { Revision } from '@/features/articles/types';
 import { ApprovalPanel, ConfirmedPublicationStatus, type ConfirmedPublication } from '@/features/publishing/approval-panel';
 import { publicationPreviewAction } from '@/features/publishing/actions';
@@ -16,6 +17,7 @@ import { isCurrentReviewFinding, type ReviewPhase } from './review-attempts';
 import { coherentReviewSnapshot, editorialSnapshotKey } from './editorial-snapshot';
 import type { EditorStep } from '@/features/articles/studio-steps';
 import type { EditorialDraftReceipt } from './editorial-draft-receipt';
+import { deriveEditorialJourney, type ReviewIntent, type RevisionKey } from './editorial-journey';
 import { publishGate } from '@/features/publishing/publish-gate';
 
 type Props = {
@@ -24,7 +26,7 @@ type Props = {
   onPublicationChange: () => void;
   revisionNumber?: (id: string) => number | null;
   onPublicationVersion?: (revisionId: string | null) => void;
-  step?: EditorStep;
+  step?: EditorStep; onReviewStep?: () => void;
   dirty?: boolean; conflict?: boolean; focusAppliedResult?: boolean;
   editorialDraft?: EditorialDraftReceipt | null;
   canRevertEditorial?: boolean;
@@ -35,7 +37,7 @@ type Props = {
 };
 type ReviewState = Awaited<ReturnType<typeof loadReviewAction>>;
 type Finding = ReviewState['findings'][number];
-type Snapshot = { state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
+type Snapshot = { revision: RevisionKey; state: ReviewState; publication: PublicationPreview | null } | 'loading' | 'error';
 
 function PreviousPhase({ revision, phase, title }: { revision: Revision; phase: ReviewPhase; title: string }) {
   const labels = copy[useInterfaceLocale()];
@@ -60,28 +62,61 @@ function PreviousPhase({ revision, phase, title }: { revision: Revision; phase: 
 }
 
 export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange, onPublicationChange, onPublicationVersion, revisionNumber, step = 'review', dirty = false, conflict = false, focusAppliedResult = false, editorialDraft = null, canRevertEditorial = false, editorMutationBusy = false, factualStarted = 0,
-  onEditorialDraft, onFinalizeEditorial }: Props) {
+  onEditorialDraft, onFinalizeEditorial, onReviewStep }: Props) {
   const locale = useInterfaceLocale();
   const labels = copy[locale];
   const [snapshot, setSnapshot] = useState<Snapshot>('loading');
   const [refreshing, setRefreshing] = useState(false);
   const [confirmed, setConfirmed] = useState<ConfirmedPublication | null>(null);
-  const state = typeof snapshot === 'object' ? snapshot.state : null;
-  const publication = typeof snapshot === 'object' ? snapshot.publication : null;
-  const [message, setMessage] = useState<Exclude<keyof typeof labels, 'reviewedVersion' | 'previousEditorial' | 'previousFactual'> | ''>('');
+  const state = typeof snapshot === 'object' && snapshot.revision.id === revision.id && snapshot.revision.hash === revision.hash ? snapshot.state : null;
+  const publication = typeof snapshot === 'object' && snapshot.revision.id === revision.id && snapshot.revision.hash === revision.hash ? snapshot.publication : null;
+  const [message, setMessage] = useState<Exclude<keyof typeof labels, 'reviewedVersion' | 'previousEditorial' | 'previousFactual' | 'sourceLine' | 'sourceCount'> | ''>('');
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [showDiff, setShowDiff] = useState(false);
   const sourceFieldId = useId();
   const sourceHelpId = sourceFieldId + '-help';
   const [sourceHints, setSourceHints] = useState('');
+  const sourceStatus = inspectReviewSourceHints(sourceHints);
+  const sourceError = sourceStatus.issue === 'line' ? labels.sourceLine(sourceStatus.line)
+    : sourceStatus.issue === 'limit' ? labels.sourceLimit : sourceStatus.issue === 'field' ? labels.invalidOptions : '';
   const [recheck, setRecheck] = useState(false);
   const [wantEditorial, setWantEditorial] = useState(true);
   const [wantFactual, setWantFactual] = useState(true);
   const request = useRef(0);
   const previousKey = useRef<string | null>(null);
   const activeJobId = state?.active ? state.job?.id : null;
-  const active = Boolean(state?.active);
+  const [pending, setPending] = useState<ReviewIntent | null>(null);
+  const journey = deriveEditorialJourney({
+    revision, pending, snapshot: state ? {
+      revision, activeJobId: activeJobId ?? null, latestJobId: state.job?.id ?? null, phases: state.phases,
+      statuses: { editorial: state.editorialStatus, factual: state.factualStatus },
+      origins: {
+        editorial: state.results.editorial && state.editorialStatus === 'completed'
+          ? { revisionId: revision.id, jobId: state.results.editorial } : state.priorResults?.editorial ?? null,
+        factual: state.results.factual && state.factualStatus === 'completed'
+          ? { revisionId: revision.id, jobId: state.results.factual } : state.priorResults?.factual ?? null,
+      },
+      factualAfterEditorial: state.factualAfterEditorial,
+    } : null,
+  });
+  const active = journey.reviewActive;
+  const followReview = useRef(false);
+  function goToReview() {
+    followReview.current = true;
+    onReviewStep?.();
+  }
+  useEffect(() => {
+    if (step !== 'review' || !followReview.current) return;
+    followReview.current = false;
+    const frame = window.requestAnimationFrame(() => {
+      const status = document.getElementById('review-active-status') ?? document.getElementById('review-heading');
+      status?.focus({ preventScroll: true });
+      if (status && (status.getBoundingClientRect().top < (document.querySelector('.studio-editor-sticky')?.getBoundingClientRect().bottom ?? 0)
+        || status.getBoundingClientRect().bottom > window.innerHeight)) status.scrollIntoView({ block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [step]);
   const draftJob = state?.editorialDraftJob;
   const checkpointDiff = state?.priorResults?.editorialDiff;
   const shownEditorialDiff = editorialDraft ?? checkpointDiff;
@@ -105,13 +140,16 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     const version = ++request.current;
     setRefreshing(true);
     // Reading review results must not wait for publication queries or Markdown rendering.
-    const [review, preview] = await Promise.allSettled([
-      loadReviewAction(revision.id),
-      includePublication ? publicationPreviewAction(revision.id) : null,
-    ]);
+    const pendingPreview = includePublication ? publicationPreviewAction(revision.id).catch(() => null) : null;
+    const details = await loadReviewAction(revision.id).catch(() => null);
     if (version !== request.current) return;
-    const details = review.status === 'fulfilled' ? review.value : null;
-    const candidate = preview.status === 'fulfilled' && preview.value?.ok ? preview.value.preview : null;
+    const key = { id: revision.id, hash: revision.hash };
+    setSnapshot(current => details ? { revision: key, state: details,
+      publication: typeof current === 'object' && current.revision.id === key.id && current.revision.hash === key.hash
+        && coherentReviewSnapshot(details, current.publication) ? current.publication : null } : 'error');
+    const preview = await pendingPreview;
+    if (version !== request.current) return;
+    const candidate = preview?.ok ? preview.preview : null;
     const ready = details && candidate && candidate.id === revision.id && candidate.hash === revision.hash
       && coherentReviewSnapshot(details, candidate);
     const nextKey = ready ? editorialSnapshotKey(candidate) : null;
@@ -119,8 +157,10 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       setSelected(new Set());
       setShowDiff(false);
     }
-    previousKey.current = nextKey;
-    setSnapshot(details ? { state: details, publication: ready ? candidate : null } : 'error');
+    if (includePublication) {
+      previousKey.current = nextKey;
+      setSnapshot(details ? { revision: key, state: details, publication: ready ? candidate : null } : 'error');
+    }
     if (ready) {
       setConfirmed(current => current?.lifecycleToken === candidate.lifecycleToken ? current : null);
       onPublicationVersion?.(candidate.publishedRevisionId);
@@ -216,14 +256,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     }
   }
 
-  function phaseStatus(phase: ReviewPhase) {
-    const displayStatus = phase === 'editorial' ? state?.editorialStatus : state?.factualStatus;
-    const status = state?.phases[phase]?.status;
-    if (displayStatus === 'pending' && (status === 'queued' || status === 'running')) return status;
-    return displayStatus ?? 'not_started';
-  }
-
-  const factualPhaseStatus = phaseStatus('factual');
+  const factualPhaseStatus = journey.factual.status;
   function previousTitle(phase: ReviewPhase, revisionId: string) {
     const version = revisionNumber?.(revisionId);
     if (phase === 'editorial') return version ? labels.previousEditorial(version) : labels.previousEditorialFallback;
@@ -246,7 +279,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       <p>{labels.after}</p><blockquote lang={revision.locale}>{text}</blockquote>
       {currentResult && finding.decision === null && reviewEditPreview(revision.body, { quote: finding.quote, suggestion: text }).canApply
         ? <label className="studio-check">
-          <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active || refreshing || dirty || conflict}
+          <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active || dirty || conflict}
             onChange={event => {
               const checked = event.target.checked;
               setSelected(ids => {
@@ -271,21 +304,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
   async function requestReview() {
     const factualSelected = Boolean(state?.searchEnabled && wantFactual);
-    if (!wantEditorial && !factualSelected) return;
+    if ((!wantEditorial && !factualSelected) || (factualSelected && sourceError)) return;
     if (!wantEditorial && factualSelected && editorialDraft?.hunks.length && dirty && onFinalizeEditorial) {
       setBusy(true);
       try { if (!(await onFinalizeEditorial(state?.searchEnabled ? { sources: sourceHints, recheck } : undefined))) setMessage('actionFailed'); }
       finally { setBusy(false); }
       return;
     }
-    await perform(async () => {
+    setPending({ revision, phase: wantEditorial ? 'editorial' : 'factual', factualAfterEditorial: wantEditorial && factualSelected });
+    try { await perform(async () => {
       const options = factualSelected ? { sources: sourceHints, recheck } : undefined;
       const result = await requestScopedReviewAction(revision.id, wantEditorial ? 'editorial' : 'factual', options, wantEditorial && factualSelected);
       if (!result.ok) throw new Error(result.code);
       setSelected(new Set());
       setShowDiff(false);
       if (factualSelected) { setSourceHints(''); setRecheck(false); }
-    });
+    }); } finally { setPending(null); }
   }
 
   async function apply() {
@@ -301,6 +335,22 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
       onApplyingChange(false);
     }
   }
+
+  const editActions = <div className="studio-stack">
+      {edits.length > 0 && <button type="button" className="studio-button" disabled={editorBusy || busy || active || refreshing || dirty || conflict}
+        aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>{labels.previewChanges} ({edits.length})</button>}
+      {showDiff && edits.length > 0 && <div className="studio-inset studio-review-diff" id="review-diff">
+        <h4>{labels.previewSelection}</h4>
+        {invalidPreview ? <div role="status"><p>{labels.invalidSelection}</p><p>{labels.manualCorrection}</p></div>
+          : <><ol className="studio-findings">{edits.map(edit => <li key={edit.id}>
+            <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{edit.quote}</del></pre>
+            <p>{labels.after}</p><pre className="studio-plain-preview">{edit.suggestion === '' ? labels.removed : <ins lang={revision.locale}>{edit.suggestion}</ins>}</pre>
+          </li>)}</ol>
+          <button className="studio-button studio-button--primary" type="button" disabled={editorBusy || busy || active || refreshing || dirty || conflict}
+            onClick={() => void apply()}>{labels.apply}</button></>}
+      </div>}
+  </div>;
+  const editorialSelection = edits.some(edit => edit.phase === 'editorial');
 
   return <>
     <section className="studio-panel" aria-labelledby="review-heading" hidden={step !== 'review'}>
@@ -342,13 +392,13 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
             (!wantEditorial && !(state?.searchEnabled && wantFactual))
             || (draftGate !== 'ready' && !(dirty && !wantEditorial && state?.searchEnabled && wantFactual
               && editorialDraft?.hunks.length && canRevertEditorial && !conflict && !busy && !active && !editorMutationBusy))
-            || refreshing || !state?.enabled
+            || refreshing || !state?.enabled || Boolean(state?.searchEnabled && wantFactual && sourceError)
           }
           onClick={() => void requestReview()}>{labels.request}</button>
         {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
           onClick={() => void perform(() => cancelReviewAction(activeJobId))}>{labels.cancel}</button>}
       </div>
-      {active && <p className="studio-feedback" role="status">{labels.ongoing}</p>}
+      {active && <p id="review-active-status" tabIndex={-1} className="studio-feedback" role="status">{labels.ongoing}</p>}
       {message && <p className="studio-feedback" role="status">{labels[message]}</p>}
       {state?.job?.status === 'failed' && <p className="studio-feedback">
         {failureCode && isKnownDiagnosticCode(failureCode) ? <>{diagnosticCodeLabel(failureCode, locale)}. </> : null}
@@ -362,11 +412,12 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         }}>{labels.openDiagnostics}</a>
       </p>}
 
-      <div className="studio-stack studio-panel-divider">
-        <h3>{labels.editorialReview}</h3>
-        <p className="studio-meta" role="status">{state && phaseStatus('editorial') === 'not_started' && state.priorResults?.editorial
-          ? labels.editorialFromPrevious : state ? labels[phaseStatus('editorial')] : labels.reviewUnavailable}
-          {state?.editorialStatus === 'completed' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
+      <section className="studio-stack studio-panel-divider" aria-labelledby="editorial-phase-title">
+        <h3 id="editorial-phase-title">{labels.editorialReview}</h3>
+        <p className="studio-meta" role="status">{state && journey.editorial.status === 'not_started' && state.priorResults?.editorial
+          ? labels.editorialFromPrevious : state ? labels[journey.editorial.status] : labels.reviewUnavailable}
+          {journey.editorial.result === 'previous' && journey.editorial.origin?.revisionId === revision.id ? ' · ' + labels.earlierRound : ''}
+          {journey.editorial.result === 'current' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
         {state?.priorResults?.editorial && state.editorialStatus !== 'completed' && <PreviousPhase
           key={state.priorResults.editorial.jobId} revision={revision} phase="editorial"
           title={previousTitle('editorial', state.priorResults.editorial.revisionId)} />}
@@ -404,7 +455,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           <p>{finding.suggestion === '' ? labels.removeSuggestion : <>{labels.suggestion}: <span lang={revision.locale}>{finding.suggestion}</span></>}</p>
           {finding.decision === 'accepted' ? <p className="studio-meta">{labels.applied}</p>
             : finding.decision === null && <label className="studio-check">
-              <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active || refreshing}
+              <input type="checkbox" checked={selected.has(finding.id)} disabled={busy || editorBusy || active}
                 onChange={(event) => {
                   const checked = event.target.checked;
                   setSelected(current => {
@@ -416,23 +467,28 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
                 }} /> <span>{labels.select} <span lang={revision.locale}>{finding.quote}</span></span>
             </label>}
         </li>)}</ol>}
-      </div>
+        {editorialSelection && editActions}
+      </section>
 
-      <div className="studio-stack studio-panel-divider">
-        <h3>{labels.factCheck}</h3>
+      <section className="studio-stack studio-panel-divider" aria-labelledby="factual-phase-title">
+        <h3 id="factual-phase-title">{labels.factCheck}</h3>
       {state?.searchEnabled && <details className="studio-inset studio-history-details">
         <summary>{labels.factualOptions}</summary>
         <div className="studio-stack">
           <p id={sourceHelpId}>{labels.sourceHelp}</p>
           <div className="studio-field">
             <label htmlFor={sourceFieldId}>{labels.sources}</label>
-            <textarea id={sourceFieldId} aria-describedby={sourceHelpId} className="studio-control"
+            <textarea id={sourceFieldId} aria-describedby={[sourceHelpId, sourceFieldId + '-formats', sourceFieldId + '-count', sourceError && sourceFieldId + '-error'].filter(Boolean).join(' ')}
+              aria-invalid={Boolean(sourceError)} className="studio-control"
               value={sourceHints} rows={3} maxLength={1056} onChange={event => setSourceHints(event.target.value)}
-              disabled={busy || active || editorMutationBusy || refreshing} />
+              disabled={busy || active || editorMutationBusy} />
+            <p id={sourceFieldId + '-formats'} className="studio-meta">{labels.sourceExamples}</p>
+            <p id={sourceFieldId + '-count'} className="studio-meta" role="status">{labels.sourceCount(sourceStatus.count)}</p>
+            {sourceError && <p id={sourceFieldId + '-error'} className="studio-feedback" role="status">{sourceError}</p>}
           </div>
           <label className="studio-check">
             <input type="checkbox" checked={recheck} onChange={event => setRecheck(event.target.checked)}
-              disabled={busy || active || editorMutationBusy || refreshing} />
+              disabled={busy || active || editorMutationBusy} />
             <span>{labels.recheck}</span>
           </label>
         </div>
@@ -442,9 +498,10 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           onClick={() => void onFinalizeEditorial()}>{labels.finalizeEditorial}</button> : null}
         {(!checks.length || (state?.phases.factual && factualPhaseStatus !== 'not_started')) && <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
           : factualPhaseStatus === 'not_started' && state.priorResults?.factual ? labels.factualFromPrevious
-          : state.factualStatus !== 'completed' ? labels[factualPhaseStatus]
+          : factualPhaseStatus !== 'completed' ? labels[factualPhaseStatus]
           : !factual.length && !prior.length && !scoped.length ? labels.noClaims
-          : labels.limitedCoverage}</p>}
+          : labels.limitedCoverage}
+          {journey.factual.result === 'previous' && journey.factual.origin?.revisionId === revision.id ? ' · ' + labels.earlierRound : ''}</p>}
         {dirty && state?.factualStatus === 'completed' && <p className="studio-meta">{labels.factsAboutCheckpoint}</p>}
         {checks.map(check => <p key={check.id} className="studio-meta" role="status">
           {labels.claimOnly} · {labels[check.recheckStatus]}{check.suggestion && <> · <span lang={revision.locale}>{check.suggestion}</span></>}
@@ -479,19 +536,8 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
             {!finding.contextChanged && correction(finding, false)}
           </li>)}</ol>
         </details>}
-      </div>
-      {edits.length > 0 && <button type="button" className="studio-button" disabled={editorBusy || busy || active || refreshing || dirty || conflict}
-        aria-expanded={showDiff} aria-controls="review-diff" onClick={() => setShowDiff(!showDiff)}>{labels.previewChanges} ({edits.length})</button>}
-      {showDiff && edits.length > 0 && <div className="studio-inset studio-review-diff" id="review-diff">
-        <h4>{labels.previewSelection}</h4>
-        {invalidPreview ? <div role="status"><p>{labels.invalidSelection}</p><p>{labels.manualCorrection}</p></div>
-          : <><ol className="studio-findings">{edits.map(edit => <li key={edit.id}>
-            <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{edit.quote}</del></pre>
-            <p>{labels.after}</p><pre className="studio-plain-preview">{edit.suggestion === '' ? labels.removed : <ins lang={revision.locale}>{edit.suggestion}</ins>}</pre>
-          </li>)}</ol>
-          <button className="studio-button studio-button--primary" type="button" disabled={editorBusy || busy || active || refreshing || dirty || conflict}
-            onClick={() => void apply()}>{labels.apply}</button></>}
-      </div>}
+        {!editorialSelection && edits.length > 0 && editActions}
+      </section>
       {legacy.length > 0 && <div className="studio-stack studio-panel-divider">
         <h3>{labels.legacy}</h3>
         <ul className="studio-findings">{legacy.map(finding => <li key={finding.id}>
@@ -507,11 +553,14 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     </section>
     <section className="studio-flow" aria-labelledby="publish-heading" hidden={step !== 'publish'}>
       <h2 id="publish-heading" tabIndex={-1}>{labels.publishHeading}</h2>
-      {publication && <ApprovalPanel preview={publication} publishDisabled={editorBusy || busy || refreshing || awaitingEditorialDraft}
+      {((!publication && active) || waitingForEditorialDraft) && <div className="studio-feedback">
+        <p role="status">{waitingForEditorialDraft ? labels.applyingDraft : labels.ongoing}</p>
+        {onReviewStep && <button type="button" className="studio-button" onClick={goToReview}>{labels.followReview}</button>}
+      </div>}
+      {publication && <ApprovalPanel previewVersion={revisionNumber?.(publication.id) ?? null} preview={publication} publishDisabled={editorBusy || busy || refreshing || awaitingEditorialDraft}
         justPublished={currentConfirmation?.id === publication.id && currentConfirmation.lifecycleToken === publication.lifecycleToken}
-        reviewActive={active} checks={checks} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
+        reviewActive={active} onReviewStep={onReviewStep ? goToReview : undefined} checks={checks} dirty={dirty} conflict={conflict} onPublicationConfirmed={confirmPublication}
         onPublicationChange={onPublicationChange} onFindingsChange={refreshPublication} />}
-      {waitingForEditorialDraft && <p role="status">{labels.applyingDraft}</p>}
       {!publication && currentConfirmation && <ConfirmedPublicationStatus publication={currentConfirmation} />}
       {(snapshot === 'loading' || (refreshing && !publication)) && <p className="studio-meta" role="status">{labels.loadingPublication}</p>}
       {snapshot !== 'loading' && !refreshing && !publication && <div className="studio-feedback"><p role="status">{labels.syncFailed}</p>

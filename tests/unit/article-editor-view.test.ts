@@ -34,7 +34,7 @@ describe('one editable original', () => {
     expect(html).toContain('Publicado no blog.');
     expect(html).toContain('href="/en/articles/original"');
     expect(html).toContain('Andamento da distribuição');
-    expect(html).not.toContain('>Publicar</button>');
+    expect(html).not.toContain('>Publicar no blog</button>');
   });
   it('defaults to Portuguese and offers English only on creation', () => {
     const html = renderToStaticMarkup(createElement(ArticleEditor, {
@@ -64,7 +64,7 @@ describe('one editable original', () => {
     }));
     expect(html).toContain('Rascunho salvo às 18h44');
     expect(html.match(/>Salvar versão<\/button>/g)).toHaveLength(1);
-    expect(html).toMatch(/<header class="studio-editor-header">.*>Salvar versão<\/button>.*>Remover artigo<\/button>.*<\/header>/);
+    expect(html).toMatch(/<header class="studio-editor-header">.*>Remover artigo<\/button>.*<\/header><div class="studio-editor-sticky">.*>Salvar versão<\/button>/);
     expect(html).not.toContain('Revisão em andamento');
   });
 
@@ -93,12 +93,13 @@ describe('one editable original', () => {
     expect(markup).not.toMatch(/Cancelar tradução|Gerar versão|Em fila/);
   });
 
-  it('offers one enabled publication action for the saved original without pair review or AI', () => {
+  it('offers one publication action but waits for the exact preview to render', () => {
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
       preview: { ...original, review: null, lifecycleToken: 'a'.repeat(64), ...noRequirements, findings: [], publishedRevisionId: null, publishedSlug: null, wasPublished: false },
     }));
-    expect(html.match(/>Publicar<\/button>/g) ?? []).toHaveLength(1);
-    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
+    expect(html.match(/>Publicar no blog<\/button>/g) ?? []).toHaveLength(1);
+    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button" disabled="">Publicar no blog/);
+    expect(html).toContain("Carregando a prévia da versão salva");
     expect(html).not.toMatch(/Preparar publicação|revisão das duas versões/);
   });
 
@@ -123,7 +124,7 @@ describe('one editable original', () => {
     expect(html).toContain('Git começou em 2005.');
     expect(html).toContain('A checagem factual desta versão está incompleta.');
     expect(html).not.toContain('type="checkbox"');
-    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
+    expect(html).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button" disabled="">Publicar no blog/);
   });
 
   it('shows nonblocking evidence warnings but requires confirmation for an unresolved contradiction', () => {
@@ -138,7 +139,7 @@ describe('one editable original', () => {
     expect(advisoryHtml).toContain('Algumas afirmações não têm evidência suficiente.');
     expect(advisoryHtml).toContain('Há afirmações com evidências divergentes ou ressalvas.');
     expect(advisoryHtml).not.toContain('type="checkbox"');
-    expect(advisoryHtml).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button">Publicar/);
+    expect(advisoryHtml).toMatch(/<button[^>]+class="studio-button studio-button--primary" type="button" disabled="">Publicar no blog/);
     const contradictedHtml = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks,
       preview: { ...preview, requirements: { ...preview.requirements, ids: ['contradiction'] } },
     }));
@@ -159,8 +160,8 @@ describe('one editable original', () => {
       hasHistoricalPublication: true, publicationSourceConflict: true };
     const html = renderToStaticMarkup(createElement(ApprovalPanel, { ...callbacks, preview }));
     expect(html).toContain('Retire o artigo e todas as versões publicadas antes de publicar o original deste editor.');
-    expect(html).toMatch(/<button[^>]+disabled="">Publicar atualização/);
-    expect(html).toMatch(/<button[^>]*class="studio-button studio-button--danger" type="button">Retirar do blog/);
+    expect(html).toMatch(/<button[^>]+disabled="">Atualizar no blog/);
+    expect(html).toMatch(/<button[^>]*class="studio-button studio-button--danger" type="button" aria-haspopup="dialog">Retirar do blog/);
   });
 
   it('blocks publication while unsaved or while saved findings are unacknowledged', () => {
@@ -213,6 +214,6 @@ describe('article authoring interface language', () => {
     expect(html).not.toContain('<summary>Exact publication preview</summary>');
     expect(html).toContain('/pt/artigos/original');
     expect(html).toContain('<h3 lang="pt">Texto escrito em português</h3>');
-    expect(html).toMatch(/>Publish<\/button>/);
+    expect(html).toMatch(/>Publish on the blog<\/button>/);
   });
 });

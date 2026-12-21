@@ -434,7 +434,6 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     onPointerDownCapture={() => { pointerFocus.current = true; }}
     onKeyDownCapture={() => { pointerFocus.current = false; }}
     onFocusCapture={keepFocusedControlVisible}>
-    <div className="studio-editor-sticky" ref={stickyHeaderRef}>
     <header className="studio-editor-header">
       <div><h1>{labels.heading}</h1>
         <p>{labels.editingVersion}: <span className="studio-editing-title" title={draft.title || labels.untitled} lang={draft.locale}>{draft.title || labels.untitled}</span> · {versionLabel(head?.id ?? null)}</p>
@@ -443,13 +442,9 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         {saveInHeader && !validCheckpoint && <p>{labels.noTitle}</p>}
       </div>
       <div className="studio-editor-header-actions">
-        <button className="studio-button studio-button--primary" type="button"
-          disabled={!hydrated || busy || applyingReview || gate === 'conflict' || (saveInHeader && !validCheckpoint)}
-          onClick={() => saveInHeader ? void save(true) : navigate(nextStep[step])}>
-          {activeSave === 'draft' ? labels.saving : activeSave === 'version' ? labels.savingVersion : saveInHeader
-            ? step === 'write' ? labels.save : labels.saveVersionContinue
-            : nextAction[step]}
-        </button>
+        {!saveInHeader && step !== 'publish' && <button className="studio-button studio-button--primary" type="button"
+          disabled={!hydrated || busy || applyingReview || gate === 'conflict'}
+          onClick={() => navigate(nextStep[step])}>{nextAction[step]}</button>}
         {step === 'write' && draft.articleId && <>
           <button className="studio-button" type="button" aria-haspopup="dialog"
             disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
@@ -460,7 +455,14 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         </>}
       </div>
     </header>
-    <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
+    <div className="studio-editor-sticky" ref={stickyHeaderRef}>
+      <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
+      {saveInHeader && <button className="studio-button studio-button--primary" type="button"
+        disabled={!hydrated || busy || applyingReview || gate === 'conflict' || !validCheckpoint}
+        onClick={() => void save(true)}>
+        {activeSave === 'draft' ? labels.saving : activeSave === 'version' ? labels.savingVersion
+          : step === 'write' ? labels.save : labels.saveVersionContinue}
+      </button>}
     </div>
     {step === 'write' && draft.articleId && <dialog ref={removeDialogRef} className="studio-dialog"
       aria-labelledby="remove-article-title" aria-describedby="remove-article-description"
@@ -566,7 +568,7 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
         return index < 0 ? null : revisions.length - index;
       }}
       onRevision={applyReviewedRevision} onApplyingChange={setApplyingReview}
-      onPublicationChange={refreshPublication} step={step} dirty={needsCheckpoint} focusAppliedResult={status === 'reviewApplied'}
+      onPublicationChange={refreshPublication} step={step} onReviewStep={() => navigate('review')} dirty={needsCheckpoint} focusAppliedResult={status === 'reviewApplied'}
       editorMutationBusy={busy || applyingReview} editorialDraft={editorialReview} canRevertEditorial={draftToken !== null && diffMatchesDraft && !hasUnsavedChanges && !needsReconciliation}
       factualStarted={factualStarted} onEditorialDraft={applyEditorialDraft} onFinalizeEditorial={finalizeEditorialReview}
       conflict={needsReconciliation} onPublicationVersion={updatePublishedVersion} />}

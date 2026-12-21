@@ -1,3 +1,4 @@
+import { publicationPreviewStatus } from "@/features/articles/article-preview-status";
 import { expect, it, vi } from 'vitest';
 import { approveAndPublish, getPublicationPreview } from '@/features/publishing/service';
 import { publishGate } from '@/features/publishing/publish-gate';
@@ -132,4 +133,14 @@ it('gates publication in conflict, save, review, confirmation, live, then ready 
   expect(publishGate({ ...ready, dirty: true, active: true, pending: true })).toBe('save');
   expect(publishGate({ ...ready, conflict: true, dirty: true })).toBe('conflict');
   expect(publishGate(ready)).toBe('ready');
+});
+
+it('waits for matching revision and body before displaying publication HTML', () => {
+  expect(publicationPreviewStatus('b', 'text', { key: 'a', body: 'text', failed: false })).toBe('loading');
+  expect(publicationPreviewStatus('b', 'new', { key: 'b', body: 'old', failed: false })).toBe('loading');
+  expect(publicationPreviewStatus('b', 'text', null)).toBe('loading');
+});
+it('distinguishes rendering error from a matched, legitimately empty preview', () => {
+  expect(publicationPreviewStatus('b', '', { key: 'b', body: '', failed: false })).toBe('ready');
+  expect(publicationPreviewStatus('b', 'text', { key: 'b', body: 'text', failed: true })).toBe('error');
 });

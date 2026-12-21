@@ -16,9 +16,10 @@ export type ArticleRemoval = {
 const pt = {
   archive: 'Artigo arquivado', pendingDelete: 'Exclusão pendente', deleted: 'Artigo excluído',
   back: 'Ver artigos arquivados', private: 'O artigo está fora do blog e não pode gerar novos envios.',
+  privateRestore: 'Restaurar traz o artigo de volta como rascunho privado. Não republica no blog nem envia ao Buffer.',
   gone: 'O texto e o histórico foram apagados do Readline.', destinations: 'Distribuição por canal',
   receiptsUnavailable: 'Os recibos de distribuição não estão neste banco. O artigo continua arquivado e não pode ser restaurado ou excluído por aqui.',
-  pending: 'Aguardando verificação', cancelled: 'Removido do Buffer', manual_network_removal: 'Remover na própria rede',
+  pending: 'Cancelamento ainda não confirmado', cancelled: 'Remoção confirmada no Buffer', manual_network_removal: 'Remover na própria rede',
   needs_verification: 'Verificação necessária', retry: 'Tentar novamente', refresh: 'Atualizar status',
   retryQueued: 'Nova verificação solicitada.', restore: 'Restaurar como rascunho', remove: 'Excluir definitivamente',
   confirm: 'Excluir este artigo definitivamente?', confirmBody: 'O texto e o histórico serão apagados sem volta depois de resolver as pendências no Buffer.',
@@ -28,9 +29,10 @@ const pt = {
 const en: typeof pt = {
   archive: 'Article archived', pendingDelete: 'Deletion pending', deleted: 'Article deleted',
   back: 'View archived articles', private: 'The article is off the blog and cannot be distributed again.',
+  privateRestore: 'Restoring brings back a private draft. It does not republish the article or send it to Buffer.',
   gone: 'Readline deleted the article text and history.', destinations: 'Distribution by channel',
   receiptsUnavailable: 'Distribution receipts are not in this database. The article stays archived and cannot be restored or deleted here.',
-  pending: 'Waiting for verification', cancelled: 'Removed from Buffer', manual_network_removal: 'Remove on the social network',
+  pending: 'Cancellation not yet confirmed', cancelled: 'Removal confirmed in Buffer', manual_network_removal: 'Remove on the social network',
   needs_verification: 'Verification required', retry: 'Retry cleanup', refresh: 'Refresh status',
   retryQueued: 'Another check was requested.', restore: 'Restore as draft', remove: 'Delete permanently',
   confirm: 'Permanently delete this article?', confirmBody: 'The article text and history are permanently deleted after pending Buffer posts are resolved.',
@@ -72,6 +74,7 @@ export function ArticleRemovalPanel({ articleId, removal }: { articleId: string;
       {removal.title && <p lang={removal.locale ?? undefined}><strong>{removal.title}</strong></p>}
       <p>{deletion && removal.finished ? labels.gone : labels.private}</p>
       <p>{labels.manual}</p>
+      {!deletion && removal.finished && !removal.receiptsUnavailable && <p>{labels.privateRestore}</p>}
       {removal.channels.length > 0 && <div>
         <h2>{labels.destinations}</h2>
         <ul>{removal.channels.map(channel => <li key={channel.id}>{channel.name}: {labels[channel.state]}</li>)}</ul>

@@ -52,7 +52,7 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await page.reload();
   await expect(markdown).toHaveValue('Texto preservado após perda de conexão');
   await expect(saveStatus).toHaveText(savedStatus!);
-  await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Publicar no blog', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Salvar versão' }).evaluate(button => {
     button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     button.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -71,7 +71,9 @@ test('draft saves keep time receipts, avoid revisions, and require explicit vers
   await expect(page).toHaveURL(/step=review/);
   await expect(saveStatus).toHaveText('Versão salva');
   await expect(page.getByRole('button', { name: 'Revisar com IA' })).toBeVisible();
-  await expect(page.getByText('Não solicitada', { exact: true })).toBeVisible();
+  for (const phase of ['Revisão editorial', 'Checagem factual']) {
+    await expect(page.getByRole('region', { name: phase, exact: true }).getByRole('status')).toHaveText('Não solicitada');
+  }
   await expect(history).toBeHidden();
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(versions).toHaveCount(2);

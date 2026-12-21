@@ -52,6 +52,11 @@ function cleanField(value: string): { text: string; reason: PreviewValidationRea
   return { text, reason: null };
 }
 
+export const MAX_HOOK_WORDS = 10;
+export function copyWordCount(value: string): number {
+  return value.trim() ? value.trim().split(/\s+/u).length : 0;
+}
+
 export function validateCopy(fields: CopyFields, service: ChannelService, canonicalUrl: string,
   locale: 'pt' | 'en'): CopyValidation {
   const limit = limits[service];
@@ -61,7 +66,7 @@ export function validateCopy(fields: CopyFields, service: ChannelService, canoni
   const takeaway = fields.takeaway === undefined || /^ *$/u.test(fields.takeaway) ? null : cleanField(fields.takeaway);
   reason = hook.reason ?? summary.reason ?? takeaway?.reason ?? null;
   let field: CopyField | null = hook.reason ? 'hook' : summary.reason ? 'summary' : takeaway?.reason ? 'takeaway' : null;
-  if (!reason && hook.text.split(/\s+/u).length > 10) {
+  if (!reason && copyWordCount(hook.text) > MAX_HOOK_WORDS) {
     reason = 'hook_too_long';
     field = 'hook';
   }

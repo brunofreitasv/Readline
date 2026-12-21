@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { ApiError } from '@google/genai';
 import { buildChannelCopy, runNextDistributionPreview } from '@/features/distribution/preview';
-import { validateCopy } from '@/features/distribution/copy-validation';
+import { copyWordCount, validateCopy } from '@/features/distribution/copy-validation';
 import type { PublicationEvent } from '@/features/distribution/event-schema';
 import type { SelectedChannel } from '@/features/distribution/types';
 
@@ -423,4 +423,13 @@ it('logs the exact validation category without logging the model output', async 
       && line.includes('"previewValidation":"copy_too_long"'))).toBe(true);
     expect(JSON.stringify(log.mock.calls)).not.toContain('SEGREDO_DE_TESTE');
   } finally { log.mockRestore(); }
+});
+
+it('uses the same ten-word opening rule for copy and editor regardless of total length', () => {
+  const hook = 'Um  dois\ttrês quatro cinco seis sete oito nove dez onze'.replace('\t', ' ');
+  expect(copyWordCount(hook)).toBe(11);
+  expect(copyWordCount('   ')).toBe(0);
+  const copy = validateCopy({ hook, summary: 'Resumo curto.' }, 'twitter', 'https://blog.com/artigo', 'pt');
+  expect(copy).toMatchObject({ reason: 'hook_too_long', field: 'hook' });
+  expect(copy.units).toBeLessThan(copy.limit);
 });

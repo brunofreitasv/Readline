@@ -45,9 +45,11 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
 }) {
   const locale = useInterfaceLocale();
   const t = distributionCopy(locale);
+  const [editing, setEditing] = useState<Set<string>>(new Set());
   const current = distribution.events.find(event => event.current);
   const retryEvent = published && current?.canRetryPreview === true &&
     (runtimeMode === undefined || current.destinations.every(destination => destination.mode === runtimeMode)) ? current : null;
+  const retryChannel = retryEvent?.destinations.find(item => item.status === 'error') ?? retryEvent?.destinations[0];
   const previous = distribution.events.filter(event => !event.current && !event.legacy && event.destinations.length);
   const hasExternalEffects = previous.some(event => event.destinations.some(destination =>
     destination.armedAt || destination.providerStatus || ['armed', 'uncertain', 'draft', 'scheduled', 'sending', 'sent'].includes(destination.status)));
@@ -89,10 +91,21 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
         {editable && !canEdit && destination.validationReason !== 'canonical_url_invalid' &&
           <p className="studio-meta">{t('O link canônico não pôde ser validado.')}</p>}
         {receipt.postLink && <a href={receipt.postLink} target="_blank" rel="noreferrer">{t("Ver publicação no canal")}</a>}
-        {(destination.previewText || canEdit) && <BufferPreviewEditor destination={destination} event={event}
+        {(destination.previewText || canEdit || editing.has(key)) && <BufferPreviewEditor destination={destination} event={event}
           canEdit={canEdit} canApprove={approve} approvalPending={approving === key}
           disabled={approving !== null || Boolean(consulting)} onApprove={() => onApprove(destination)}
-          onSaved={onPreviewSaved} />}
+          onSaved={onPreviewSaved} onEditingChange={open => setEditing(previous => {
+            const next = new Set(previous);
+            if (open) next.add(key); else next.delete(key);
+            return next;
+          })} />}
+        {retryEvent && retryChannel === destination && onRetryPreview && <div>
+          <button type="button" className="studio-button"
+            disabled={approving !== null || Boolean(consulting) || [...editing].some(item => item.startsWith(retryEvent.eventId + ':'))}
+            onClick={() => onRetryPreview(retryEvent.eventId)}>
+            {approving === retryEvent.eventId ? t("Recolocando na fila…") : t("Tentar gerar prévia novamente")}
+          </button>
+        </div>}
       </li>;
     })}</ul>;
   }
@@ -101,8 +114,6 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
     {current && !current.legacy && current.destinations.length > 0 ? rows(current, published)
       : <p className="studio-meta">{current ? current.legacy ? t("Esta publicação é anterior à integração com Buffer.")
         : t("Não há canais de distribuição para esta publicação.") : t("Não há distribuição ativa para este artigo.")}</p>}
-    {retryEvent && onRetryPreview && <button type="button" className="studio-button" disabled={approving !== null || Boolean(consulting)}
-      onClick={() => onRetryPreview(retryEvent.eventId)}>{approving === retryEvent.eventId ? t("Recolocando na fila…") : t("Tentar gerar prévia novamente")}</button>}
     {previous.length > 0 && <details className="studio-distribution-history">
       <summary>{t("Distribuição de versões anteriores")} <span className="studio-meta">({previous.length})</span></summary>
       <div className="studio-distribution-history-list">
@@ -119,6 +130,8 @@ export function ArticleDistributionStatus({ distribution, published, runtimeMode
 const activeStatuses = new Set<DestinationStatus>(['pending', 'generating', 'ready', 'armed']);
 const distributionReadCache = new Map<string, { at: number; result: Awaited<ReturnType<typeof readArticleDistributionAction>> }>();
 const distributionReadPending = new Map<string, Promise<Awaited<ReturnType<typeof readArticleDistributionAction>>>>();
+
+export const distributionRefreshEvent = 'readline:refresh-distribution';
 
 export async function readArticleDistributionShared(articleId: string, fresh = false) {
   const cached = distributionReadCache.get(articleId);
@@ -166,6 +179,14 @@ export function ArticleDistributionPanel({ articleId, published }: {
       invalidatePendingRead();
     };
   }, [invalidatePendingRead, read]);
+
+  useEffect(() => {
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent<string>).detail === articleId) void read();
+    };
+    window.addEventListener(distributionRefreshEvent, refresh);
+    return () => window.removeEventListener(distributionRefreshEvent, refresh);
+  }, [articleId, read]);
 
   const working = published && current?.runtimeMode && current.distribution.events.some(event => event.current &&
     event.destinations.some(item => item.mode === current.runtimeMode && activeStatuses.has(item.status)));

@@ -2,18 +2,21 @@
 
 import { memo, startTransition, useEffect, useRef, useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
+import { publicationPreviewStatus } from './article-preview-status';
 import { copy } from './editor-copy';
 
 const PREVIEW_IDLE_MS = 100;
 type Output = { html: string; failed: boolean };
-type Rendered = Output & { body: string };
+type Rendered = Output & { body: string; key: string };
+export type ArticleRenderState = { key: string; status: 'loading' | 'ready' | 'error' };
 const failed = { html: '', failed: true };
 
-export const ArticlePreview = memo(function ArticlePreview({ body, source, locale, enabled = true }: {
+export const ArticlePreview = memo(function ArticlePreview({ body, source, locale, enabled = true, mode = 'writing', previewKey = '', onRenderState }: {
   body: string; source: string; locale: string; enabled?: boolean;
+  mode?: 'writing' | 'publication'; previewKey?: string; onRenderState?: (state: ArticleRenderState) => void;
 }) {
   const labels = copy[useInterfaceLocale()];
-  const [rendered, setRendered] = useState<Rendered>({ body: '', html: '', failed: false });
+  const [rendered, setRendered] = useState<Rendered>({ body: '', key: '', html: '', failed: false });
   const enqueue = useRef<((input: string) => void) | null>(null);
 
   useEffect(() => {
@@ -28,7 +31,7 @@ export const ArticlePreview = memo(function ArticlePreview({ body, source, local
       const input = processing;
       processing = null;
       if (!active || input === null) return;
-      if (pending === null) startTransition(() => setRendered({ body: input, ...output }));
+      if (pending === null) startTransition(() => setRendered({ body: input, key: previewKey, ...output }));
       pump();
     };
     const renderFallback = (input: string) => {
@@ -82,13 +85,19 @@ export const ArticlePreview = memo(function ArticlePreview({ body, source, local
       window.clearTimeout(startupTimeout);
       worker?.terminate();
     };
-  }, [enabled]);
+  }, [enabled, previewKey]);
 
   useEffect(() => {
     if (!enabled) return;
     const timer = window.setTimeout(() => enqueue.current?.(body), PREVIEW_IDLE_MS);
     return () => window.clearTimeout(timer);
-  }, [body, enabled]);
+  }, [body, enabled, previewKey]);
+
+  const status = publicationPreviewStatus(previewKey, body, rendered);
+  useEffect(() => {
+    if (mode === 'publication' && enabled) onRenderState?.({ key: previewKey, status });
+  }, [enabled, mode, onRenderState, previewKey, status]);
+  if (mode === 'publication' && status !== 'ready') return null;
 
   return <div className="studio-article-preview-frame" data-preview-source={source} aria-busy={enabled && body !== rendered.body}>
     {rendered.failed ? <p role="status">{labels.previewFailed}</p>

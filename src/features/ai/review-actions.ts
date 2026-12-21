@@ -87,6 +87,9 @@ export async function loadReviewAction(revisionId: string) {
     editorialDraftJob: editorialDraftJob?.reviewScope === 'editorial' && editorialDraftJob.payload?.autoEditorialDraft === true
       ? { id: editorialDraftJob.id, ready: editorialDraftJob.status === 'succeeded' && editorialDraftJob.checkpoint?.editorialStatus === 'completed'
         && editorialDraftJob.payload.editorialDraftApplied !== true } : null,
+    factualAfterEditorial: job?.reviewScope === 'editorial'
+      && (job.status === 'queued' || job.status === 'running' || (job.status === 'succeeded' && job.payload?.editorialDraftApplied !== true))
+      && typeof job.payload?.factualAfterEditorial === 'object' && job.payload.factualAfterEditorial !== null,
     active: job?.status === 'queued' || job?.status === 'running',
     editorialStatus: phaseDisplayStatus(attempts.phases.editorial?.status, true),
     factualStatus: phaseDisplayStatus(attempts.phases.factual?.status, searchEnabled),

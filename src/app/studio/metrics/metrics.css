@@ -93,3 +93,19 @@
   font: inherit;
   font-size: 14px;
 }
+
+.metrics-operation-stage-cards { display: none; }
+
+@media (max-width: 767px) {
+  .metrics-operation-stage-table { display: none; }
+  .metrics-operation-stage-cards {
+    display: grid;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    gap: 12px;
+    overflow-wrap: anywhere;
+  }
+  .metrics-operation-stage-cards dl, .metrics-operation-stage-cards dd { margin: 0; }
+  .metrics-operation-stage-cards summary { min-height: 44px; align-content: center; }
+}

@@ -121,11 +121,27 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
       },
       async generateDistributionPreview(canonicalOrigin) {
         if (!article) throw new Error('Article fixture required');
-        const { rows } = await db.query('select public.claim_buffer_preview() as result');
-        const claim = rows[0]?.result;
-        if (claim?.event?.articleId !== article.article_id || claim.channels.length !== 1) {
-          throw new Error('Expected a preview job with one test channel');
-        }
+        // This suite shares a loopback database. Other scenarios may leave
+        // queued work intentionally; keep the production priority rule, while
+        // holding those unrelated queued jobs for the duration of this claim.
+        const claim = await db.transaction(async (tx) => {
+          const { rows: held } = await tx.query(`select j.id, j.available_at::text as available_at
+            from public.jobs j left join public.article_revisions r on r.id=j.revision_id
+            left join public.publication_outbox o on o.event_id=j.publication_event_id
+            where j.kind in ('review','distribution_preview') and j.status='queued'
+            and coalesce(o.article_id,r.article_id) is distinct from $1`, [article.article_id]);
+          await tx.query(`update public.jobs set available_at='infinity' where id=any($1::uuid[])`,
+            [held.map(job => job.id)]);
+          const { rows } = await tx.query('select public.claim_buffer_preview() as result');
+          for (const job of held) {
+            await tx.query('update public.jobs set available_at=$2 where id=$1', [job.id, job.available_at]);
+          }
+          const result = rows[0]?.result;
+          if (result?.event?.articleId !== article.article_id || result.channels?.length !== 1) {
+            throw new Error('Expected a preview job with one test channel');
+          }
+          return result;
+        });
         const fields = { hook: 'Gancho do artigo', summary: 'Este texto explica o fluxo de revisão.' };
         const channelId = claim.channels[0].channelId;
         const copy = [fields.hook, fields.summary, 'Veja o post completo em:\n' + canonicalOrigin + '/pt/artigos/' + claim.slug].join('\n\n');

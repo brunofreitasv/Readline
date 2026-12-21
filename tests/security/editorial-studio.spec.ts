@@ -59,7 +59,7 @@ for (const width of [390, 1440]) {
     await expect(field).toHaveAccessibleDescription(/Até três fontes opcionais/);
     const layout = await field.evaluate(element => {
       const label = (element as HTMLTextAreaElement).labels?.[0];
-      const help = document.getElementById(element.getAttribute('aria-describedby') ?? '');
+      const help = document.getElementById(element.getAttribute('aria-describedby')?.split(' ')[0] ?? '');
       if (!label || !help) throw new Error('Missing source field label or instructions');
       return {
         gapAfterHelp: label.getBoundingClientRect().top - help.getBoundingClientRect().bottom,
@@ -74,6 +74,9 @@ for (const width of [390, 1440]) {
     expect(layout.font).toBe(layout.studioFont);
     expect(layout.overflow).toBe(false);
     await field.fill('https://example.test/source');
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(field).toHaveAccessibleDescription(/1 de 3 fontes.*Linha 1:/);
+    await expect(page.getByRole('button', { name: 'Revisar com IA' })).toBeDisabled();
     await page.getByRole('link', { name: 'Escrever', exact: true }).click();
     await page.getByRole('link', { name: 'Revisar', exact: true }).click();
     await expect(field).toHaveValue('https://example.test/source');
@@ -190,7 +193,8 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   await expect(page.locator('.studio-article-preview strong')).toHaveText('Git');
   const save = page.getByRole('button', { name: 'Salvar versão', exact: true });
   await expect(save).toHaveCount(1);
-  await expect(page.locator('.studio-editor-header').getByRole('button', { name: 'Salvar versão', exact: true })).toBeInViewport();
+  await expect(page.locator('.studio-editor-sticky').getByRole('button', { name: 'Salvar versão', exact: true })).toBeInViewport();
+  await expect(page.locator('.studio-editing-title')).toHaveCSS('white-space', 'normal');
   await page.getByRole('button', { name: 'Texto', exact: true }).focus();
   await page.keyboard.press('Enter');
   await expect.poll(() => body.evaluate(element => [(element as HTMLTextAreaElement).selectionStart, (element as HTMLTextAreaElement).selectionEnd])).toEqual([3, 6]);
@@ -198,10 +202,10 @@ test('responsive writing keeps one rendered preview, restores selection, and kee
   const scrollAndCheckStickyLayout = async () => {
     await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
     await expect.poll(() => page.locator('.studio-editor-sticky').evaluate(sticky => {
-      // Read both boxes in one frame; pending font/layout updates can move the whole header.
-      const header = sticky.querySelector('.studio-editor-header')!.getBoundingClientRect();
+      const header = document.querySelector('.studio-editor-header')!.getBoundingClientRect();
       const navigation = sticky.querySelector('.studio-step-nav')!.getBoundingClientRect();
-      return header.bottom <= navigation.top && navigation.top >= 0 && navigation.bottom <= innerHeight;
+      return header.bottom <= 0 && navigation.top >= 0 && navigation.bottom <= innerHeight
+        && sticky.getBoundingClientRect().height < 140;
     })).toBe(true);
   };
   await scrollAndCheckStickyLayout();
@@ -243,13 +247,13 @@ test('cannot approve a preview whose full review is missing or failed; retries r
       await setFault(mode);
       await page.goto('/studio/articles/' + articleId + '?step=publish');
       await expect(page.getByText('Não foi possível sincronizar a revisão e a publicação.')).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Publicar no blog', exact: true })).toHaveCount(0);
       await expect(page.getByRole('group', { name: 'Confirmações factuais' })).toHaveCount(0);
       await setFault(null);
       await page.getByRole('button', { name: 'Atualizar revisão e prévia' }).click();
       await expect(page.getByText(/Algumas afirmações não têm evidência suficiente/)).toBeVisible();
       await expect(page.getByRole('checkbox', { name: /Publicar apesar/ })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Publicar', exact: true })).toBeEnabled();
+      await expect(page.getByRole('button', { name: 'Publicar no blog', exact: true })).toBeEnabled();
     }
   } finally {
     await setFault(null);
@@ -372,6 +376,46 @@ test('clicking a partly visible review item does not reposition the page', async
   expect(after).toBe(point.scroll);
 });
 
+test('publish waits for the exact article preview and can retry a render failure', async ({ page }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1', 'Requires migrated loopback article fixture');
+  await page.addInitScript(() => {
+    type Reply = (value: { html: string; failed: boolean }) => void;
+    const waiting = new Set<Reply>();
+    let next: { html: string; failed: boolean } | null = null;
+    class ControlledWorker {
+      onmessage?: (event: { data: unknown }) => void;
+      reply: Reply = data => this.onmessage?.({ data });
+      constructor() { queueMicrotask(() => this.onmessage?.({ data: 'ready' })); }
+      postMessage() { if (next) this.reply(next); else waiting.add(this.reply); }
+      terminate() { waiting.delete(this.reply); }
+    }
+    Object.defineProperty(window, 'Worker', { value: ControlledWorker });
+    Object.assign(window, { releaseArticlePreview(failed: boolean) {
+      next = { html: failed ? '' : '<p>Prévia sintética renderizada</p>', failed };
+      for (const reply of waiting) reply(next);
+      waiting.clear();
+    } });
+  });
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/' + articleId + '?step=publish');
+  const preview = page.getByRole('region', { name: 'Prévia exata da publicação' });
+  await expect(preview.getByText(/Carregando a prévia da versão/)).toBeVisible();
+  const publish = preview.getByRole('button', { name: /^(?:Publicar|Atualizar) no blog$/ });
+  await expect(publish).toBeDisabled();
+  const release = (fail: boolean) => page.evaluate(value =>
+    (window as unknown as { releaseArticlePreview: (value: boolean) => void }).releaseArticlePreview(value), fail);
+  await release(true);
+  await expect(preview.getByText(/Não foi possível renderizar a prévia/)).toBeVisible();
+  await expect(preview.locator('.studio-article-preview')).toHaveCount(0);
+  await expect(publish).toBeDisabled();
+  await release(false);
+  await preview.getByRole('button', { name: 'Tentar carregar prévia novamente' }).click();
+  await expect(preview.getByText('Prévia sintética renderizada')).toBeVisible();
+  await expect(publish).toBeEnabled();
+});
+
 test('batch edits require a preview, preserve unsaved text, and publish the exact saved revision', async ({ page, context, request }) => {
   test.setTimeout(150_000);
   type DistributionFixtureSnapshot = {
@@ -409,7 +453,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(first).toBeChecked();
   await page.getByRole('checkbox', { name: /Selecionar: Segunda frase/ }).check();
   await expect(page.getByRole('button', { name: 'Aplicar e salvar nova revisão' })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Prévia das alterações (2)' }).click();
+  await page.getByRole('region', { name: 'Revisão editorial' }).getByRole('button', { name: 'Prévia das alterações (2)' }).click();
   await expect(page.locator('del')).toHaveText(['Primeira frase.', 'Segunda frase.']);
   await expect(page.locator('ins')).toHaveText('Primeira edição.');
   const apply = page.getByRole('button', { name: 'Aplicar e salvar nova revisão' });
@@ -426,7 +470,7 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await page.getByRole('checkbox', { name: /Selecionar: Primeira frase/ }).check();
   await page.getByRole('checkbox', { name: /Selecionar: Segunda frase/ }).check();
-  await page.getByRole('button', { name: 'Prévia das alterações (2)' }).click();
+  await page.getByRole('region', { name: 'Revisão editorial' }).getByRole('button', { name: 'Prévia das alterações (2)' }).click();
   await page.evaluate(() => {
     const scrollIntoView = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = function (...args) {
@@ -438,7 +482,11 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   });
   await apply.click();
   await expect(page.getByText('Sugestões salvas em uma nova revisão')).toBeVisible();
-  await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
+  if (process.env.READLINE_TEST_SOURCE_FORM === '1') {
+    await expect(page.getByText('Opções de checagem factual', { exact: true })).toBeVisible();
+  } else {
+    await expect(page.getByText('Busca de fontes indisponível', { exact: true })).toBeVisible();
+  }
   const appliedResult = page.getByRole('heading', { name: 'Revisão feita na v1', exact: true });
   await expect(appliedResult).toBeAttached();
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -466,16 +514,17 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Publicar artigo', exact: true })).toBeFocused();
   await expect(page.getByText('Preparar uma prévia editável. Nada é enviado ao Buffer sem sua aprovação.')).toBeVisible();
-  const publish = page.getByRole('button', { name: 'Publicar', exact: true });
+  const publish = page.getByRole('button', { name: 'Publicar no blog', exact: true });
   await expect(page.getByText(/Algumas afirmações não têm evidência suficiente/)).toBeVisible();
   await expect(page.getByRole('checkbox', { name: /Publicar apesar/ })).toHaveCount(0);
   await expect(publish).toBeEnabled();
   await second.getByRole('button', { name: 'Revisar com IA' }).click();
   await second.getByRole('link', { name: 'Publicar', exact: true }).click();
-  await expect(second.getByText('Aguarde ou cancele a revisão para publicar', { exact: true })).toBeVisible();
+  await expect(second.getByRole('region', { name: 'Prévia exata da publicação' }).getByRole('status').filter({ hasText: 'Aguarde ou cancele a revisão para publicar' })).toBeVisible();
   await expect(second.getByRole('checkbox', { name: /Estou ciente de que a checagem factual/ })).toHaveCount(0);
-  await expect(second.getByRole('button', { name: 'Publicar', exact: true })).toBeDisabled();
-  await second.getByRole('link', { name: 'Revisar', exact: true }).click();
+  await expect(second.getByRole('button', { name: 'Publicar no blog', exact: true })).toBeDisabled();
+  await second.getByRole('button', { name: 'Acompanhar revisão' }).click();
+  await expect(second.locator('#review-active-status')).toBeFocused();
   await second.getByRole('button', { name: 'Cancelar revisão' }).click();
   await expect(second.getByRole('button', { name: 'Cancelar revisão' })).toHaveCount(0);
   await publish.click();
@@ -508,8 +557,31 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await expect(firstChannel.getByText('Aguardando sua aprovação', { exact: true })).toBeVisible();
   await expect(firstChannel.getByText(/Gancho do artigo/)).toBeVisible();
   await firstChannel.getByRole('button', { name: 'Editar prévia' }).click();
+  await firstChannel.getByRole('button', { name: 'Cancelar edição' }).click();
+  await expect(firstChannel.getByRole('textbox', { name: 'Abertura' })).toHaveCount(0);
+  await firstChannel.getByRole('button', { name: 'Editar prévia' }).click();
   await firstChannel.getByRole('textbox', { name: 'Abertura' }).fill('Abertura revisada');
+  await firstChannel.getByRole('button', { name: 'Cancelar edição' }).click();
+  await expect(firstChannel.getByText('Descartar as alterações que ainda não foram salvas?')).toBeVisible();
+  await firstChannel.getByRole('button', { name: 'Continuar editando' }).click();
+  await expect(firstChannel.getByRole('textbox', { name: 'Abertura' })).toHaveValue('Abertura revisada');
   await expect(firstChannel.getByRole('button', { name: 'Aprovar envio ao Buffer' })).toBeHidden();
+  await second.goto(page.url());
+  const concurrent = second.locator('.studio-distribution-card').first();
+  await concurrent.getByRole('button', { name: 'Editar prévia' }).click();
+  await concurrent.getByRole('textbox', { name: 'Abertura' }).fill('Abertura da outra aba');
+  await concurrent.getByRole('button', { name: 'Salvar prévia' }).click();
+  await expect(concurrent.locator('.studio-plain-preview')).toContainText('Abertura da outra aba');
+  await page.getByRole('button', { name: 'Recarregar dados do Readline' }).click();
+  await expect(firstChannel.getByText(/Copie seu texto antes de fechar/)).toBeVisible();
+  await expect(firstChannel.getByRole('textbox', { name: 'Abertura' })).toHaveValue('Abertura revisada');
+  await expect(firstChannel.getByRole('button', { name: 'Salvar prévia' })).toBeDisabled();
+  await expect(firstChannel.getByRole('button', { name: 'Copiar minha edição' })).toBeVisible();
+  await firstChannel.getByRole('button', { name: 'Cancelar edição' }).click();
+  await firstChannel.getByRole('button', { name: 'Descartar alterações' }).click();
+  await firstChannel.getByRole('button', { name: 'Editar prévia' }).click();
+  await expect(firstChannel.getByRole('textbox', { name: 'Abertura' })).toHaveValue('Abertura da outra aba');
+  await firstChannel.getByRole('textbox', { name: 'Abertura' }).fill('Abertura revisada');
   await firstChannel.getByRole('button', { name: 'Salvar prévia' }).click();
   await expect(firstChannel.getByText('Prévia salva. Aprove esta versão para enviar ao Buffer.')).toBeVisible();
   await expect(firstChannel.locator('.studio-plain-preview')).toContainText('Abertura revisada');
@@ -538,14 +610,22 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
   await page.getByRole('link', { name: 'Publicar', exact: true }).click();
   await expect(page.getByText('Preparar uma prévia editável. Nada é enviado ao Buffer sem sua aprovação.')).toBeVisible();
-  const update = page.getByRole('button', { name: 'Publicar atualização', exact: true });
+  const update = page.getByRole('button', { name: 'Atualizar no blog', exact: true });
   await expect(update).toBeEnabled();
   // The preview was approved against a live original. A concurrent
   // withdrawal must not be undone by submitting that earlier preview.
   await second.reload();
   await second.getByRole('link', { name: 'Publicar', exact: true }).click();
-  second.once('dialog', dialog => dialog.accept());
-  await second.getByRole('button', { name: 'Retirar do blog', exact: true }).click();
+  const withdraw = second.getByRole('button', { name: 'Retirar do blog', exact: true });
+  await withdraw.click();
+  const dialog = second.getByRole('dialog', { name: 'Retirar do blog' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText(/não altera nada no Buffer/)).toBeVisible();
+  await second.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(withdraw).toBeFocused();
+  await withdraw.click();
+  await dialog.getByRole('button', { name: 'Confirmar retirada' }).click();
   await expect(second.getByText('Retirado do blog.', { exact: true })).toBeVisible();
   await update.click();
   await expect(page.getByText(/A publicação no blog mudou/)).toBeVisible();
@@ -593,6 +673,8 @@ test('batch edits require a preview, preserve unsaved text, and publish the exac
   await summary.fill('Resumo válido para testar a abertura fora do limite.');
   await hook.fill('Uma abertura com onze palavras para reprovar esta cópia sintética de teste agora');
   await expect(currentDestination.getByText('A abertura deve ter no máximo dez palavras.')).toBeVisible();
+  await expect(hook).toHaveAccessibleDescription(/13 \/ 10 palavras na abertura.*no máximo dez palavras/);
+  await expect(page.getByRole('button', { name: 'Tentar gerar prévia novamente' })).toBeDisabled();
   await expect(currentDestination.getByRole('button', { name: 'Salvar prévia' })).toBeDisabled();
   expect((await snapshot()).destinations.find(destination => destination.channel_id === 'fixture-x')).toMatchObject({
     status: 'error', error_code: 'INVALID_PREVIEW', preview_version: 0, preview_hash: null, approved_at: null,

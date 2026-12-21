@@ -110,7 +110,7 @@ test('article diagnostics open lazily, separate workflows, and paginate without 
   await expect(publishSummary).toBeHidden();
   await page.goto('/studio/metrics?window=7d');
   await expect(page.getByRole('link', { name: '7d' })).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByRole('rowheader', { name: 'Consultar Gemini' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Consultar Gemini' })).toBeVisible();
   const operations = page.getByRole('region', { name: 'Operação', exact: true });
   const queues = operations.getByRole('region', { name: 'Filas prontas para execução' });
   await expect(queues.getByText('Maior espera: —').first()).toBeVisible();

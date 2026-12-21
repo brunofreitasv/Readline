@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
 import { formatStudioTime } from '@/lib/studio-time';
 import type { DistributionEvent } from '@/features/distribution/types';
-import { readArticleDistributionShared } from '@/features/distribution/article-panel';
+import { distributionRefreshEvent, readArticleDistributionShared } from '@/features/distribution/article-panel';
 import { readStudioDiagnosticsAction } from './studio-actions';
 import { activeDiagnosticError, currentDiagnosticEventId, formatDiagnosticRetry, groupReviewDiagnostics, summarizeDiagnosticRun, timelineCopy } from './studio-copy';
 import { diagnosticCodeLabel, diagnosticStageLabel, isKnownDiagnosticCode } from './studio-labels';
@@ -15,6 +15,7 @@ type DiagnosticScope = DiagnosticsInput['scope'];
 export function ArticleDiagnostics({ articleId, step }: { articleId: string; step: 'review' | 'publish' }) {
   const t = timelineCopy(useInterfaceLocale());
   const [open, setOpen] = useState(false);
+  const [refresh, setRefresh] = useState(0);
   return <details id={step === 'review' ? 'article-diagnostics' : 'article-publishing-diagnostics'}
     className="studio-panel studio-history-details" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>{step === 'review' ? t.reviewTitle : t.publishTitle}</summary>
@@ -24,43 +25,42 @@ export function ArticleDiagnostics({ articleId, step }: { articleId: string; ste
       </div> : <>
         <section className="studio-stack" aria-label={t.blog}>
           <h3>{t.blog}</h3>
-          <DiagnosticList articleId={articleId} scope="publication" events={[]} />
+          <DiagnosticList articleId={articleId} scope="publication" events={[]} refresh={refresh} />
         </section>
         <section className="studio-stack studio-panel-divider" aria-label={t.distribution}>
           <h3>{t.distribution}</h3>
-          <DistributionDiagnostics articleId={articleId} />
+          <DistributionDiagnostics articleId={articleId} refresh={refresh} />
         </section>
+        <div><button className="studio-button" type="button" onClick={() => {
+          setRefresh(value => value + 1);
+          window.dispatchEvent(new CustomEvent(distributionRefreshEvent, { detail: articleId }));
+        }}>{t.retry}</button></div>
       </>}
     </div>}
   </details>;
 }
 
-function DistributionDiagnostics({ articleId }: { articleId: string }) {
+function DistributionDiagnostics({ articleId, refresh }: { articleId: string; refresh: number }) {
   const t = timelineCopy(useInterfaceLocale());
   const [events, setEvents] = useState<DistributionEvent[] | null>(null);
   const [error, setError] = useState(false);
-  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let active = true;
-    void readArticleDistributionShared(articleId).then(result => {
+    void readArticleDistributionShared(articleId, refresh > 0).then(result => {
       if (!active) return;
-      if (result.ok) setEvents(result.distribution.events);
+      if (result.ok) { setEvents(result.distribution.events); setError(false); }
       else setError(true);
     }).catch(() => { if (active) setError(true); });
     return () => { active = false; };
-  }, [articleId, attempt]);
-  if (error) return <>
-    <p className="studio-feedback" role="status">{t.error}</p>
-    <button className="studio-button" type="button" onClick={() => {
-      setError(false);
-      setAttempt(value => value + 1);
-    }}>{t.retry}</button>
+  }, [articleId, refresh]);
+  return <>
+    {error && <p className="studio-feedback" role="status">{t.error}</p>}
+    {!events && !error && <p className="studio-meta" role="status">{t.loading}</p>}
+    {events && <DiagnosticList articleId={articleId} scope="distribution" events={events} refresh={refresh} />}
   </>;
-  if (!events) return <p className="studio-meta" role="status">{t.loading}</p>;
-  return <DiagnosticList articleId={articleId} scope="distribution" events={events} />;
 }
 
-function DiagnosticList({ articleId, scope, events }: { articleId: string; scope: DiagnosticScope; events: DistributionEvent[] }) {
+function DiagnosticList({ articleId, scope, events, refresh = 0 }: { articleId: string; scope: DiagnosticScope; events: DistributionEvent[]; refresh?: number }) {
   const locale = useInterfaceLocale();
   const t = timelineCopy(locale);
   const [rows, setRows] = useState<StudioDiagnostic[]>([]);
@@ -70,7 +70,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   const [loading, setLoading] = useState(false);
   const [copyState, setCopyState] = useState<{ id: string; copied: boolean } | null>(null);
   const [eventId, setEventId] = useState(() => currentDiagnosticEventId(events));
-  const selectedEventId = eventId || currentDiagnosticEventId(events) || events[0]?.eventId || '';
+  const selectedEventId = (events.some(event => event.eventId === eventId) ? eventId : null) || currentDiagnosticEventId(events) || events[0]?.eventId || '';
 
   async function copyId(id: string) {
     try {
@@ -87,7 +87,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
 
   const load = useCallback(async (cursor?: StudioDiagnostic) => {
     if (scope === 'distribution' && !selectedEventId) { setRows([]); setLoaded(true); setMore(false); setError(false); return; }
-    if (busy.current) return;
+    if (busy.current && cursor) return;
     busy.current = true;
     const request = ++generation.current;
     setLoading(true);
@@ -112,7 +112,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timer);
-  }, [load]);
+  }, [load, refresh]);
 
   function renderRows(items: StudioDiagnostic[]) {
     return <ol className="studio-distribution-list">{items.map(row => {
@@ -168,7 +168,7 @@ function DiagnosticList({ articleId, scope, events }: { articleId: string; scope
         {renderRows(groupRows)}
       </details>) : renderRows(rows))}
     {!loading && more && <button className="studio-button" type="button" onClick={() => void load(rows.at(-1))}>{t.more}</button>}
-    {(loaded || error || loading && rows.length > 0) && <button className="studio-button" type="button"
+    {scope === 'review' && (loaded || error || loading && rows.length > 0) && <button className="studio-button" type="button"
       aria-disabled={loading || undefined} onClick={() => { if (!loading) void load(); }}>{t.retry}</button>}
   </>;
 }
