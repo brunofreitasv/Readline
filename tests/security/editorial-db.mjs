@@ -282,6 +282,7 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     approve_and_publish_review_v5: ['select public.approve_and_publish_review_v5($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as value',
       ['revision_id','expected_hash','acknowledged_finding_ids','expected_review_job_id','expected_review_status','expected_lifecycle_token',
         'acknowledged_gap','expected_requirements_token','expected_effects_token','effects_attestation']],
+    soft_delete_article: ['select public.soft_delete_article($1) as value',['article_id']],
     unpublish_article: ['select public.unpublish_article($1,$2) as value',['article_id','locale']],
     owner_article_distribution: ['select public.owner_article_distribution($1) as value',['article_id']],
     owner_studio_article_index: ['select coalesce(jsonb_agg(to_jsonb(x)),\'[]\'::jsonb) as value from public.owner_studio_article_index() x', []],

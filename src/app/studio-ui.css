@@ -90,6 +90,30 @@
   --studio-button-text: var(--studio-danger);
 }
 
+.studio-surface .studio-dialog .studio-button--danger {
+  --studio-button-background: var(--studio-danger);
+  --studio-button-text: var(--studio-action-text);
+}
+
+.studio-dialog {
+  box-sizing: border-box;
+  width: min(calc(100% - 2rem), 28rem);
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 1.5rem);
+  overflow: auto;
+  color: var(--editorial-text);
+  background: var(--editorial-surface);
+  border: 1px solid var(--editorial-border);
+  border-radius: 12px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.25);
+}
+
+.studio-dialog::backdrop { background: rgb(0 0 0 / 0.55); }
+.studio-dialog-content { display: grid; gap: 0.75rem; }
+.studio-dialog-content :is(h2, p) { margin: 0; }
+.studio-dialog-content h2 { font-size: 1.25rem; }
+.studio-dialog .studio-actions { justify-content: flex-end; margin-block-start: 0.5rem; }
+
 .studio-surface .studio-button:enabled:hover,
 .studio-surface a.studio-button:hover {
   text-decoration: underline;

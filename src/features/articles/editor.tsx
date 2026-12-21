@@ -89,7 +89,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     // A clickable control is already reachable. Only reveal focus reached without a pointer.
     if (pointerFocus.current) return;
     const target = event.target;
-    if (!(target instanceof HTMLElement) || target.id === step + '-heading' || stickyHeaderRef.current?.contains(target)) return;
+    if (!(target instanceof HTMLElement) || target.id === step + '-heading' || target.closest('dialog')
+      || stickyHeaderRef.current?.contains(target)) return;
     requestAnimationFrame(() => {
       const stickyBottom = stickyHeaderRef.current?.getBoundingClientRect().bottom ?? 0;
       if (!pointerFocus.current && target.isConnected && document.activeElement === target && target.getBoundingClientRect().top < stickyBottom + 12) {
@@ -101,6 +102,8 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
   const { step, navigate } = useStudioStep();
   const mainRef = useRef<HTMLElement>(null);
   const stickyHeaderRef = useRef<HTMLDivElement>(null);
+  const removeDialogRef = useRef<HTMLDialogElement>(null);
+  const [removeFailed, setRemoveFailed] = useState(false);
   const [draft, setDraft] = useState(initial);
   const [tagText, setTagText] = useState(initial.tags.join(', '));
   const [head, setHead] = useState(current);
@@ -375,15 +378,24 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
     catch { return false; }
   }, [draft.body, editorialReview, head, history]);
 
+  function openRemoveDialog() {
+    if (dirty.current) return;
+    setRemoveFailed(false);
+    removeDialogRef.current?.showModal();
+  }
+
   async function deleteDraft() {
-    if (step !== 'write' || !draft.articleId || !hydrated || busy || applyingReview
-      || needsReconciliation || dirty.current || !window.confirm(labels.confirmRemove)) return;
+    const dialog = removeDialogRef.current;
+    if (!dialog?.open || step !== 'write' || !draft.articleId || !hydrated || busy || applyingReview
+      || needsReconciliation || dirty.current) return;
     setBusy(true);
+    setRemoveFailed(false);
     try {
       await deleteDraftAction(draft.articleId);
+      dialog.close();
       router.replace('/studio');
     } catch {
-      setStatus('removeFailed');
+      setRemoveFailed(true);
     } finally {
       setBusy(false);
     }
@@ -436,13 +448,30 @@ export function ArticleEditor({ initial, current, history: initialHistory, archi
             ? step === 'write' ? labels.save : labels.saveVersionContinue
             : nextAction[step]}
         </button>
-        {step === 'write' && draft.articleId && <button className="studio-button studio-button--danger studio-edit-quiet"
-          type="button" disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
-          onClick={() => void deleteDraft()}>{labels.remove}</button>}
+        {step === 'write' && draft.articleId && <button className="studio-button studio-button--danger"
+          type="button" aria-haspopup="dialog" disabled={!hydrated || applyingReview || busy || hasUnsavedChanges || needsReconciliation}
+          onClick={openRemoveDialog}>{labels.remove}</button>}
       </div>
     </header>
     <StudioStepNavigation step={step} onChange={navigate} labels={stepLabels} />
     </div>
+    {step === 'write' && draft.articleId && <dialog ref={removeDialogRef} className="studio-dialog"
+      aria-labelledby="remove-article-title" aria-describedby="remove-article-description"
+      onCancel={event => { if (busy) event.preventDefault(); }}>
+      <div className="studio-dialog-content">
+        <h2 id="remove-article-title">{labels.confirmRemove}</h2>
+        <p><strong lang={draft.locale}>{draft.title || labels.untitled}</strong></p>
+        <p id="remove-article-description">{labels.removeDescription}</p>
+        {removeFailed && <p className="studio-feedback" role="alert">{labels.removeFailed}</p>}
+        <div className="studio-actions">
+          <button className="studio-button" type="button" disabled={busy}
+            onClick={() => removeDialogRef.current?.close()}>{labels.cancelRemove}</button>
+          <button className="studio-button studio-button--danger" type="button"
+            disabled={busy || applyingReview || hasUnsavedChanges || needsReconciliation}
+            onClick={() => void deleteDraft()}>{busy ? labels.removing : labels.remove}</button>
+        </div>
+      </div>
+    </dialog>}
     {needsReconciliation && <section className="studio-panel studio-flow" aria-labelledby="draft-conflict-heading">
       <h2 id="draft-conflict-heading">{labels.compareVersions}</h2>
       {!competingDraft ? <p role="status">{competingDraft === undefined ? labels.loadingCompetingDraft : labels.competingDraftFailed}</p>
