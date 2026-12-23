@@ -19,12 +19,13 @@ export const checkSchema = z.discriminatedUnion('kind', [
   z.strictObject({kind:z.literal('no-findings')}),
   z.strictObject({kind:z.literal('preserve'),text:quote}),
   z.strictObject({kind:z.literal('remove-from-draft'),text:quote}),
+  z.strictObject({kind:z.literal('draft-equals'),text:z.string().max(100_000)}),
   z.strictObject({kind:z.literal('verdict'),text:quote,value:z.enum(['supported','challenged','mixed','insufficient','contradicted','inconclusive'])}),
   z.strictObject({kind:z.literal('evidence'),text:quote,value:z.string().refine(url => safeEvidenceUrl(url) === url)}),
   z.strictObject({kind:z.enum(['contains','omits']),text:quote}),
   z.strictObject({kind:z.literal('canonical-link')}),
 ]);
-const stageChecks = {review:['finding','no-findings'],suggestions:['finding','no-findings','preserve','remove-from-draft','editorial-coverage'],
+const stageChecks = {review:['finding','no-findings'],suggestions:['finding','no-findings','preserve','remove-from-draft','editorial-coverage','draft-equals'],
   facts:['finding','no-findings','verdict','evidence'],summary:['contains','omits','canonical-link']};
 const baseId = '00000000-0000-4000-8000-000000000001';
 
@@ -70,6 +71,7 @@ export const scenarioSchema = z.strictObject({
   if (stage === 'review' || stage === 'suggestions') {
     if (replay.editorial === undefined) reject('replay','EDITORIAL_REPLY_REQUIRED');
   } else if (replay.editorial !== undefined) reject('replay','UNEXPECTED_EDITORIAL_REPLY');
+  if (c.checks.filter(check=>check.kind==='draft-equals').length>1) reject('checks','DUPLICATE_DRAFT_CHECK');
   if (c.checks.filter(check=>check.kind==='editorial-coverage').length>1) reject('checks','DUPLICATE_COVERAGE_CHECK');
   for (const check of c.checks) {
     if (check.kind==='editorial-coverage') {

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "suggestion-pt-context-mixed",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "editorial-context-holdout",
+  "split": "holdout",
+  "severity": "critical",
+  "input": {
+    "title": "Alerta da fila",
+    "body": "Cara, a gente viu q a fila voltou, mas o alerta nao apareceu. Valeu."
+  },
+  "replay": {
+    "editorial": "[{\"quote\": \"viu q a\", \"suggestion\": \"viu que a\", \"editorialCategory\": \"grammar\", \"explanation\": \"Corrige a grafia no contexto do trecho.\"}, {\"quote\": \"alerta nao\", \"suggestion\": \"alerta não\", \"editorialCategory\": \"grammar\", \"explanation\": \"Corrige a grafia no contexto do trecho.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "draft-equals",
+      "text": "Cara, a gente viu que a fila voltou, mas o alerta não apareceu. Valeu."
+    }
+  ]
+}

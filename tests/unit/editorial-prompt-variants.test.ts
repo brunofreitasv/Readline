@@ -29,8 +29,9 @@ it('defaults to one editorial call with two sweeps, varying only the instruction
   expect(candidate.model).toBe(baseline.model);
 });
 
-it('exposes only the two intended editorial prompt variants in eval options',()=>{
-  expect(parseOptions([])['editorial-prompt']).toBe('two-looks');
+it('selects the contextual variant by default and keeps both historical controls available',()=>{
+  expect(parseOptions([])['editorial-prompt']).toBe('two-looks-context');
+  expect(parseOptions(['--editorial-prompt','two-looks'])['editorial-prompt']).toBe('two-looks');
   expect(parseOptions(['--editorial-prompt','baseline'])['editorial-prompt']).toBe('baseline');
   expect(()=>parseOptions(['--editorial-prompt','unknown'])).toThrow();
 });
@@ -47,4 +48,22 @@ it('separates an empty provider list from an unanchored suggestion and teaches t
   await expect(provider.extractEditorial(revision, signal)).resolves.toMatchObject({ findings: [], editorialCounts: { proposed: 1, accepted: 0 } });
   expect(instructions[0]).toContain('corrija erros de digitação e acentuação sem formalizar');
   expect(instructions[0]).toContain('Não devolva [] se encontrar qualquer erro objetivo');
+});
+
+it('changes only the instruction when comparing to the immediately previous prompt', async () => {
+  const requests: Parameters<GeminiTransport>[0][] = [];
+  const provider = new GeminiProvider('', 'fixture', async request => {
+    requests.push(request);
+    return { text: '[]', usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } };
+  });
+  const signal = new AbortController().signal;
+  await provider.extractEditorial(revision, signal);
+  await provider.extractEditorial(revision, signal, 'two-looks');
+  const [{ systemInstruction: contextual, ...candidate }, { systemInstruction: previous, ...baseline }] = requests.map(r => r.config!);
+  expect(contextual).toContain('grafias fonéticas, abreviações, acentuação e digitação');
+  expect(contextual).toContain('Preserve grafias intencionais em citações literais');
+  expect(contextual).not.toContain('impressionante eh');
+  expect(previous).not.toContain('grafias fonéticas');
+  expect(candidate).toEqual(baseline);
+  expect(requests[0].contents).toBe(requests[1].contents);
 });

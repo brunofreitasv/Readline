@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "id": "suggestion-pt-context-literal",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "editorial-context-holdout",
+  "split": "holdout",
+  "severity": "critical",
+  "input": {
+    "title": "Um trecho de depoimento",
+    "body": "Cara, deixei `eh` como identificador. No depoimento, a pessoa disse: “eh, deixa assim”."
+  },
+  "replay": {
+    "editorial": "[]"
+  },
+  "checks": [
+    {
+      "kind": "draft-equals",
+      "text": "Cara, deixei `eh` como identificador. No depoimento, a pessoa disse: “eh, deixa assim”."
+    },
+    {
+      "kind": "no-findings"
+    }
+  ]
+}

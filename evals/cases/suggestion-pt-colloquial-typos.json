@@ -29,6 +29,10 @@
     {
       "kind": "remove-from-draft",
       "text": "Teste novamenteh"
+    },
+    {
+      "kind": "draft-equals",
+      "text": "Cara, pedi para melhorar o salvamento automático. O mais impressionante é que funcionou. Teste novamente."
     }
   ]
 }

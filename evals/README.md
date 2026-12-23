@@ -60,17 +60,22 @@ Exit codes: **0** fully adjudicated and all pass; **1** quality failure when com
 
 ### Comparing editorial prompts
 
-The editorial stage uses one request. Compare the prior instruction (`baseline`) to
-the two-read instruction (`two-looks`, the default) on the same checkout and with
-the same Gemini model, budget, evidence mode and grading inputs. For example, run
-the labeled suggestion cases three times per variant (set the cap and the
-server-side Gemini settings for your configured model):
+The editorial stage uses one request. Compare the previous two-read prompt
+(`two-looks`) with the contextual variant (`two-looks-context`, the default)
+on the same checkout, with the same Gemini model, budget and grading inputs.
+The older `baseline` remains available. For example, run the Portuguese
+context holdout cases five times per variant:
 
 ```sh
-npm run eval -- --mode live --env-file .env.local --stage suggestions --repeat 3 --max-usd 0.05 --editorial-prompt baseline --report suggestions-baseline
-npm run eval -- --mode live --env-file .env.local --stage suggestions --repeat 3 --max-usd 0.05 --editorial-prompt two-looks --report suggestions-two-looks
-npm run eval -- --baseline suggestions-baseline --candidate suggestions-two-looks
+npm run eval -- --mode live --env-file .env.local --family editorial-context-holdout --repeat 5 --max-usd 0.05 --editorial-prompt two-looks --report context-before
+npm run eval -- --mode live --env-file .env.local --family editorial-context-holdout --repeat 5 --max-usd 0.05 --editorial-prompt two-looks-context --report context-after
+npm run eval -- --baseline context-before --candidate context-after
 ```
+
+To repeat the original report, substitute `--case suggestion-pt-phonetic-verb`
+for `--family` and use new report names. `draft-equals` checks the exact applied
+draft for tightly scoped grammar cases so deleting or rewriting a sentence
+cannot pass. Use the other checks and human rubrics for open-ended editing.
 
 Run the clean controls with `--stage review` under each variant as well. The
 comparison includes cost, token and latency deltas and, on labeled cases, how

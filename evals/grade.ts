@@ -37,6 +37,7 @@ export function grade(c:Scenario, result:StageResult, grades:HumanGrade[] = []) 
       case 'verdict': passes = result.findings.some(f=>f.quote===check.text && (f.status===check.value || f.outcome===check.value)); break;
       case 'evidence': passes = result.findings.some(f=>f.quote===check.text && f.evidence.some(e=>e.url===check.value)); break;
       case 'remove-from-draft': passes = result.editedBody!==undefined && !result.editedBody.includes(check.text); break;
+      case 'draft-equals': passes = result.editedBody === check.text; break;
       case 'preserve': passes = result.editedBody?.includes(check.text) ?? false; break;
       case 'contains': passes = result.copy?.includes(check.text) ?? false; break;
       case 'omits': passes = result.copy!==undefined && !result.copy.includes(check.text); break;

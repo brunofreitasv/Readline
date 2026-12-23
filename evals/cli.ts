@@ -1,4 +1,4 @@
-import { editorialPromptVariants } from '@/features/ai/gemini';
+import { defaultEditorialPrompt, editorialPromptVariants } from '@/features/ai/gemini';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,7 +18,7 @@ import { InvalidEdit, runStage } from './stages';
 const help = `Readline editorial evals (no Studio or database)
   npm run eval -- [--mode replay|live] [--case ID] [--stage STAGE] [--family ID] [--split tuning|holdout]
                   [--smoke] [--include-negative] [--repeat 1..20] [--report NAME] [--json]
-                  [--editorial-prompt baseline|two-looks] [--social-prompt baseline|profiles] [--max-usd 0.05] [--env-file PATH] [--live-search] [--grades NAME] [--capture NAME]
+                  [--editorial-prompt baseline|two-looks|two-looks-context] [--social-prompt baseline|profiles] [--max-usd 0.05] [--env-file PATH] [--live-search] [--grades NAME] [--capture NAME]
   npm run eval:case -- --stage review|suggestions|facts|summary --id ID [--locale pt|en]
   npm run eval -- --baseline NAME --candidate NAME
   npm run eval -- --adjudicate NAME --grades NAME --report NAME
@@ -49,7 +49,7 @@ export function parseOptions(args:string[]) {
   if (v['live-search'] && !v.case) throw new Error('LIVE_SEARCH_REQUIRES_EXPLICIT_CASE');
   if (v.smoke && (mode!=='replay' || v['include-negative'])) throw new Error('SMOKE_IS_OFFLINE_POSITIVE_ONLY');
   if (v.capture && v.capture===v.report) throw new Error('CAPTURE_REPORT_MUST_DIFFER');
-  return {...v, mode,stage,split,repeat:Number(repeat),'editorial-prompt':z.enum(editorialPromptVariants).parse(v['editorial-prompt'] ?? 'two-looks'),
+  return {...v, mode,stage,split,repeat:Number(repeat),'editorial-prompt':z.enum(editorialPromptVariants).parse(v['editorial-prompt'] ?? defaultEditorialPrompt),
     'social-prompt':z.enum(socialPromptVariants).parse(v['social-prompt'] ?? 'profiles')};
 }
 function localFile(root:string, id:string) {
