@@ -85,6 +85,14 @@ export function validateCopy(fields: CopyFields, service: ChannelService, canoni
   return { text, units: count, limit, reason, local, field };
 }
 
+// Use the exact renderer and counter, subtracting a single ASCII placeholder per field.
+export function previewCopyBudget(service: ChannelService, canonicalUrl: string, locale: 'pt' | 'en', withTakeaway: boolean): number {
+  const probe = validateCopy({ hook: 'h', summary: 's', ...(withTakeaway ? { takeaway: 't' } : {}) }, service, canonicalUrl, locale);
+  if (probe.reason) return 0;
+  const placeholders = withTakeaway ? 3 : 2;
+  return Math.min(probe.limit - probe.units, 1_500 - pointCount(probe.text)) + placeholders;
+}
+
 export function normalizeCopyFields({ hook, summary, takeaway }: CopyFields): CopyFields {
   const closing = takeaway?.trim();
   return { hook: hook.trim(), summary: summary.trim(), ...(closing ? { takeaway: closing } : {}) };

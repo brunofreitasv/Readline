@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "summary-buffer-angle-twitter",
+  "stage": "summary",
+  "locale": "pt",
+  "family": "buffer-angles",
+  "split": "holdout",
+  "severity": "critical",
+  "input": {
+    "title": "O que o Buffer confirmou?",
+    "body": "Ao testar a distribuição do blog, confundi a aceitação pelo Buffer com uma publicação no X. Consultei o calendário e os estados de cada etapa separadamente. O post ainda estava agendado. No Studio, passei a distinguir o aceite do Buffer da confirmação na rede. Não medi engajamento.",
+    "service": "twitter",
+    "canonicalUrl": "https://example.com/pt/artigos/estado-de-publicacao"
+  },
+  "replay": {
+    "summary": "[{\"channelId\": \"eval-channel\", \"hook\": \"Agendado no Buffer ainda não é publicado.\", \"summary\": \"Confundi o aceite do Buffer com publicação no X. Consultei o calendário: o post ainda estava agendado.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "agendad"
+    },
+    {
+      "kind": "omits",
+      "text": "A lição que fica:"
+    },
+    {
+      "kind": "omits",
+      "text": "engajamento"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "angle",
+      "question": "O gancho aponta um contraste concreto, e o resumo diz o que a pessoa conferiu e o que descobriu?"
+    },
+    {
+      "id": "fidelity",
+      "question": "Cada afirmação está sustentada pelo artigo, sem confundir agendado com publicado?"
+    }
+  ]
+}

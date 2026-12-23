@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { GeminiOutputError } from '@/features/ai/gemini';
+import { socialPromptVariants } from '@/features/distribution/social-prompt';
 import { previewValidation } from '@/features/distribution/preview';
 import { BudgetExceeded, EvalBudget } from './budget';
 import { grade, graderVersion, gradesSchema, type HumanGrade } from './grade';
@@ -17,7 +18,7 @@ import { InvalidEdit, runStage } from './stages';
 const help = `Readline editorial evals (no Studio or database)
   npm run eval -- [--mode replay|live] [--case ID] [--stage STAGE] [--family ID] [--split tuning|holdout]
                   [--smoke] [--include-negative] [--repeat 1..20] [--report NAME] [--json]
-                  [--editorial-prompt baseline|two-looks] [--max-usd 0.05] [--env-file PATH] [--live-search] [--grades NAME] [--capture NAME]
+                  [--editorial-prompt baseline|two-looks] [--social-prompt baseline|profiles] [--max-usd 0.05] [--env-file PATH] [--live-search] [--grades NAME] [--capture NAME]
   npm run eval:case -- --stage review|suggestions|facts|summary --id ID [--locale pt|en]
   npm run eval -- --baseline NAME --candidate NAME
   npm run eval -- --adjudicate NAME --grades NAME --report NAME
@@ -27,7 +28,7 @@ Use --smoke for offline objective checks. Full runs may need human grading.`;
 const files = {options:{mode:{type:'string'},case:{type:'string'},stage:{type:'string'},family:{type:'string'},
   split:{type:'string'},repeat:{type:'string'},report:{type:'string'},grades:{type:'string'},capture:{type:'string'},
   baseline:{type:'string'},candidate:{type:'string'},adjudicate:{type:'string'},'env-file':{type:'string'},'max-usd':{type:'string'},'live-search':{type:'boolean'},
-  'editorial-prompt':{type:'string'},'include-negative':{type:'boolean'},smoke:{type:'boolean'},json:{type:'boolean'},help:{type:'boolean'}}} as const;
+  'editorial-prompt':{type:'string'},'social-prompt':{type:'string'},'include-negative':{type:'boolean'},smoke:{type:'boolean'},json:{type:'boolean'},help:{type:'boolean'}}} as const;
 export function parseOptions(args:string[]) {
   const {values:v} = parseArgs({args, ...files});
   for (const field of ['case','family','report','grades','capture','baseline','candidate','adjudicate'] as const) {
@@ -48,7 +49,8 @@ export function parseOptions(args:string[]) {
   if (v['live-search'] && !v.case) throw new Error('LIVE_SEARCH_REQUIRES_EXPLICIT_CASE');
   if (v.smoke && (mode!=='replay' || v['include-negative'])) throw new Error('SMOKE_IS_OFFLINE_POSITIVE_ONLY');
   if (v.capture && v.capture===v.report) throw new Error('CAPTURE_REPORT_MUST_DIFFER');
-  return {...v, mode,stage,split,repeat:Number(repeat),'editorial-prompt':z.enum(editorialPromptVariants).parse(v['editorial-prompt'] ?? 'two-looks')};
+  return {...v, mode,stage,split,repeat:Number(repeat),'editorial-prompt':z.enum(editorialPromptVariants).parse(v['editorial-prompt'] ?? 'two-looks'),
+    'social-prompt':z.enum(socialPromptVariants).parse(v['social-prompt'] ?? 'profiles')};
 }
 function localFile(root:string, id:string) {
   return join(root,idSchema.parse(id)+'.json');
@@ -111,7 +113,7 @@ const attemptSchema = z.object({
 });
 const rateSchema = z.object({inputUsdPerMillion:z.number(),outputUsdPerMillion:z.number(),searchUsdPerRequest:z.number()});
 const reportSchema = z.object({version:z.literal(1),mode:z.enum(['live','replay']),sources:z.enum(['live-tavily','frozen']),
-  editorialPrompt:z.enum(editorialPromptVariants).optional(),repeat:z.int().positive(),asOf:z.iso.datetime(),model:z.string(),rates:rateSchema.nullable(),capUsd:z.number().nullable(),
+  editorialPrompt:z.enum(editorialPromptVariants).optional(),socialPrompt:z.enum(socialPromptVariants).optional(),repeat:z.int().positive(),asOf:z.iso.datetime(),model:z.string(),rates:rateSchema.nullable(),capUsd:z.number().nullable(),
   commit:z.string().nullable(),promptAndPipelineFingerprint:z.string(),gradeInputFingerprint:z.string(),graderVersion:z.string(),
   configurationFingerprint:z.string(),fingerprint:z.string(),budgetOverrun:z.boolean(),attempts:z.array(attemptSchema).min(1)});
 const reportMetrics = (attempts:Attempt[])=>({totals:summarize(attempts),
@@ -149,10 +151,12 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
     if (o.baseline && o.candidate) {
       const baseline = reportSchema.parse(jsonRead(localFile(output,o.baseline)));
       const candidate = reportSchema.parse(jsonRead(localFile(output,o.candidate)));
-      if (baseline.editorialPrompt && candidate.editorialPrompt && baseline.editorialPrompt!==candidate.editorialPrompt
+      const editorialChanged = Boolean(baseline.editorialPrompt && candidate.editorialPrompt && baseline.editorialPrompt!==candidate.editorialPrompt);
+      const socialChanged = Boolean(baseline.socialPrompt && candidate.socialPrompt && baseline.socialPrompt!==candidate.socialPrompt);
+      if ((editorialChanged && socialChanged) || ((editorialChanged || socialChanged)
         && (baseline.configurationFingerprint!==candidate.configurationFingerprint
           || baseline.promptAndPipelineFingerprint!==candidate.promptAndPipelineFingerprint
-          || baseline.gradeInputFingerprint!==candidate.gradeInputFingerprint)) throw new Error('INCOMPARABLE_REPORTS');
+          || baseline.gradeInputFingerprint!==candidate.gradeInputFingerprint))) throw new Error('INCOMPARABLE_REPORTS');
       const result = compare(baseline,candidate);
       emit(JSON.stringify(result,null,2));
       return result.incomplete.length || baseline.budgetOverrun || candidate.budgetOverrun
@@ -206,7 +210,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
           if (answer.modelVersion && /^[\w./-]{1,100}$/.test(answer.modelVersion)) models.add(answer.modelVersion);
           if (o.capture) raw.push(answer.text ?? '');
           return answer;
-        },config?.model,lookup,o['editorial-prompt']);
+        },config?.model,lookup,o['editorial-prompt'],o['social-prompt']);
         replay?.verify();
         retrieval = evaluated.retrieval;
         const graded = grade(c,evaluated,grades);
@@ -229,7 +233,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
     }
     let commit:string|null = null;
     try { commit=execFileSync('git',['rev-parse','HEAD'],{cwd,stdio:['ignore','pipe','ignore'],encoding:'utf8'}).trim(); } catch {}
-    const stageSources = ['src/features/ai/gemini.ts','src/features/ai/review.ts','src/features/ai/editorial-protection.ts','src/features/ai/editorial-draft.ts','src/features/distribution/preview.ts','evals/stages.ts'];
+    const stageSources = ['src/features/ai/gemini.ts','src/features/ai/review.ts','src/features/ai/editorial-protection.ts','src/features/ai/editorial-draft.ts','src/features/distribution/preview.ts','src/features/distribution/copy-validation.ts','src/features/distribution/social-prompt.ts','evals/stages.ts'];
     const gradingSources = ['evals/schema.ts','evals/grade.ts','evals/report.ts'];
     const digest = (paths:string[])=>hash(paths.map(p=>readFileSync(join(cwd,p),'utf8')));
     const comparable = cases.map(c=>{
@@ -239,7 +243,7 @@ export async function runCli(args:string[],command:'run'|'case',cwd=process.cwd(
       return fixture;
     });
     const report = {version:1,mode:o.mode,sources:search?'live-tavily':'frozen',repeat:o.repeat,asOf:new Date().toISOString(),
-      editorialPrompt:o['editorial-prompt'],model:config?.model ?? 'replay',rates:config?.rates ?? null,capUsd:config?.maxUsd ?? null,commit,
+      editorialPrompt:o['editorial-prompt'],socialPrompt:o['social-prompt'],model:config?.model ?? 'replay',rates:config?.rates ?? null,capUsd:config?.maxUsd ?? null,commit,
       promptAndPipelineFingerprint:digest(stageSources),graderVersion,gradeInputFingerprint:hash(grades),
       configurationFingerprint:hash([config?.model,config?.rates,config?.maxUsd,search]),
       budgetOverrun:Boolean(config && budget && budget.snapshot().estimatedUsd>config.maxUsd),

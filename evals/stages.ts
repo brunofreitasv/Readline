@@ -3,6 +3,7 @@ import { parseFactualClaims } from '@/features/ai/review';
 import { planEditorialDraft } from '@/features/ai/editorial-draft';
 import type { Evidence, ReviewV2Finding } from '@/features/ai/contracts';
 import type { Revision } from '@/features/articles/types';
+import type { SocialPromptVariant } from '@/features/distribution/social-prompt';
 import { generateDistributionPreview } from '@/features/distribution/preview';
 import { publication, type Scenario } from './schema';
 
@@ -16,13 +17,13 @@ function withoutId(finding: ReviewV2Finding):StrippedFinding {
   return result as StrippedFinding;
 }
 export class InvalidEdit extends Error { constructor() { super('EDIT_APPLICATION_REJECTED'); } }
-export async function runStage(c:Scenario, transport:GeminiTransport, model = 'replay', lookup?:SourceLookup, prompt?:EditorialPromptVariant): Promise<StageResult> {
+export async function runStage(c:Scenario, transport:GeminiTransport, model = 'replay', lookup?:SourceLookup, prompt?:EditorialPromptVariant, socialPrompt?:SocialPromptVariant): Promise<StageResult> {
   const signal = () => AbortSignal.timeout(30_000);
   if (c.stage==='summary') {
     const event = publication(c.locale, {...c.input,canonicalUrl:c.input.canonicalUrl!});
     const {copies} = await generateDistributionPreview(event,[{accountId:'eval-account',organizationId:'eval-org',channelId:'eval-channel',
       service:c.input.service!,generation:1,mode:'draft'}],signal(),{model,apiKey:'',monthly:BigInt(0),inputPerMillion:BigInt(0),
-        outputPerMillion:BigInt(0),searchPerRequest:null}, transport);
+        outputPerMillion:BigInt(0),searchPerRequest:null}, transport, socialPrompt);
     return {findings:[],copy:copies[0].text};
   }
   let listedFindings = 0;

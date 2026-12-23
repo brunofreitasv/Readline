@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { ApiError } from '@google/genai';
-import { buildChannelCopy, runNextDistributionPreview } from '@/features/distribution/preview';
+import { buildChannelCopy, generateDistributionPreview, runNextDistributionPreview } from '@/features/distribution/preview';
 import { copyWordCount, validateCopy } from '@/features/distribution/copy-validation';
 import type { PublicationEvent } from '@/features/distribution/event-schema';
+import type { GeminiTransport } from '@/features/ai/gemini';
 import type { SelectedChannel } from '@/features/distribution/types';
 
 const fake = vi.hoisted(() => ({ rpc: vi.fn(), generate: vi.fn() }));
@@ -142,10 +143,14 @@ it('passes only the immutable published content and channel instructions to Gemi
   const [request] = fake.generate.mock.calls[0];
   expect(JSON.parse(request.contents)).toEqual({
     title: event.title, bodyMarkdown: event.bodyMarkdown, tags: event.tags, locale: 'pt',
-    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number) }],
+    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number) }],
   });
   expect(request.config.systemInstruction).toContain('original language: Brazilian Portuguese.');
-  expect(request.config.systemInstruction).toContain('what I tried or investigated and what happened');
+  expect(fake.generate).toHaveBeenCalledTimes(1);
+  expect(request.config.systemInstruction).toContain('problem, action, and result');
+  expect(request.config.systemInstruction).toContain('X (twitter):');
+  expect(request.config.systemInstruction).toContain('LinkedIn (linkedin):');
+  expect(request.config.systemInstruction).not.toContain('Substack Notes (substack):');
   expect(request.config.systemInstruction).toContain('Omit takeaway');
   expect(request.config.systemInstruction).toContain('inserts the exact article link');
   expect(request.config.responseJsonSchema.items.properties.channelId.enum).toEqual(['x', 'li']);
@@ -432,4 +437,26 @@ it('uses the same ten-word opening rule for copy and editor regardless of total 
   const copy = validateCopy({ hook, summary: 'Resumo curto.' }, 'twitter', 'https://blog.com/artigo', 'pt');
   expect(copy).toMatchObject({ reason: 'hook_too_long', field: 'hook' });
   expect(copy.units).toBeLessThan(copy.limit);
+});
+
+it('gives the model the same X space that validation allows for a loopback URL', async () => {
+  const local = { ...event, canonicalUrl: 'http://127.0.0.2:3000/pt/artigos/publico' };
+  const transport = vi.fn<GeminiTransport>(async () => ({ text: JSON.stringify([goodCopy[1]]), usageMetadata }));
+  const config = { apiKey: '', model: 'fake', monthly: BigInt(0), inputPerMillion: BigInt(0), outputPerMillion: BigInt(0), searchPerRequest: null };
+  await generateDistributionPreview(local, [x], new AbortController().signal, config, transport);
+  // The transport receives the same serialized prompt the real provider gets.
+  const payload = JSON.parse(String(transport.mock.calls[0][0].contents));
+  const budget = payload.channels[0].maxCopyUnits as number;
+  expect(validateCopy({ hook: 'h', summary: 'a'.repeat(budget - 1) }, 'twitter', local.canonicalUrl, 'pt').reason).toBeNull();
+  expect(validateCopy({ hook: 'h', summary: 'a'.repeat(budget) }, 'twitter', local.canonicalUrl, 'pt').reason).toBe('copy_too_long');
+});
+
+it('can run the frozen prompt baseline without channel profiles', async () => {
+  const transport = vi.fn<GeminiTransport>(async () => ({ text: JSON.stringify([goodCopy[1]]), usageMetadata }));
+  const config = { apiKey: '', model: 'fake', monthly: BigInt(0), inputPerMillion: BigInt(0), outputPerMillion: BigInt(0), searchPerRequest: null };
+  await generateDistributionPreview(event, [x], new AbortController().signal, config, transport, 'baseline');
+  const [{ contents, config: requestConfig }] = transport.mock.calls[0];
+  expect(requestConfig?.systemInstruction).toContain('what I tried or investigated and what happened');
+  expect(requestConfig?.systemInstruction).not.toContain('X (twitter):');
+  expect(JSON.parse(String(contents)).channels[0]).not.toHaveProperty('maxCopyUnitsWithTakeaway');
 });
