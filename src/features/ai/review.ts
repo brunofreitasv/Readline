@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { protectedEditorialFragments } from './editorial-protection';
+import { editorialPatchesConflict, minimalEditorialPatch, renderEditorialDraft } from './editorial-draft';
 import type { ResearchHint } from './review-source-hints';
 import type { Locale } from '@/features/articles/types';
 import { EDITORIAL_CATEGORIES, REVIEW_LIMITS, type Evidence, type FactualClaim, type Finding,
@@ -101,22 +102,27 @@ function validSpans<T extends { quote: string }>(body: string, entries: T[]): T[
 export function parseEditorialSuggestions(body: string, input: unknown): Extract<ReviewV2Finding, { phase: 'editorial' }>[] {
   const signature = protectedEditorialFragments(body);
   const candidates = validSpans(body, editorialEntries.parse(input).filter(item => item.quote !== item.suggestion))
-    .flatMap(item => {
-      const start = body.indexOf(item.quote);
+    .flatMap((item, index) => {
+      const patch = minimalEditorialPatch(body, { ...item, id: String(index) });
       try {
-        return protectedEditorialFragments(applyEditorialEdits(body, [item])) === signature
-          ? [{item,start,end:start+item.quote.length}] : [];
+        return patch && protectedEditorialFragments(renderEditorialDraft(body, [patch])) === signature
+          ? [{ item, patch }] : [];
       } catch { return []; }
     });
   const accepted: typeof candidates = [];
   for (const candidate of candidates) {
-    if (candidates.some(other=>other!==candidate && candidate.start<other.end && other.start<candidate.end)) continue;
+    const { patch } = candidate;
+    const sameChange = (other: typeof candidate) => patch.start === other.patch.start
+      && patch.before === other.patch.before && patch.after === other.patch.after;
+    // The quotes include context. Only competing edits to the actual changed text are unsafe.
+    if (accepted.some(sameChange) || candidates.some(other => other !== candidate && !sameChange(other)
+      && editorialPatchesConflict(other.patch, patch))) continue;
     try {
-      const merged=applyEditorialEdits(body,[...accepted,candidate].map(({item})=>item));
+      const merged = renderEditorialDraft(body, [...accepted.map(other => other.patch), patch]);
       if (protectedEditorialFragments(merged) === signature) accepted.push(candidate);
     } catch { /* An invalid combined patch is not applied. */ }
   }
-  return accepted.map(({item}) => ({ ...item, id: crypto.randomUUID(), phase: 'editorial', outcome: 'suggestion',
+  return accepted.map(({ item }) => ({ ...item, id: crypto.randomUUID(), phase: 'editorial', outcome: 'suggestion',
     category: 'opinion', status: 'inconclusive', evidence: [] }));
 }
 

@@ -7,7 +7,7 @@ export type EditorialDraftPlan = { body: string; hunks: EditorialDraftHunk[]; de
 
 type Patch = EditorialDraftHunk & { quoteStart: number; quoteEnd: number };
 
-function minimalPatch(body: string, edit: Suggestion): Patch | null {
+export function minimalEditorialPatch(body: string, edit: Suggestion): Patch | null {
   const quoteStart = body.indexOf(edit.quote);
   if (!edit.quote || quoteStart < 0 || body.indexOf(edit.quote, quoteStart + 1) >= 0 || edit.quote === edit.suggestion) return null;
 
@@ -35,7 +35,7 @@ function sortedByStart<T extends EditorialDraftHunk>(spans: readonly T[]): T[] {
   return [...spans].sort((a, b) => a.start - b.start || a.before.length - b.before.length);
 }
 
-function conflict(a: EditorialDraftHunk, b: EditorialDraftHunk): boolean {
+export function editorialPatchesConflict(a: EditorialDraftHunk, b: EditorialDraftHunk): boolean {
   // Two inserts at the same boundary disagree; an insert at the edge of a
   // replacement is allowed, but one inside that replacement would be lost.
   if (!a.before.length && !b.before.length) return a.start === b.start;
@@ -67,7 +67,7 @@ export function renderEditorialDraft(body: string, hunks: readonly EditorialDraf
 export function planEditorialDraft(body: string, edits: readonly Suggestion[]): EditorialDraftPlan {
   const deferred = new Set<string>();
   const candidates = edits.flatMap(edit => {
-    const candidate = minimalPatch(body, edit);
+    const candidate = minimalEditorialPatch(body, edit);
     if (!candidate) deferred.add(edit.id);
     return candidate ? [candidate] : [];
   }).sort((a, b) => a.before.length - b.before.length || a.start - b.start || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
@@ -87,7 +87,7 @@ export function planEditorialDraft(body: string, edits: readonly Suggestion[]): 
     // reverting a deletion must not make another hunk impossible to keep.
     const growth = Math.max(0, candidate.after.length - candidate.before.length);
     if (body.length + possibleGrowth + growth > REVIEW_LIMITS.characters
-      || accepted.some(other => conflict(other, candidate))
+      || accepted.some(other => editorialPatchesConflict(other, candidate))
       || protectedEditorialFragments(apply(body, [candidate], new Set())) !== protectedBefore
       || protectedEditorialFragments(apply(body, [...accepted, candidate], new Set())) !== protectedBefore) {
       deferred.add(candidate.id);

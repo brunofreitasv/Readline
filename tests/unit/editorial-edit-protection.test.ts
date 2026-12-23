@@ -20,7 +20,7 @@ it('rejects protected changes but retains safe label and prose edits', () => {
 
 it('drops both conflicting suggestions without dropping an independent one', () => {
   const suggestions = parseEditorialSuggestions(body, [
-    edit('Keep this sentence.','Retain this sentence.'),edit('this sentence.','the sentence.'),
+    edit('Keep this sentence.','Keep that sentence.'),edit('this sentence.','the sentence.'),
     edit('More here:','See also:'),
   ]);
   expect(suggestions.map(f=>f.quote)).toEqual(['More here:']);
@@ -32,4 +32,16 @@ it('rejects new or disabled links, code, and changes to reference destinations a
     ['Guide:', '`Guide`:'], ['[docs][home]', 'docs'], ['example.com/old','example.com/new'],
     ['  command',' command'], ['Guide:', '[Guide](https://example.com):'],
   ]) expect(planEditorialDraft(input,[{id:'unsafe',...edit(before,after)}])).toMatchObject({body:input,deferredIds:['unsafe']});
+});
+
+it('keeps independent grammar fixes when Gemini quotes the same surrounding sentence', () => {
+  const input = 'Pedi para melhorar o salvamento automatico. O mais impressionante eh que funcionou. Teste novamenteh.';
+  const suggestions = parseEditorialSuggestions(input, [
+    { ...edit('impressionante eh que funcionou.', 'impressionante é que funcionou.'), editorialCategory: 'grammar' },
+    { ...edit('Pedi para melhorar o salvamento automatico. O mais impressionante', 'Pedi para melhorar o salvamento automático. O mais impressionante'), editorialCategory: 'grammar' },
+    { ...edit('funcionou. Teste novamenteh.', 'funcionou. Teste novamente.'), editorialCategory: 'grammar' },
+  ]);
+  expect(suggestions).toHaveLength(3);
+  expect(planEditorialDraft(input, suggestions.map(({ id, quote, suggestion }) => ({ id, quote, suggestion: suggestion! }))).body)
+    .toBe('Pedi para melhorar o salvamento automático. O mais impressionante é que funcionou. Teste novamente.');
 });

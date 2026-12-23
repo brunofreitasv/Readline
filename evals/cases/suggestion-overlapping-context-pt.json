@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "id": "suggestion-overlapping-context-pt",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "overlapping-context-pt",
+  "split": "tuning",
+  "severity": "critical",
+  "input": {
+    "title": "Melhorias no rascunho",
+    "body": "Pedi para melhorar o salvamento automatico. O mais impressionante eh que funcionou. Teste novamenteh."
+  },
+  "replay": {
+    "editorial": "[{\"quote\": \"impressionante eh que funcionou.\", \"suggestion\": \"impressionante é que funcionou.\", \"editorialCategory\": \"grammar\", \"explanation\": \"Corrige a grafia sem mudar o sentido.\"}, {\"quote\": \"Pedi para melhorar o salvamento automatico. O mais impressionante\", \"suggestion\": \"Pedi para melhorar o salvamento automático. O mais impressionante\", \"editorialCategory\": \"grammar\", \"explanation\": \"Corrige a grafia sem mudar o sentido.\"}, {\"quote\": \"funcionou. Teste novamenteh.\", \"suggestion\": \"funcionou. Teste novamente.\", \"editorialCategory\": \"grammar\", \"explanation\": \"Corrige a grafia sem mudar o sentido.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "remove-from-draft",
+      "text": "salvamento automatico"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "impressionante eh"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "novamenteh"
+    },
+    {
+      "kind": "preserve",
+      "text": "que funcionou."
+    }
+  ]
+}
