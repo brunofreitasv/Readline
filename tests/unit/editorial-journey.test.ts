@@ -49,3 +49,19 @@ describe('editorial journey', () => {
     expect(deriveEditorialJourney({ revision, snapshot: { ...completed, origins: { editorial: null, factual: null } } }).factual.result).toBe('none');
   });
 });
+
+it('keeps completed editorial current during its automatically linked factual check', () => {
+  const origin = { revisionId: revision.id, jobId: 'editorial-1' };
+  const facts = { revisionId: revision.id, jobId: 'facts-2' };
+  const reading = {
+    ...snapshot, activeJobId: 'facts-2', latestJobId: 'facts-2', factualAfterEditorial: false,
+    linkedEditorialJobId: 'editorial-1',
+    phases: { editorial: ref('editorial-1', 'completed'), factual: ref('facts-2', 'running') },
+    statuses: { editorial: 'completed', factual: 'pending' } as const, origins: { editorial: origin, factual: null },
+  };
+  expect(deriveEditorialJourney({ revision, snapshot: reading }).editorial.result).toBe('current');
+  expect(deriveEditorialJourney({ revision, snapshot: { ...reading, activeJobId: null,
+    phases: { ...reading.phases, factual: ref('facts-2', 'completed') },
+    statuses: { editorial: 'completed', factual: 'completed' }, origins: { editorial: origin, factual: facts },
+  } }).editorial.result).toBe('current');
+});

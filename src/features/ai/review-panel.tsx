@@ -89,7 +89,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const [pending, setPending] = useState<ReviewIntent | null>(null);
   const journey = deriveEditorialJourney({
     revision, pending, snapshot: state ? {
-      revision, activeJobId: activeJobId ?? null, latestJobId: state.job?.id ?? null, phases: state.phases,
+      revision, activeJobId: activeJobId ?? null, latestJobId: state.job?.id ?? null, linkedEditorialJobId: state.linkedEditorialJobId, phases: state.phases,
       statuses: { editorial: state.editorialStatus, factual: state.factualStatus },
       origins: {
         editorial: state.results.editorial && state.editorialStatus === 'completed'
@@ -120,6 +120,9 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
   const draftJob = state?.editorialDraftJob;
   const checkpointDiff = state?.priorResults?.editorialDiff;
   const shownEditorialDiff = editorialDraft ?? checkpointDiff;
+  const counts = state?.editorialCounts && state.editorialCounts.jobId === shownEditorialDiff?.jobId ? state.editorialCounts : null;
+  const emptyEditorialMessage = counts?.proposed === 0 ? labels.editorialProviderEmpty
+    : counts?.accepted === 0 ? labels.editorialRejectedSuggestions : labels.draftSavedNoChanges;
   const canUndoShownDiff = Boolean(!active && (editorialDraft ? canRevertEditorial : checkpointDiff && !dirty && !conflict));
   const attemptedDraft = useRef<string | null>(null);
   const awaitingEditorialDraft = Boolean(draftJob?.ready && !editorialDraft && !dirty && onEditorialDraft);
@@ -417,7 +420,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         <p className="studio-meta" role="status">{state && journey.editorial.status === 'not_started' && state.priorResults?.editorial
           ? labels.editorialFromPrevious : state ? labels[journey.editorial.status] : labels.reviewUnavailable}
           {journey.editorial.result === 'previous' && journey.editorial.origin?.revisionId === revision.id ? ' · ' + labels.earlierRound : ''}
-          {journey.editorial.result === 'current' && !editorial.length ? ' · ' + labels.noSuggestions : ''}</p>
+          {journey.editorial.result === 'current' && !editorial.length && !shownEditorialDiff ? ' · ' + labels.noSuggestions : ''}</p>
         {state?.priorResults?.editorial && state.editorialStatus !== 'completed' && <PreviousPhase
           key={state.priorResults.editorial.jobId} revision={revision} phase="editorial"
           title={previousTitle('editorial', state.priorResults.editorial.revisionId)} />}
@@ -427,7 +430,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
             onClick={() => void onEditorialDraft(draftJob.id).then(setMessage)}>{labels.retryDraft}</button>}
         {shownEditorialDiff && <section className="studio-inset studio-stack" aria-labelledby="editorial-draft-changes">
           <h4 id="editorial-draft-changes">{labels.draftChanges}</h4>
-          <p>{shownEditorialDiff.hunks.length ? labels.draftChangesHelp : labels.draftSavedNoChanges}</p>
+          <p>{shownEditorialDiff.hunks.length ? labels.draftChangesHelp : emptyEditorialMessage}</p>
           {shownEditorialDiff.deferredCount > 0 && <p role="status">{labels.deferEditorial}</p>}
           {shownEditorialDiff.hunks.length > 0 && <>
             {!canUndoShownDiff && !active && !editorBusy && <p>{labels.editedAfterReview}</p>}

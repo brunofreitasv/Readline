@@ -34,3 +34,17 @@ it('exposes only the two intended editorial prompt variants in eval options',()=
   expect(parseOptions(['--editorial-prompt','baseline'])['editorial-prompt']).toBe('baseline');
   expect(()=>parseOptions(['--editorial-prompt','unknown'])).toThrow();
 });
+
+it('separates an empty provider list from an unanchored suggestion and teaches that typo fixes preserve voice', async () => {
+  const outputs = ['[]', '[{"quote":"trecho ausente","editorialCategory":"grammar","explanation":"Ortografia.","suggestion":"corrigido"}]'];
+  const instructions: string[] = [];
+  const provider = new GeminiProvider('', 'fixture', async request => {
+    instructions.push(String(request.config?.systemInstruction));
+    return { text: outputs.shift(), usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, thoughtsTokenCount: 0 } };
+  });
+  const signal = new AbortController().signal;
+  await expect(provider.extractEditorial(revision, signal)).resolves.toMatchObject({ findings: [], editorialCounts: { proposed: 0, accepted: 0 } });
+  await expect(provider.extractEditorial(revision, signal)).resolves.toMatchObject({ findings: [], editorialCounts: { proposed: 1, accepted: 0 } });
+  expect(instructions[0]).toContain('corrija erros de digitação e acentuação sem formalizar');
+  expect(instructions[0]).toContain('Não devolva [] se encontrar qualquer erro objetivo');
+});

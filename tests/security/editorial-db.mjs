@@ -73,13 +73,14 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
-      async completeEditorialDraft(articleId) {
+      async completeEditorialDraft(articleId, editorialCounts) {
         const result = await db.query(`select j.id,j.revision_id from public.jobs j join public.article_heads h on h.revision_id=j.revision_id
           where h.article_id=$1 and j.review_scope='editorial' and j.status='queued'`, [articleId]);
         if (result.rows.length !== 1) throw new Error('Expected a queued editorial-only review');
         const { id, revision_id: revisionId } = result.rows[0];
         await db.query(`update public.jobs set status='succeeded',checkpoint=$2 where id=$1`,
-          [id, JSON.stringify({ version: 2, nextPhase: 'done', editorialStatus: 'completed', factualStatus: 'not_started', calls: [] })]);
+          [id, JSON.stringify({ version: 2, nextPhase: 'done', editorialStatus: 'completed', factualStatus: 'not_started', calls: [], ...(editorialCounts ? { editorialCounts } : {}) })]);
+        if (editorialCounts?.accepted === 0) return;
         await db.query(`insert into public.review_findings(job_id,revision_id,quote,suggestion,status,category,phase,editorial_category,outcome,explanation,evidence)
           values($1,$2,'Primeira frase.','Frase inicial.','inconclusive','opinion','editorial','clarity','suggestion','Clarificar.','[]'),
           ($1,$2,'Segunda frase.','Última frase.','inconclusive','opinion','editorial','repetition','suggestion','Evitar a repetição.','[]')`, [id, revisionId]);

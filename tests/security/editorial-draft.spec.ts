@@ -118,3 +118,33 @@ test('a full review checks the exact edited checkpoint and retains the editorial
 
   expect((await request.get('/pt/artigos/revisao-completa-automatica')).status()).toBe(404);
 });
+
+test('shows why Gemini made no edits and keeps its linked factual check in the same round', async ({ page, request }) => {
+  test.skip(process.env.READLINE_EDITORIAL_ARTICLE !== '1' || process.env.READLINE_TEST_SOURCE_FORM !== '1', 'Requires source search fixture');
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/new');
+  await page.getByRole('textbox', { name: 'Título', exact: true }).fill('Revisão sem correções');
+  await page.getByRole('textbox', { name: 'Markdown', exact: true }).fill('Pedi a otimizacao. Teste novamenteh.');
+  await page.getByRole('button', { name: 'Salvar versão', exact: true }).click();
+  await expect(page).toHaveURL(/articles\/[0-9a-f-]{36}/);
+  const articleId = new URL(page.url()).pathname.split('/').at(-1);
+  await page.getByRole('link', { name: 'Revisar', exact: true }).click();
+  const fixture = 'http://127.0.0.1:54389/rest/v1/editorial_fixture_fault';
+  const diff = page.getByRole('region', { name: 'Mudanças no rascunho' });
+  for (const [mode, message] of [
+    ['complete-editorial-empty', /O Gemini não retornou sugestões nesta rodada/],
+    ['complete-editorial-rejected', /nenhuma passou pela validação/],
+  ] as const) {
+    await page.getByRole('button', { name: 'Revisar com IA', exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Cancelar revisão' })).toBeVisible();
+    expect((await request.post(fixture, { data: { mode, articleId } })).ok()).toBe(true);
+    await expect(diff.getByText(message)).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Concluída · Resultado da rodada anterior', { exact: true })).toHaveCount(0);
+    expect((await request.post(fixture, { data: { mode: 'complete-factual', articleId } })).ok()).toBe(true);
+    await expect(page.getByText(/Checagem concluída · Nenhuma afirmação verificável/)).toBeVisible();
+    await page.reload();
+    await expect(diff.getByText(message)).toBeVisible();
+  }
+});

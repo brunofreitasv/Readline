@@ -245,3 +245,11 @@ it('extracts only the linked correction during a claim recheck', async () => {
   expect(m.extractEditorial).not.toHaveBeenCalled();
   expect(m.priorClaims).not.toHaveBeenCalledWith('review_prior_claims', expect.anything());
 });
+
+it('persists sanitized provider and validator counts on an empty editorial receipt', async () => {
+  m.extractEditorial.mockResolvedValue({ findings: [], usage, editorialCounts: { proposed: 2, accepted: 0 } });
+  await runNext();
+  expect(m.finishJobStep).toHaveBeenCalledWith(job, expect.objectContaining({
+    status: 'succeeded', checkpoint: expect.objectContaining({ editorialCounts: { proposed: 2, accepted: 0 } }),
+  }));
+});

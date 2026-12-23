@@ -4,7 +4,7 @@ import { editorialPatchesConflict, minimalEditorialPatch, renderEditorialDraft }
 import type { ResearchHint } from './review-source-hints';
 import type { Locale } from '@/features/articles/types';
 import { EDITORIAL_CATEGORIES, REVIEW_LIMITS, type Evidence, type FactualClaim, type Finding,
-  type ReviewPhaseStatus, type ReviewV2Finding, type Usage } from './contracts';
+  type ReviewPhaseStatus, type ReviewV2Finding, type EditorialCounts, type Usage } from './contracts';
 
 export const findingStatusLabels = {
   supported: 'Com suporte', contradicted: 'Contradito', inconclusive: 'Inconclusivo',
@@ -215,6 +215,7 @@ export type ReviewCheckpointV2 = {
   claims: FactualClaim[];
   cursor: number;
   calls: { usage: Usage }[];
+  editorialCounts?: EditorialCounts;
 };
 
 export function reviewPhaseStatuses(job: { status: string; checkpoint: Record<string, unknown> } | null,

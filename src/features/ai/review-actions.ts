@@ -22,6 +22,8 @@ export type ReviewFinding = Finding & {
   jobId: string | null;
 };
 
+const editorialCounts = z.object({ proposed: z.int().min(0).max(REVIEW_LIMITS.claims),
+  accepted: z.int().min(0).max(REVIEW_LIMITS.claims) }).refine(counts => counts.accepted <= counts.proposed);
 const priorReviewResult = z.object({ revisionId: z.uuid(), jobId: z.uuid() });
 const previousResults = z.object({
   editorial: priorReviewResult.nullable(), factual: priorReviewResult.nullable(), editorialDiff: editorialDraftReceipt.nullable(),
@@ -66,6 +68,11 @@ export async function loadReviewAction(revisionId: string) {
   if (current.some(result => result.error) || previous.error || continuity.error || provenance.error || !Array.isArray(continuity.data)) {
     throw new Error('REVIEW_READ_FAILED');
   }
+  const sourceEditorialJob = editorialDraftJob?.id === attempts.results.editorial ? editorialDraftJob
+    : job?.id === attempts.results.editorial ? job : null;
+  const counts = editorialCounts.safeParse(sourceEditorialJob?.checkpoint?.editorialCounts).data;
+  const linked = z.object({ revisionId: z.uuid(), factualJobId: z.uuid() })
+    .safeParse(sourceEditorialJob?.payload?.combinedReviewResult).data;
   const calls = Array.isArray(job?.checkpoint?.calls) ? job.checkpoint.calls : [];
   const config = readAiConfig();
   const enabled = config !== null;
@@ -79,6 +86,9 @@ export async function loadReviewAction(revisionId: string) {
   };
   return {
     ...attempts,
+    linkedEditorialJobId: job?.reviewScope === 'factual' && linked?.revisionId === revisionId
+      && linked.factualJobId === job.id ? sourceEditorialJob?.id ?? null : null,
+    editorialCounts: counts && sourceEditorialJob ? { jobId: sourceEditorialJob.id, ...counts } : null,
     priorResults: previousResults.safeParse(previousPhaseResults.data).data ?? null,
     enabled,
     searchEnabled,

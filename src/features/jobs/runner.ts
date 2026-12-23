@@ -201,6 +201,7 @@ async function runReviewStep(job: ArticleLeasedJob): Promise<void> {
     checkpoint.calls = [...checkpoint.calls, { usage }];
   }
   if (phase === 'editorial') {
+    if (result.editorialCounts) checkpoint.editorialCounts = result.editorialCounts;
     checkpoint.editorialStatus = 'completed';
     if (scope === 'full') checkpoint.factualStatus = searchKey ? 'pending' : 'unavailable';
     checkpoint.nextPhase = scope === 'full' && searchKey ? 'claims' : 'done';

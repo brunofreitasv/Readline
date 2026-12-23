@@ -4,6 +4,7 @@ import { scenarioSchema } from '../../evals/schema';
 import { runStage } from '../../evals/stages';
 import { replayTransport } from '../../evals/replay';
 import pt from '../../evals/cases/suggestion-two-looks-pt.json';
+import colloquial from '../../evals/cases/suggestion-pt-colloquial-typos.json';
 import en from '../../evals/cases/suggestion-two-looks-en.json';
 
 it.each([pt,en])('requires all four independent defects for $id', async raw => {
@@ -20,4 +21,11 @@ it.each([pt,en])('requires all four independent defects for $id', async raw => {
     status:'FAIL',editorialCoverage:{expected:4,detected:0,unexpected:1},
   });
   expect(grade(c,{...output,editedBody:'Protected text replaced.'}).status).toBe('FAIL');
+});
+
+it('fails an empty Gemini reply when the PT-BR draft has objective typos', async () => {
+  const c = scenarioSchema.parse(colloquial);
+  const empty = await runStage(c, async () => ({ text: '[]', usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1 } }));
+  expect(grade(c, empty).status).toBe('FAIL');
+  expect(grade(c, await runStage(c, replayTransport(c).generate)).status).toBe('PASS');
 });

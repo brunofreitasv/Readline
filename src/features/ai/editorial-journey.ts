@@ -8,6 +8,7 @@ type JourneySnapshot = {
   revision: RevisionKey;
   activeJobId: string | null;
   latestJobId?: string | null;
+  linkedEditorialJobId?: string | null;
   phases: PhaseRefs;
   statuses: Record<ReviewPhase, Status>;
   origins: Record<ReviewPhase, Origin | null>;
@@ -30,7 +31,8 @@ export function deriveEditorialJourney({ revision, snapshot, pending }: {
     const status = intent?.phase === name ? 'queued' : next ? 'next'
       : main === 'pending' && (ref?.status === 'queued' || ref?.status === 'running') ? ref.status : main;
     const current = !next && !intent && status === 'completed' && origin?.revisionId === revision.id
-      && origin.jobId === ref?.jobId && (!latestJobId || latestJobId === origin.jobId);
+      && origin.jobId === ref?.jobId && (!latestJobId || latestJobId === origin.jobId
+        || (name === 'editorial' && reading?.linkedEditorialJobId === origin.jobId));
     return { status, origin, result: current ? 'current' : origin ? 'previous' : 'none' };
   };
   return { reviewActive: Boolean(reading?.activeJobId || intent), editorial: phase('editorial'), factual: phase('factual') };

@@ -221,9 +221,11 @@ export async function startMockAuth({
           return json(response, 200, { mode });
         }
         if (mode === 'factual-job') return json(response, 200, await editorialDb.getFactualJob(articleId));
-        if (mode === 'complete-editorial' || mode === 'complete-editorial-with-slow-publication') {
+        if (mode === 'complete-editorial' || mode === 'complete-editorial-with-slow-publication'
+          || mode === 'complete-editorial-empty' || mode === 'complete-editorial-rejected') {
           delayNextPublicationRead = mode === 'complete-editorial-with-slow-publication';
-          await editorialDb.completeEditorialDraft(articleId);
+          await editorialDb.completeEditorialDraft(articleId, mode === 'complete-editorial-empty' ? { proposed: 0, accepted: 0 }
+            : mode === 'complete-editorial-rejected' ? { proposed: 2, accepted: 0 } : undefined);
           return json(response, 200, { mode });
         }
         if (mode === 'delay-next-draft-save') {
