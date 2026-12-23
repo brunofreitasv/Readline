@@ -256,6 +256,10 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     if (path === '/rest/v1/publications') return db.query(role, `select * from public.publications where
       ($1::uuid is null or article_id=$1) and ($2::text is null or slug=$2) and ($3::text is null or locale=$3)
       and ($4::boolean is false or withdrawn_at is null)`, [eq('article_id'),eq('slug'),eq('locale'),params.get('withdrawn_at')==='is.null']);
+    if (path === '/rest/v1/jobs' && eq('id') && eq('revision_id') && eq('owner_id') && eq('kind')) {
+      return db.query(role, 'select id,revision_id,payload,checkpoint from public.jobs where id=$1 and revision_id=$2 and owner_id=$3 and kind=$4',
+        [eq('id'),eq('revision_id'),eq('owner_id'),eq('kind')]);
+    }
     if (path === '/rest/v1/jobs' && eq('revision_id')) return db.query(role, `select * from public.jobs where revision_id=$1
       and kind='review' and (not $2::boolean or review_scope in ('full','editorial'))
       order by review_generation desc limit 1`, [eq('revision_id'), params.has('review_scope')]);

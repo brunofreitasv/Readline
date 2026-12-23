@@ -140,7 +140,7 @@ curl --fail-with-body -sS -X POST http://localhost:3000/api/internal/worker \
   -H "Authorization: Bearer ${WORKER_SECRET}"
 ```
 
-In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Worker responses report work processed, not a successful review or a sent social post. Review and distribution can take multiple ticks; check the exact job or destination status in Studio. Do not call the worker during integration tests. See [observability](observability.md) to correlate a Studio diagnostic with the server log.
+In PowerShell, use `Invoke-RestMethod -Method Post -Uri http://localhost:3000/api/internal/worker -Headers @{Authorization = "Bearer $env:WORKER_SECRET"}`. Without the correct header, the route should return 401. Worker responses report work processed, not a successful review or a sent social post. `200 {"processed":false}` means that tick found no eligible work; a previous tick may still own the review lease. For combined review, leave the Review tab open after the editorial tick so Studio can save the revised checkpoint and queue factual checking, then run the next tick once that stage is queued. Check the exact stage or destination in Studio rather than retrying in a tight loop. Do not call the worker during integration tests. See [observability](observability.md) to correlate a Studio diagnostic with the server log.
 
 ## Test Buffer drafts locally
 

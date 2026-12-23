@@ -37,7 +37,10 @@ test('an editorial review saves a private draft and lets the author undo individ
   }
   await page.reload();
   await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(2);
+  const topActions = page.getByRole('button', { name: 'Revisar com IA', exact: true }).locator('..');
+  await expect(topActions.getByRole('button', { name: 'Salvar versão revisada', exact: true })).toBeVisible();
   await diff.getByRole('button', { name: 'Reverter trecho' }).first().click();
+  await expect(diff.getByText('Trecho revertido e salvo.', { exact: true })).toBeVisible();
   await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(1);
   await page.getByRole('link', { name: 'Escrever', exact: true }).click();
   await expect(editor).toHaveValue('Primeira frase. Última frase.');
@@ -45,6 +48,7 @@ test('an editorial review saves a private draft and lets the author undo individ
   await expect(page.locator('.studio-history > li')).toHaveCount(1);
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await diff.getByRole('button', { name: 'Desfazer revisão inteira' }).click();
+  await expect(diff.getByText('Revisão inteira desfeita e salva.', { exact: true })).toBeVisible();
   await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(2);
   await page.reload();
   await expect(diff.getByRole('button', { name: 'Restaurar mudança' })).toHaveCount(2);
@@ -54,6 +58,7 @@ test('an editorial review saves a private draft and lets the author undo individ
 
   await page.getByRole('link', { name: 'Revisar', exact: true }).click();
   await diff.getByRole('button', { name: 'Restaurar mudança' }).last().click();
+  await expect(diff.getByText('Mudança restaurada e salva.', { exact: true })).toBeVisible();
   await expect(diff.getByRole('button', { name: 'Reverter trecho' })).toHaveCount(1);
   if (process.env.READLINE_TEST_SOURCE_FORM === '1') {
     await page.getByText('Opções de checagem factual', { exact: true }).click();
@@ -102,7 +107,8 @@ test('a full review checks the exact edited checkpoint and retains the editorial
     return (await res.json())?.body;
   }, { timeout: 7000 }).toBe('Frase inicial. Última frase.');
   await page.reload();
-  await expect(page.getByText('Resultado editorial da v1', { exact: true })).toBeVisible();
+  await expect(page.getByText('Revisão editorial concluída nesta rodada, antes da checagem factual.', { exact: true })).toBeVisible();
+  await expect(page.getByText(/Histórico editorial/)).toHaveCount(0);
   const diff = page.getByRole('region', { name: 'Mudanças no rascunho' });
   await expect(diff.getByText('Frase inicial.', { exact: true })).toBeVisible();
   expect((await request.post(fixture, { data: { mode: 'complete-factual', articleId } })).ok()).toBe(true);

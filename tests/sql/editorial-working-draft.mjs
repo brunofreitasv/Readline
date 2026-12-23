@@ -96,8 +96,18 @@ try {
     [revision, 'editorial', JSON.stringify({ factualAfterEditorial: { sources: ['Git history'], recheck: false } })]);
   const combinedJob = await queueCombined();
   assert.equal(await queueCombined(), combinedJob);
-  await db.query(`update public.jobs set status='succeeded',
-    checkpoint='{"version":2,"editorialStatus":"completed"}' where id=$1`, [combinedJob]);
+  const claimReview = () => rpc('service_role','select public.claim_job() as result');
+  const combinedLease = await claimReview();
+  assert.equal(combinedLease.id, combinedJob);
+  assert.equal(combinedLease.attempts, 1);
+  // Extra worker ticks while the original request owns a lease cannot run the review twice.
+  for (let i = 0; i < 3; i++) assert.equal(await claimReview(), null);
+  await rpc('service_role',"select public.finish_job_step($1,$2,'succeeded',$3) as result",
+    [combinedJob, combinedLease.lease_token, JSON.stringify({
+      version: 2, nextPhase: 'done', editorialStatus: 'completed', factualStatus: 'not_started', calls: [],
+    })]);
+  // Gemini work is done but the Studio has yet to apply the edits and enqueue facts.
+  assert.equal(await claimReview(), null);
   const combinedReceipt = { ...plan, jobId: combinedJob };
   const finalize = (userId = owner) => rpc('authenticated',
     "select public.finish_editorial_with_facts($1,$2,$3,repeat('c',64),$4) as result",
@@ -110,6 +120,10 @@ try {
   const combined = await finalize();
   assert.notEqual(combined.revisionId, revision);
   assert.deepEqual(await finalize(), combined);
+  const combinedFactsLease = await claimReview();
+  assert.equal(combinedFactsLease.id, combined.factualJobId);
+  assert.equal(combinedFactsLease.attempts, 1);
+  assert.equal(await claimReview(), null);
   const factualJobs = await db.query(`select r.body,j.payload from public.jobs j
     join public.article_revisions r on r.id=j.revision_id where r.article_id=$1 and j.review_scope='factual'`, [article]);
   assert.deepEqual(factualJobs.rows, [
@@ -134,8 +148,10 @@ try {
   assert.notEqual(draftRestore.token, draftUndo.token);
   assert.equal((await working()).body, 'Revisado.');
   assert.equal((await db.query('select body from public.article_revisions where id=$1', [combined.revisionId])).rows[0].body, 'Revisado.');
-  await db.query(`update public.jobs set status='succeeded',
-    checkpoint='{"version":2,"factualStatus":"completed","editorialStatus":"not_started"}' where id=$1`, [combined.factualJobId]);
+  await rpc('service_role',"select public.finish_job_step($1,$2,'succeeded',$3) as result",
+    [combined.factualJobId, combinedFactsLease.lease_token, JSON.stringify({
+      version: 2, nextPhase: 'done', factualStatus: 'completed', editorialStatus: 'not_started', calls: [],
+    })]);
   const nextVersion = await rpc('authenticated',
     "select public.save_working_article($1,'pt','Fixture','fixture','Nova versão.','{}',repeat('d',64),$2,$3,true) as result",
     [article, combined.revisionId, draftRestore.token]);

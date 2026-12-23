@@ -118,6 +118,7 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     return () => window.cancelAnimationFrame(frame);
   }, [step]);
   const draftJob = state?.editorialDraftJob;
+  const linkedEarlierEditorial = Boolean(state?.linkedEarlierEditorial);
   const checkpointDiff = state?.priorResults?.editorialDiff;
   const shownEditorialDiff = editorialDraft ?? checkpointDiff;
   const counts = state?.editorialCounts && state.editorialCounts.jobId === shownEditorialDiff?.jobId ? state.editorialCounts : null;
@@ -298,10 +299,18 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
     </div>;
   }
 
+  const editorialFeedback = message === 'hunkReverted' || message === 'hunkRestored' || message === 'reviewUndone';
+
   async function updateEditorial(hunkId: string | null) {
     if (!shownEditorialDiff || !onEditorialDraft || busy || !canUndoShownDiff) return;
     setBusy(true);
-    try { setMessage(await onEditorialDraft(shownEditorialDiff.jobId, hunkId, shownEditorialDiff.revisionId !== revision.id)); }
+    setMessage('');
+    const success = hunkId === null ? 'reviewUndone'
+      : shownEditorialDiff.revertedIds.includes(hunkId) ? 'hunkRestored' : 'hunkReverted';
+    try {
+      const result = await onEditorialDraft(shownEditorialDiff.jobId, hunkId, shownEditorialDiff.revisionId !== revision.id);
+      setMessage(result || success);
+    }
     finally { setBusy(false); }
   }
 
@@ -398,11 +407,14 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
             || refreshing || !state?.enabled || Boolean(state?.searchEnabled && wantFactual && sourceError)
           }
           onClick={() => void requestReview()}>{labels.request}</button>
+        {editorialDraft?.hunks.length && dirty && onFinalizeEditorial ? <button type="button" className="studio-button"
+          disabled={busy || active || editorMutationBusy || refreshing || conflict || !canRevertEditorial}
+          onClick={() => void onFinalizeEditorial()}>{labels.finalizeEditorial}</button> : null}
         {activeJobId && <button className="studio-button" type="button" disabled={busy || refreshing}
           onClick={() => void perform(() => cancelReviewAction(activeJobId))}>{labels.cancel}</button>}
       </div>
       {active && <p id="review-active-status" tabIndex={-1} className="studio-feedback" role="status">{labels.ongoing}</p>}
-      {message && <p className="studio-feedback" role="status">{labels[message]}</p>}
+      {message && (!editorialFeedback || !shownEditorialDiff) && <p className="studio-feedback" role="status">{labels[message]}</p>}
       {state?.job?.status === 'failed' && <p className="studio-feedback">
         {failureCode && isKnownDiagnosticCode(failureCode) ? <>{diagnosticCodeLabel(failureCode, locale)}. </> : null}
         <a href="#article-diagnostics" onClick={event => {
@@ -417,11 +429,11 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
 
       <section className="studio-stack studio-panel-divider" aria-labelledby="editorial-phase-title">
         <h3 id="editorial-phase-title">{labels.editorialReview}</h3>
-        <p className="studio-meta" role="status">{state && journey.editorial.status === 'not_started' && state.priorResults?.editorial
+        <p className="studio-meta" role="status">{linkedEarlierEditorial ? labels.sameRoundEditorial : state && journey.editorial.status === 'not_started' && state.priorResults?.editorial
           ? labels.editorialFromPrevious : state ? labels[journey.editorial.status] : labels.reviewUnavailable}
-          {journey.editorial.result === 'previous' && journey.editorial.origin?.revisionId === revision.id ? ' · ' + labels.earlierRound : ''}
+          {!linkedEarlierEditorial && journey.editorial.result === 'previous' && journey.editorial.origin?.revisionId === revision.id ? ' · ' + labels.earlierRound : ''}
           {journey.editorial.result === 'current' && !editorial.length && !shownEditorialDiff ? ' · ' + labels.noSuggestions : ''}</p>
-        {state?.priorResults?.editorial && state.editorialStatus !== 'completed' && <PreviousPhase
+        {!linkedEarlierEditorial && state?.priorResults?.editorial && state.editorialStatus !== 'completed' && <PreviousPhase
           key={state.priorResults.editorial.jobId} revision={revision} phase="editorial"
           title={previousTitle('editorial', state.priorResults.editorial.revisionId)} />}
         {waitingForEditorialDraft && <p role="status">{labels.applyingDraft}</p>}
@@ -431,6 +443,9 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
         {shownEditorialDiff && <section className="studio-inset studio-stack" aria-labelledby="editorial-draft-changes">
           <h4 id="editorial-draft-changes">{labels.draftChanges}</h4>
           <p>{shownEditorialDiff.hunks.length ? labels.draftChangesHelp : emptyEditorialMessage}</p>
+          <div role="status" aria-atomic="true">
+            {editorialFeedback && <p className="studio-feedback">{labels[message]}</p>}
+          </div>
           {shownEditorialDiff.deferredCount > 0 && <p role="status">{labels.deferEditorial}</p>}
           {shownEditorialDiff.hunks.length > 0 && <>
             {!canUndoShownDiff && !active && !editorBusy && <p>{labels.editedAfterReview}</p>}
@@ -439,8 +454,8 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
                 const reverted = shownEditorialDiff.revertedIds.includes(hunk.id);
                 return <li key={hunk.id}>
                   {reverted && <p role="status">{labels.reverted}</p>}
-                  <p>{labels.before}</p><pre className="studio-plain-preview"><del lang={revision.locale}>{hunk.before}</del></pre>
-                  <p>{labels.after}</p><pre className="studio-plain-preview">{hunk.after ? <ins lang={revision.locale}>{hunk.after}</ins> : labels.removed}</pre>
+                  <p>{labels.before}</p><pre className="studio-plain-preview">{reverted ? <span lang={revision.locale}>{hunk.before}</span> : <del lang={revision.locale}>{hunk.before}</del>}</pre>
+                  <p>{labels.after}</p><pre className="studio-plain-preview">{hunk.after ? reverted ? <del lang={revision.locale}>{hunk.after}</del> : <ins lang={revision.locale}>{hunk.after}</ins> : labels.removed}</pre>
                   <button type="button" className="studio-button" disabled={!canUndoShownDiff || busy || active || conflict}
                     onClick={() => void updateEditorial(hunk.id)}>{reverted ? labels.restoreHunk : labels.revertHunk}</button>
                 </li>;
@@ -496,9 +511,6 @@ export function ReviewPanel({ revision, editorBusy, onRevision, onApplyingChange
           </label>
         </div>
       </details>}
-        {editorialDraft?.hunks.length && dirty && onFinalizeEditorial ? <button type="button" className="studio-button"
-          disabled={busy || active || editorMutationBusy || refreshing || conflict || !canRevertEditorial}
-          onClick={() => void onFinalizeEditorial()}>{labels.finalizeEditorial}</button> : null}
         {(!checks.length || (state?.phases.factual && factualPhaseStatus !== 'not_started')) && <p className="studio-meta" role="status">{!state ? labels.factStatusUnavailable
           : factualPhaseStatus === 'not_started' && state.priorResults?.factual ? labels.factualFromPrevious
           : factualPhaseStatus !== 'completed' ? labels[factualPhaseStatus]

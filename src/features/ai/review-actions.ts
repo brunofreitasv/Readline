@@ -68,11 +68,27 @@ export async function loadReviewAction(revisionId: string) {
   if (current.some(result => result.error) || previous.error || continuity.error || provenance.error || !Array.isArray(continuity.data)) {
     throw new Error('REVIEW_READ_FAILED');
   }
+  const priorResults = previousResults.safeParse(previousPhaseResults.data).data ?? null;
   const sourceEditorialJob = editorialDraftJob?.id === attempts.results.editorial ? editorialDraftJob
     : job?.id === attempts.results.editorial ? job : null;
+  const linkedResult = z.object({ revisionId: z.uuid(), factualJobId: z.uuid() });
+  const linkedToThisCheck = (value: unknown) => {
+    const linked = linkedResult.safeParse(value).data;
+    return job?.reviewScope === 'factual' && linked?.revisionId === revisionId && linked.factualJobId === job.id;
+  };
+  let linkedEarlierEditorial = false;
+  let earlierCounts: { jobId: string; proposed: number; accepted: number } | null = null;
+  const earlier = priorResults?.editorial;
+  if (!sourceEditorialJob && job?.reviewScope === 'factual' && earlier && priorResults?.editorialDiff?.jobId === earlier.jobId) {
+    // A changed checkpoint belongs to this round only when the persisted handoff names
+    // this exact factual job. An independent recheck must not relabel old editorial work.
+    const priorJob = await client.from('jobs').select('id,revision_id,payload,checkpoint')
+      .eq('owner_id', owner.id).eq('id', earlier.jobId).eq('revision_id', earlier.revisionId).eq('kind', 'review').maybeSingle();
+    linkedEarlierEditorial = !priorJob.error && linkedToThisCheck(priorJob.data?.payload?.combinedReviewResult);
+    const counts = editorialCounts.safeParse(priorJob.data?.checkpoint?.editorialCounts).data;
+    if (linkedEarlierEditorial && counts) earlierCounts = { jobId: earlier.jobId, ...counts };
+  }
   const counts = editorialCounts.safeParse(sourceEditorialJob?.checkpoint?.editorialCounts).data;
-  const linked = z.object({ revisionId: z.uuid(), factualJobId: z.uuid() })
-    .safeParse(sourceEditorialJob?.payload?.combinedReviewResult).data;
   const calls = Array.isArray(job?.checkpoint?.calls) ? job.checkpoint.calls : [];
   const config = readAiConfig();
   const enabled = config !== null;
@@ -86,10 +102,10 @@ export async function loadReviewAction(revisionId: string) {
   };
   return {
     ...attempts,
-    linkedEditorialJobId: job?.reviewScope === 'factual' && linked?.revisionId === revisionId
-      && linked.factualJobId === job.id ? sourceEditorialJob?.id ?? null : null,
-    editorialCounts: counts && sourceEditorialJob ? { jobId: sourceEditorialJob.id, ...counts } : null,
-    priorResults: previousResults.safeParse(previousPhaseResults.data).data ?? null,
+    linkedEditorialJobId: linkedToThisCheck(sourceEditorialJob?.payload?.combinedReviewResult) ? sourceEditorialJob?.id ?? null : null,
+    linkedEarlierEditorial,
+    editorialCounts: counts && sourceEditorialJob ? { jobId: sourceEditorialJob.id, ...counts } : earlierCounts,
+    priorResults,
     enabled,
     searchEnabled,
     continuity: continuity.data as PriorFinding[],
