@@ -4,14 +4,21 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useInterfaceLocale } from '@/features/interface-language/provider';
-import { changeArticleLifecycle } from './actions';
+import { interfaceLanguageTag } from '@/features/interface-language/locale';
+import { changeArticleLifecycle, confirmBufferRemovalAbsence } from './actions';
+
+type RemovalChannel = {
+  id: string; name: string;
+  state: 'pending' | 'cancelled' | 'manual_network_removal' | 'needs_verification' | 'verified_by_owner';
+  publicationVersion?: number; publishedAt?: string; verifiedAt?: string | null; verificationPostId?: string | null;
+};
 
 export type ArticleRemoval = {
   intent: 'archive' | 'delete'; finished: boolean; title: string | null; locale: 'pt' | 'en' | null;
   manualChannels: string[];
   receiptsUnavailable?: boolean;
   canRestore?: boolean;
-  channels: { id: string; name: string; state: 'pending' | 'cancelled' | 'manual_network_removal' | 'needs_verification' }[];
+  channels: RemovalChannel[];
 };
 
 const pt = {
@@ -23,6 +30,12 @@ const pt = {
   gone: 'O texto e o histórico foram apagados do Readline.', destinations: 'Distribuição por canal',
   receiptsUnavailable: 'Os recibos de distribuição não estão neste banco. O artigo continua arquivado e não pode ser restaurado ou excluído por aqui.',
   pending: 'Cancelamento ainda não confirmado', cancelled: 'Remoção confirmada no Buffer', manual_network_removal: 'Remover na própria rede',
+  verified_by_owner: 'Ausência confirmada por você', publication: 'Publicação', receipt: 'ID do post no Buffer',
+  verify: 'Confirmar ausência no Buffer', verifyTitle: 'Confirmar ausência deste envio?',
+  verifyBody: 'No canal indicado, confira a fila, os rascunhos e as aprovações no Buffer. Só confirme se este envio específico não estiver em nenhuma dessas listas.',
+  attest: 'Conferi: o envio não está no Buffer',
+  attestSaved: 'Confirmação registrada para este envio. A exclusão continua quando não houver outras pendências.',
+  attestStale: 'Este envio está em processamento ou mudou de estado. Atualize o status antes de tentar novamente.',
   needs_verification: 'Verificação necessária', retry: 'Tentar novamente', refresh: 'Atualizar status',
   retryQueued: 'Nova verificação solicitada.', restore: 'Restaurar como rascunho', remove: 'Excluir definitivamente',
   confirm: 'Excluir este artigo definitivamente?', confirmBody: 'O texto e o histórico serão apagados sem volta depois de resolver as pendências no Buffer.',
@@ -38,6 +51,12 @@ const en: typeof pt = {
   gone: 'Readline deleted the article text and history.', destinations: 'Distribution by channel',
   receiptsUnavailable: 'Distribution receipts are not in this database. The article stays archived and cannot be restored or deleted here.',
   pending: 'Cancellation not yet confirmed', cancelled: 'Removal confirmed in Buffer', manual_network_removal: 'Remove on the social network',
+  verified_by_owner: 'Absence confirmed by you', publication: 'Publication', receipt: 'Buffer post ID',
+  verify: 'Confirm absence from Buffer', verifyTitle: 'Confirm this post is absent?',
+  verifyBody: 'Check the queue, drafts and approvals for this channel in Buffer. Only confirm if this specific post is absent from all three lists.',
+  attest: 'I checked: this post is not in Buffer',
+  attestSaved: 'Confirmation recorded for this post. Deletion continues once all other items are resolved.',
+  attestStale: 'This post is being processed or its status changed. Refresh the status before trying again.',
   needs_verification: 'Verification required', retry: 'Retry cleanup', refresh: 'Refresh status',
   retryQueued: 'Another check was requested.', restore: 'Restore as draft', remove: 'Delete permanently',
   confirm: 'Permanently delete this article?', confirmBody: 'The article text and history are permanently deleted after pending Buffer posts are resolved.',
@@ -46,9 +65,17 @@ const en: typeof pt = {
 };
 
 export function ArticleRemovalPanel({ articleId, removal }: { articleId: string; removal: ArticleRemoval }) {
-  const labels = useInterfaceLocale() === 'en' ? en : pt;
+  const locale = useInterfaceLocale();
+  const labels = locale === 'en' ? en : pt;
+  const dateFormat = new Intl.DateTimeFormat(interfaceLanguageTag(locale), {
+    dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo',
+  });
   const router = useRouter();
   const dialog = useRef<HTMLDialogElement>(null);
+  const verifyDialog = useRef<HTMLDialogElement>(null);
+  const verifyCancel = useRef<HTMLButtonElement>(null);
+  const [selected, setSelected] = useState<RemovalChannel | null>(null);
+  const [verifyError, setVerifyError] = useState('');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [failed, setFailed] = useState(false);
@@ -73,6 +100,40 @@ export function ArticleRemovalPanel({ articleId, removal }: { articleId: string;
     }
   }
 
+  function openVerification(channel: RemovalChannel) {
+    setSelected(channel);
+    setVerifyError('');
+    setFeedback('');
+    verifyDialog.current?.showModal();
+    verifyCancel.current?.focus();
+  }
+
+  async function attestAbsence() {
+    if (busy || !selected?.verificationPostId) return;
+    setBusy(true);
+    setVerifyError('');
+    try {
+      const recorded = await confirmBufferRemovalAbsence(articleId, selected.id, selected.verificationPostId);
+      if (!recorded) {
+        setVerifyError(labels.attestStale);
+        return;
+      }
+      verifyDialog.current?.close();
+      setFeedback(labels.attestSaved);
+      router.refresh();
+    } catch {
+      setVerifyError(labels.failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function publicationInfo(channel: RemovalChannel) {
+    if (!channel.publicationVersion) return null;
+    return <>{labels.publication} {channel.publicationVersion}{channel.publishedAt && <> · <time dateTime={channel.publishedAt}>
+      {dateFormat.format(new Date(channel.publishedAt))}</time> (Brasília)</>}</>;
+  }
+
   return <main id="studio-content" className="shell studio-main studio-flow" tabIndex={-1}>
     <Link href="/studio?status=archived">{labels.back}</Link>
     <section className="studio-panel studio-flow">
@@ -83,9 +144,21 @@ export function ArticleRemovalPanel({ articleId, removal }: { articleId: string;
       {!deletion && <p id="article-restore-info">{canRestore ? labels.privateRestore :
         removal.receiptsUnavailable ? labels.receiptsUnavailable : labels.restoreBlocked}</p>}
       {canRestore && !removal.finished && <p className="studio-meta">{labels.autoCleanup}</p>}
-      {removal.channels.length > 0 && <div>
+      {removal.channels.length > 0 && <div className="studio-stack">
         <h2>{labels.destinations}</h2>
-        <ul>{removal.channels.map(channel => <li key={channel.id}>{channel.name}: {labels[channel.state]}</li>)}</ul>
+        <ul className="studio-checklist studio-stack">{removal.channels.map(channel => <li key={channel.id}>
+          <div className="studio-stack">
+            <div>
+              <strong>{channel.name}</strong> · {labels[channel.state]}
+              {channel.publicationVersion && <p className="studio-meta">{publicationInfo(channel)}</p>}
+              {channel.verifiedAt && <p className="studio-meta"><time dateTime={channel.verifiedAt}>
+                {dateFormat.format(new Date(channel.verifiedAt))}</time> (Brasília)</p>}
+            </div>
+            {deletion && !removal.finished && channel.verificationPostId &&
+              <div className="studio-actions"><button type="button" className="studio-button" aria-haspopup="dialog"
+                disabled={busy} onClick={() => openVerification(channel)}>{labels.verify}</button></div>}
+          </div>
+        </li>)}</ul>
       </div>}
       {deletion && removal.finished && removal.manualChannels.length > 0 && <ul>
         {removal.manualChannels.map(channel => <li key={channel}>{channel}: {labels.manual_network_removal}</li>)}
@@ -116,6 +189,26 @@ export function ArticleRemovalPanel({ articleId, removal }: { articleId: string;
           <button type="button" className="studio-button" disabled={busy} onClick={() => dialog.current?.close()}>{labels.cancel}</button>
           <button type="button" className="studio-button studio-button--danger" disabled={busy}
             onClick={() => void act('delete')}>{busy ? labels.waiting : labels.remove}</button>
+        </div>
+      </div>
+    </dialog>}
+    {deletion && !removal.finished && <dialog className="studio-dialog" ref={verifyDialog}
+      aria-labelledby="buffer-confirm-heading" aria-describedby="buffer-confirm-help"
+      onCancel={event => { if (busy) event.preventDefault(); }}>
+      <div className="studio-dialog-content">
+        <h2 id="buffer-confirm-heading">{labels.verifyTitle}</h2>
+        {selected && <div>
+          <p><strong>{selected.name}</strong> · {publicationInfo(selected)}</p>
+          <p>{labels.receipt}: <code>{selected.verificationPostId}</code></p>
+        </div>}
+        <p id="buffer-confirm-help">{labels.verifyBody}</p>
+        <p>{labels.manual}</p>
+        {verifyError && <p role="alert">{verifyError}</p>}
+        <div className="studio-actions">
+          <button type="button" className="studio-button" ref={verifyCancel} disabled={busy}
+            onClick={() => verifyDialog.current?.close()}>{labels.cancel}</button>
+          <button type="button" className="studio-button studio-button--primary" disabled={busy || !selected}
+            onClick={() => void attestAbsence()}>{busy ? labels.waiting : labels.attest}</button>
         </div>
       </div>
     </dialog>}

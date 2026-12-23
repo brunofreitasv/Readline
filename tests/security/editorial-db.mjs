@@ -73,6 +73,23 @@ export async function startEditorialDb(ownerId, otherId, article = null) {
     }
     return {
       close: () => db.close(),
+      async seedAmbiguousRemoval() {
+        const [id, revision, pub] = Array.from({ length: 3 }, () => randomUUID());
+        const now = new Date().toISOString();
+        const hash = 'a'.repeat(64);
+        await db.query("insert into public.articles(id,owner_id,source_locale,archived_at,deleted_at) values ($1,$2,'pt',$3,$3)",[id,ownerId,now]);
+        await db.query("insert into public.article_revisions(id,article_id,locale,title,slug,body,hash) values ($1,$2,'pt','Confirmação por envio','removal-fixture','Fixture',$3)",[revision,id,hash]);
+        await db.query("insert into public.article_heads(article_id,locale,revision_id) values ($1,'pt',$2)",[id,revision]);
+        await db.query("insert into public.publications(id,article_id,revision_id,locale,title,slug,body,tags,hash,withdrawn_at) values ($1,$2,$3,'pt','Confirmação por envio','removal-fixture','Fixture','{}',$4,$5)",[pub,id,revision,hash,now]);
+        await db.query("insert into public.article_removals(article_id,owner_id,intent,through_version,next_check) values ($1,$2,'delete',2,clock_timestamp()+interval '5 minutes')",[id,ownerId]);
+        for (const version of [1,2]) {
+          const event = randomUUID();
+          await db.query("insert into public.publication_outbox(event_id,article_id,publication_id,revision_id,publication_version,published_at,slug,snapshot,invalidated_at) values ($1,$2,$3,$4,$5,clock_timestamp(),'removal-fixture','{}',clock_timestamp())",[event,id,pub,revision,version]);
+          await db.query(`insert into public.buffer_destinations(event_id,owner_id,account_id,organization_id,channel_id,service,channel_name,generation,mode,requires_approval,status,preview_text,preview_hash,arm_token,armed_at,provider_post_id,provider_status,removal_result,removal_checked_at)
+            values ($1,$2,'fixture-account','fixture-org','fixture-x','twitter','X de teste',1,'draft',false,'scheduled','Fixture',$3,gen_random_uuid(),clock_timestamp(),$4,'scheduled','needs_verification',clock_timestamp())`,[event,ownerId,hash,'fixture-receipt-'+version]);
+        }
+        return id;
+      },
       async completeEditorialDraft(articleId, editorialCounts) {
         const result = await db.query(`select j.id,j.revision_id from public.jobs j join public.article_heads h on h.revision_id=j.revision_id
           where h.article_id=$1 and j.review_scope='editorial' and j.status='queued'`, [articleId]);
@@ -306,7 +323,11 @@ export async function editorialArticleEndpoint(db, role, method, url, args) {
     request_article_removal: ['select public.request_article_removal($1,$2) as value',['article_id','intent']],
     owner_article_removal: ['select public.owner_article_removal($1) as value',['article_id']],
     restore_archived_article: ['select public.restore_archived_article($1) as value',['article_id']],
+    confirm_buffer_removal_absence: ['select public.confirm_buffer_removal_absence($1,$2,$3) as value',['article_id','destination_id','post_id']],
     retry_article_removal: ['select public.retry_article_removal($1) as value',['article_id']],
+    claim_job: ['select public.claim_job() as value',[]],
+    recover_buffer_work: ['select public.recover_buffer_work() as value',[]],
+    buffer_work_due: ['select public.buffer_work_due() as value',[]],
     claim_article_removal: ['select public.claim_article_removal() as value',[]],
     finish_article_removal: ['select public.finish_article_removal($1,$2,$3,$4,$5) as value',['article_id','token','destination_id','post_id','result']],
     owner_studio_archived_index: [`select coalesce(jsonb_agg(to_jsonb(x)),'[]'::jsonb) as value from public.owner_studio_archived_index() x`,[]],

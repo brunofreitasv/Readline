@@ -90,3 +90,48 @@ test('archives and restores a private draft, and only requests deletion on confi
   await page.goto('/studio');
   await expect(page.locator(`a[href="${draftPath}"]`)).toHaveCount(0);
 });
+
+test('verifies two ambiguous Buffer receipts separately before the worker can finalize', async ({ page, request }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const fixture = 'http://127.0.0.1:54389/rest/v1/editorial_fixture_fault';
+  const seeded = await request.post(fixture, { data: { mode: 'ambiguous-removal-fixture' } });
+  expect(seeded.ok()).toBe(true);
+  const { id } = await seeded.json();
+  await page.goto('/login');
+  await page.getByRole('button', { name: 'Entrar com Google' }).click();
+  await expect(page).toHaveURL('/studio');
+  await page.goto('/studio/articles/' + id);
+
+  const action = 'Confirmar ausência no Buffer';
+  const status = 'Ausência confirmada por você';
+  const first = page.getByRole('listitem').filter({ hasText: 'Publicação 1' });
+  const second = page.getByRole('listitem').filter({ hasText: 'Publicação 2' });
+  await first.getByRole('button', { name: action }).click();
+  const dialog = page.getByRole('dialog', { name: 'Confirmar ausência deste envio?' });
+  await expect(dialog.getByText('fixture-receipt-1', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/fila, os rascunhos e as aprovações/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancelar' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(first).toContainText('Verificação necessária');
+
+  await first.getByRole('button', { name: action }).click();
+  await dialog.getByRole('button', { name: 'Conferi: o envio não está no Buffer' }).click();
+  await expect(first).toContainText(status);
+  await expect(second).toContainText('Verificação necessária');
+  await expect(page.getByRole('heading', { name: 'Exclusão pendente' })).toBeVisible();
+
+  await second.getByRole('button', { name: action }).click();
+  await expect(dialog.getByText('fixture-receipt-2', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Conferi: o envio não está no Buffer' }).click();
+  await expect(second).toContainText(status);
+  await expect(page.getByRole('button', { name: action })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+
+  await expect.poll(async () => {
+    const tick = await request.post('/api/internal/worker', { headers: { Authorization: 'Bearer local-test-fixture-worker' } });
+    expect(tick.status()).toBe(200);
+    await page.reload();
+    return page.getByRole('heading', { name: 'Artigo excluído' }).isVisible();
+  }).toBe(true);
+});

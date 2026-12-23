@@ -162,6 +162,61 @@ try {
   assert.equal(newArchive.target.destinationId,newPost);
   assert.equal(await finish(newArchive,'cancelled'),true);
   await assert.rejects(asOwner('select public.article_removal_work_due() as result'),{code:'42501'});
+  // Manual attestations are scoped to a verified, exact, unresolved receipt.
+  const first = await seedPost(5,'first-ambiguous','scheduled','2023-02-01T00:00:00Z');
+  const second = await seedPost(6,'second-ambiguous','scheduled','2023-02-02T00:00:00Z');
+  const unknown = await seedPost(7,'unknown','scheduled','2023-02-01T00:00:00Z');
+  const sending = await seedPost(8,'sending','sending','2023-02-01T00:00:00Z');
+  const sent = await seedPost(9,'sent','sent','2023-02-01T00:00:00Z');
+  // Fresh armed send without any provider receipt.
+  const unknownEvent=randomUUID(), unknownId=randomUUID();
+  await db.query("insert into public.publication_outbox(event_id,article_id,publication_id,revision_id,publication_version,published_at,slug,snapshot) values ($1,$2,$3,$4,10,now(),'queue','{}')",[unknownEvent,restored,pub,rev]);
+  await db.query("insert into public.buffer_destinations(destination_id,event_id,owner_id,account_id,organization_id,channel_id,service,channel_name,generation,mode,requires_approval,status,preview_text,preview_hash,arm_token,armed_at) values ($1,$2,$3,'acct','org','test-x','twitter','Test X',1,'draft',false,'uncertain','Fixture',repeat('a',64),gen_random_uuid(),now())",[unknownId,unknownEvent,owner]);
+  await db.query("update public.buffer_destinations set removal_result='needs_verification' where destination_id=any($1::uuid[])",[[first,second,sending,sent,unknownId]]);
+  const confirmSql='select public.confirm_buffer_removal_absence($1,$2,$3) as result';
+  const attest=(id, receipt)=>asOwner(confirmSql,[restored,id,receipt]);
+  assert.equal(await attest(first,'first-ambiguous'),false); // Archive isn't a deletion request.
+  assert.equal(await asOwner("select public.request_article_removal($1,'delete') as result",[restored]),'deletion_pending');
+  await db.query("update public.article_removals set through_version=4 where article_id=$1",[restored]);
+  assert.equal(await attest(first,'first-ambiguous'),false);
+  assert.equal((await asOwner('select public.owner_article_removal($1) as result',[restored])).channels.some(c=>c.id===first),false);
+  await db.query("update public.article_removals set through_version=10 where article_id=$1",[restored]);
+  await assert.rejects(rpc('anon',confirmSql,[restored,first,'first-ambiguous']),{code:'42501'});
+  await assert.rejects(asWorker(confirmSql,[restored,first,'first-ambiguous']),{code:'42501'});
+  const otherOwner=randomUUID();
+  assert.equal(await asOwner(confirmSql,[restored,first,'first-ambiguous'],otherOwner),false);
+  assert.equal(await asOwner(confirmSql,[randomUUID(),first,'first-ambiguous']),false);
+  for (const [id,receipt] of [[first,'wrong-id'],[unknownId,'no-receipt'],[sending,'sending'],[sent,'sent'],
+    [unknown,'unknown']]) assert.equal(await attest(id,receipt),false);
+  const detail = () => asOwner('select public.owner_article_removal($1) as result',[restored]);
+  const initial = (await detail()).channels;
+  assert.equal(initial.find(c => c.id===first).verificationPostId,'first-ambiguous');
+  assert.equal(initial.find(c => c.id===first).publicationVersion,5);
+  assert.ok(initial.find(c => c.id===first).publishedAt);
+  assert.equal(initial.find(c => c.id===sending).verificationPostId,null);
+  await db.query("update public.buffer_destinations set lease_token=gen_random_uuid(),lease_started_at=clock_timestamp(),lease_until=clock_timestamp()+interval '1 minute' where destination_id=$1",[first]);
+  assert.equal(await attest(first,'first-ambiguous'),false);
+  await db.query("update public.buffer_destinations set lease_until=clock_timestamp()-interval '1 second',lease_started_at=clock_timestamp()-interval '1 minute',reconcile_at=clock_timestamp() where destination_id=$1",[first]);
+  await db.query("update public.article_removals set lease_token=gen_random_uuid(),lease_until=clock_timestamp()+interval '1 minute' where article_id=$1",[restored]);
+  assert.equal(await attest(first,'first-ambiguous'),false);
+  await db.query("update public.article_removals set lease_until=null,lease_token=null,next_check=clock_timestamp()+interval '5 minutes' where article_id=$1",[restored]);
+  assert.equal(await attest(first,'first-ambiguous'),true);
+  assert.equal(await attest(first,'first-ambiguous'),false);
+  const firstState=(await detail()).channels.find(c=>c.id===first);
+  assert.equal(firstState.state,'verified_by_owner');
+  assert.ok(firstState.verifiedAt);
+  assert.equal(firstState.verificationPostId,null);
+  assert.equal((await detail()).channels.find(c=>c.id===second).state,'needs_verification');
+  assert.equal((await db.query("select reconcile_at,lease_token from public.buffer_destinations where destination_id=$1",[first])).rows[0].reconcile_at,null);
+  assert.equal(await asWorker('select public.article_removal_work_due() as result'),true);
+  assert.equal(await attest(second,'second-ambiguous'),true);
+  // Simulate already resolved other sends, then verify the real finalizer skips both confirmations.
+  await db.query("update public.buffer_destinations set removal_result='manual_network_removal' where destination_id=any($1::uuid[])",[[unknown,sending,sent,unknownId]]);
+  const final = await claim();
+  assert.equal(final.target,null);
+  assert.equal(await finish(final,null),true);
+  assert.equal((await detail()).finished,true);
+  assert.equal((await db.query("select count(*)::int n from public.articles where id=$1",[restored])).rows[0].n,0);
   console.log('Article lifecycle SQL checks passed.');
 } finally {
   await db.close();

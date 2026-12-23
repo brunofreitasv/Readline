@@ -57,6 +57,21 @@ export async function changeArticleLifecycle(articleId: string, intent: 'archive
   revalidatePath(`/studio/articles/${articleId}`);
 }
 
+export async function confirmBufferRemovalAbsence(articleId: string, destinationId: string, postId: string) {
+  const input = z.tuple([z.uuid(), z.uuid(), z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/)]);
+  if (!(await isSameOriginRequest()) || !input.safeParse([articleId, destinationId, postId]).success) {
+    throw new Error('INVALID_ARTICLE_ACTION');
+  }
+  await requireOwner();
+  const client = await createClient();
+  const { data, error } = await client.rpc('confirm_buffer_removal_absence', {
+    p_article_id: articleId, p_destination_id: destinationId, p_post_id: postId,
+  });
+  if (error) throw new Error('ARTICLE_ACTION_FAILED');
+  revalidatePath(`/studio/articles/${articleId}`);
+  return data === true;
+}
+
 export async function renderMarkdownAction(markdown: string) {
   await requireOwner();
   return renderMarkdown(markdown);
