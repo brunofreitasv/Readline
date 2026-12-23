@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "id": "review-overgeneralization",
+  "stage": "review",
+  "locale": "pt",
+  "family": "queue-scope",
+  "split": "tuning",
+  "severity": "critical",
+  "tags": [
+    "argument",
+    "scope"
+  ],
+  "input": {
+    "title": "Até onde vai este teste?",
+    "body": "Testei a fila em uma instalação local. Não executei o cenário em produção. Essa publicação prova que a fila funciona em qualquer ambiente."
+  },
+  "replay": {
+    "editorial": "[{\"quote\":\"Essa publicação prova que a fila funciona em qualquer ambiente.\",\"editorialCategory\":\"argument\",\"explanation\":\"A conclusão extrapola um teste executado apenas localmente.\",\"suggestion\":\"Esse teste confirma o funcionamento da fila na instalação local.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "Essa publicação prova que a fila funciona em qualquer ambiente.",
+      "value": "argument"
+    }
+  ]
+}

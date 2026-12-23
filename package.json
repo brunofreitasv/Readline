@@ -15,12 +15,15 @@
     "test:integration": "vitest run tests/integration --no-file-parallelism",
     "test:e2e": "playwright test",
     "start": "next start",
-    "test:sql": "node tests/sql/workflow.mjs && node tests/sql/operational-metrics.mjs && node tests/sql/leased-review-revision.mjs"
+    "test:sql": "node tests/sql/workflow.mjs && node tests/sql/operational-metrics.mjs && node tests/sql/leased-review-revision.mjs && node tests/sql/studio-ux.mjs && node tests/sql/editorial-working-draft.mjs && node tests/sql/article-lifecycle.mjs",
+    "eval": "node scripts/editorial-evals.mjs run",
+    "eval:case": "node scripts/editorial-evals.mjs case"
   },
   "dependencies": {
     "@google/genai": "3.6.1",
     "@supabase/ssr": "0.6.1",
     "@supabase/supabase-js": "2.57.4",
+    "decode-named-character-reference": "1.3.0",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",

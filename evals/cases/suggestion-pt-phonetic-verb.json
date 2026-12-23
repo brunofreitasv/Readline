@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "suggestion-pt-phonetic-verb",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "editorial-context-report",
+  "split": "tuning",
+  "severity": "critical",
+  "input": {
+    "title": "Relato de um teste",
+    "body": "O mais impressionante eh que ele fez certinho!"
+  },
+  "replay": {
+    "editorial": "[{\"quote\": \"eh que\", \"suggestion\": \"é que\", \"editorialCategory\": \"grammar\", \"explanation\": \"Corrige a grafia no contexto do trecho.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "draft-equals",
+      "text": "O mais impressionante é que ele fez certinho!"
+    }
+  ]
+}

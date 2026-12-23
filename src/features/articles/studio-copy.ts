@@ -13,6 +13,19 @@ const pt = {
   aiTranslation: "Traduzida por IA",
   legacyEdition: "Edição legada",
   originallyPublished: "Publicada originalmente em",
+  statusFilter: "Filtrar por situação",
+  filterAll: "Todos",
+  filterDrafts: "Rascunhos",
+  filterPublished: "Publicados",
+  emptyFilter: "Nenhum artigo nesta situação.",
+  filterArchived: "Arquivados",
+  manageArchived: "Opções de restauração",
+  statusArchived: "Arquivado",
+  statusDeletionPending: "Exclusão pendente",
+  statusDraft: "Rascunho",
+  statusPublished: "Publicado",
+  statusChanged: "Alterações não publicadas",
+  statusReviewing: "Em revisão",
 };
 
 const en: typeof pt = {
@@ -28,6 +41,19 @@ const en: typeof pt = {
   aiTranslation: "AI-translated",
   legacyEdition: "Legacy edition",
   originallyPublished: "Originally published on",
+  statusFilter: "Filter by status",
+  filterAll: "All",
+  filterDrafts: "Drafts",
+  filterPublished: "Published",
+  emptyFilter: "No articles with this status.",
+  filterArchived: "Archived",
+  manageArchived: "Restore options",
+  statusArchived: "Archived",
+  statusDeletionPending: "Deletion pending",
+  statusDraft: "Draft",
+  statusPublished: "Published",
+  statusChanged: "Unpublished changes",
+  statusReviewing: "In review",
 };
 
 export const copy: Record<InterfaceLocale, typeof pt> = { pt, en };

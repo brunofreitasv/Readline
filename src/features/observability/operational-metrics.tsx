@@ -7,7 +7,7 @@ const copy = {
   pt: {
     title: 'Operação', windows: 'Período de métricas operacionais',
     queues: 'Filas prontas para execução', age: 'Maior espera',
-    stages: 'Desempenho por etapa', stage: 'Etapa', failure: 'Falhas terminais', retry: 'Novas tentativas',
+    stages: 'Desempenho por etapa', details: 'Mais métricas da etapa', stage: 'Etapa', failure: 'Falhas terminais', retry: 'Novas tentativas',
     blocked: 'Bloqueios', uncertain: 'Resultados incertos', rate: 'Taxa de falhas terminais', samples: 'Amostras',
     delivery: 'Distribuição observada', preview: 'Prévias prontas', draft: 'Rascunhos aceitos',
     scheduled: 'Agendamentos', published: 'Publicações confirmadas',
@@ -20,7 +20,7 @@ const copy = {
   en: {
     title: 'Operations', windows: 'Operations metrics window',
     queues: 'Queues ready to run', age: 'Longest wait',
-    stages: 'Stage performance', stage: 'Stage', failure: 'Terminal failures', retry: 'Retries',
+    stages: 'Stage performance', details: 'More stage metrics', stage: 'Stage', failure: 'Terminal failures', retry: 'Retries',
     blocked: 'Blocked', uncertain: 'Uncertain results', rate: 'Terminal failure rate', samples: 'Samples',
     delivery: 'Observed distribution', preview: 'Previews ready', draft: 'Drafts accepted',
     scheduled: 'Scheduled', published: 'Confirmed publications',
@@ -65,7 +65,28 @@ export function StudioOperationalMetrics({ metrics, locale, window }: {
       </section>
       <section className="studio-stack studio-panel-divider">
         <h3 id="metrics-operations-stages">{t.stages}</h3>
-        {metrics.stages.length ? <div className="metrics-table-wrap" role="region" aria-labelledby="metrics-operations-stages" tabIndex={0}>
+        {metrics.stages.length ? <>
+          <ul className="metrics-operation-stage-cards" aria-labelledby="metrics-operations-stages">
+            {metrics.stages.map(stage => <li className="studio-inset studio-stack" key={stage.stage}>
+              <h4>{diagnosticStageLabel(stage.stage, locale)}</h4>
+              <dl className="metrics-breakdown">
+                <div><dt>{t.failure}</dt><dd>{num(stage.failures)}</dd></div>
+                <div><dt>p95</dt><dd>{duration(stage.p95Ms, 'millisecond')}</dd></div>
+              </dl>
+              <details className="studio-history-details">
+                <summary>{t.details}</summary>
+                <dl className="metrics-breakdown">
+                  <div><dt>{t.retry}</dt><dd>{num(stage.retries)}</dd></div>
+                  <div><dt>{t.blocked}</dt><dd>{num(stage.blocked)}</dd></div>
+                  <div><dt>{t.uncertain}</dt><dd>{num(stage.uncertain)}</dd></div>
+                  <div><dt>{t.rate}</dt><dd>{num(stage.failureRate, { style: 'percent', maximumFractionDigits: 1 })}</dd></div>
+                  <div><dt>p50</dt><dd>{duration(stage.p50Ms, 'millisecond')}</dd></div>
+                  <div><dt>{t.samples}</dt><dd>{num(stage.samples)}</dd></div>
+                </dl>
+              </details>
+            </li>)}
+          </ul>
+          <div className="metrics-table-wrap metrics-operation-stage-table" role="region" aria-labelledby="metrics-operations-stages" tabIndex={0}>
           <table>
             <thead><tr>
               {[t.stage,t.failure,t.retry,t.blocked,t.uncertain,t.rate,'p50','p95',t.samples].map(label => <th scope="col" key={label}>{label}</th>)}
@@ -77,7 +98,7 @@ export function StudioOperationalMetrics({ metrics, locale, window }: {
               <td>{duration(stage.p50Ms, 'millisecond')}</td><td>{duration(stage.p95Ms, 'millisecond')}</td><td>{num(stage.samples)}</td>
             </tr>)}</tbody>
           </table>
-        </div> : <p className="studio-meta">{t.empty}</p>}
+        </div></> : <p className="studio-meta">{t.empty}</p>}
       </section>
       <section className="studio-stack studio-panel-divider" aria-labelledby="metrics-operations-delivery">
         <h3 id="metrics-operations-delivery">{t.delivery}</h3>

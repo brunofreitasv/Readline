@@ -63,3 +63,20 @@ export function validResearchHint(hint: ResearchHint): boolean {
   if (!hint.query.startsWith('https://')) return hint.domain === undefined && hint.exactUrl === undefined;
   return hint.domain === new URL(hint.query).hostname && hint.exactUrl === hint.query;
 }
+
+export function inspectReviewSourceHints(value: string):
+  { count: number } & ({ issue: 'limit' | 'field' | null } | { issue: 'line'; line: number }) {
+  const lines = value.split(/\r?\n/u).flatMap((raw, index) => raw.trim() ? [{ raw, line: index + 1 }] : []);
+  const count = lines.length;
+  if (count > MAX_SOURCES) return { count, issue: 'limit' };
+  try { reviewOptions({ sources: value, recheck: false }); return { count, issue: null }; }
+  catch {
+    const seen = new Set<string>();
+    for (const { raw, line } of lines) {
+      const normalized = raw.length <= MAX_URL ? sourceValue(raw) : null;
+      if (!normalized || seen.has(normalized)) return { count, issue: 'line', line };
+      seen.add(normalized);
+    }
+    return { count, issue: 'field' };
+  }
+}

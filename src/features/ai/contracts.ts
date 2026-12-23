@@ -34,4 +34,5 @@ export type ReviewV2Finding = Finding & (
 );
 export type FactualClaim = Extract<ReviewV2Finding, { phase: 'factual' }>;
 export type ReviewPhaseStatus = 'disabled' | 'unavailable' | 'not_started' | 'pending' | 'completed' | 'failed' | 'cancelled';
-export type ReviewStepResult<T extends ReviewV2Finding = ReviewV2Finding> = { findings: T[]; usage: Usage };
+export type EditorialCounts = { proposed: number; accepted: number };
+export type ReviewStepResult<T extends ReviewV2Finding = ReviewV2Finding> = { findings: T[]; usage: Usage; editorialCounts?: EditorialCounts };

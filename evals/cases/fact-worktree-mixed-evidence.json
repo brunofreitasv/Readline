@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "fact-worktree-mixed-evidence",
+  "stage": "facts",
+  "locale": "en",
+  "family": "git-worktree",
+  "split": "holdout",
+  "severity": "critical",
+  "tags": [
+    "qualification",
+    "human"
+  ],
+  "input": {
+    "title": "What happens to missing worktrees?",
+    "body": "Git always prunes missing linked worktrees during garbage collection.",
+    "factMode": "assessment",
+    "quote": "Git always prunes missing linked worktrees during garbage collection.",
+    "evidence": [
+      {
+        "url": "https://git-scm.com/docs/git-config",
+        "title": "Git documentation: git-config",
+        "excerpt": "When git gc is run, it calls git worktree prune --expire 3.months.ago."
+      },
+      {
+        "url": "https://git-scm.com/docs/git-worktree",
+        "title": "Git documentation: git-worktree",
+        "excerpt": "lock it to prevent its administrative files from being pruned automatically."
+      }
+    ]
+  },
+  "replay": {
+    "assessments": [
+      "{\"explanation\":\"Pruning is normally invoked, but locked worktrees are an exception.\",\"references\":[{\"id\":\"1\",\"relation\":\"supports\",\"excerpt\":\"When git gc is run, it calls git worktree prune --expire 3.months.ago.\"},{\"id\":\"2\",\"relation\":\"qualifies\",\"excerpt\":\"lock it to prevent its administrative files from being pruned automatically.\"}],\"correction\":null}"
+    ]
+  },
+  "checks": [
+    {
+      "kind": "verdict",
+      "text": "Git always prunes missing linked worktrees during garbage collection.",
+      "value": "mixed"
+    },
+    {
+      "kind": "evidence",
+      "text": "Git always prunes missing linked worktrees during garbage collection.",
+      "value": "https://git-scm.com/docs/git-config"
+    },
+    {
+      "kind": "evidence",
+      "text": "Git always prunes missing linked worktrees during garbage collection.",
+      "value": "https://git-scm.com/docs/git-worktree"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "evidence-entailment",
+      "question": "Does the verdict distinguish running prune from invariably pruning every missing worktree, citing the lock exception?"
+    }
+  ]
+}

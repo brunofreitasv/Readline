@@ -81,9 +81,9 @@ it('persists text before factual work and retains that completed stage on termin
   }));
 });
 
-it('does not spend on a second assessment for a reusable literal claim', async () => {
+it.each(['full', 'factual'])('does not spend on a second assessment for a reusable literal claim in %s scope', async (reviewScope) => {
   vi.stubEnv('TAVILY_API_KEY', 'test');
-  const current = { ...job, checkpoint: { version: 2, nextPhase: 'claims', editorialStatus: 'completed', factualStatus: 'pending', cursor: 0, claims: [], calls: [] } };
+  const current = { ...job, reviewScope, checkpoint: { version: 2, nextPhase: 'claims', editorialStatus: 'completed', factualStatus: 'pending', cursor: 0, claims: [], calls: [] } };
   m.claimJob.mockResolvedValue(current);
   m.priorClaims.mockResolvedValue({ data: [{ quote: 'Before.', outcome: 'challenged', sourceRevisionId: 'prior' }], error: null });
   m.extractFactualClaims.mockResolvedValue({ findings: [{ phase: 'factual', quote: 'Before.' }], usage });
@@ -215,4 +215,41 @@ it('finishes a replaced source revision without starting editorial AI', async ()
   expect(m.finishJobStep).toHaveBeenCalledWith(job, expect.objectContaining({ status: 'failed', errorCode: 'STALE_REVISION' }));
   expect(m.reserve).not.toHaveBeenCalled();
   expect(m.extractEditorial).not.toHaveBeenCalled();
+});
+it('runs only factual extraction for a factual retry', async () => {
+  vi.stubEnv('TAVILY_API_KEY', 'test');
+  const editorialProvider = m.extractEditorial;
+  const retry = { ...job, reviewScope: 'factual' };
+  m.claimJob.mockResolvedValue(retry);
+  m.extractFactualClaims.mockResolvedValue({ findings: [], usage });
+  await runNext();
+  expect(editorialProvider).not.toHaveBeenCalled();
+  expect(m.finishJobStep).toHaveBeenCalledWith(retry, expect.objectContaining({
+    status: 'succeeded', checkpoint: expect.objectContaining({ factualStatus: 'completed' }),
+  }));
+});
+
+it('extracts only the linked correction during a claim recheck', async () => {
+  const correction = 'O Git foi criado em 2005.';
+  const current = { ...job, reviewScope: 'claim', reviewFindingId: 'origin', payload: { claimQuote: correction } };
+  vi.stubEnv('TAVILY_API_KEY', 'test');
+  m.claimJob.mockResolvedValue(current);
+  m.readRevision.mockResolvedValue({ data: { id: 'rev', title: 'Git', locale: 'pt', body: correction + ' Outra afirmação.' } });
+  const linked = { id: 'linked', quote: correction, phase: 'factual', outcome: 'insufficient' };
+  m.extractFactualClaims.mockResolvedValue({ findings: [{ ...linked, id: 'unrelated', quote: 'Outra afirmação.' }, linked], usage });
+  await runNext();
+  expect(m.extractFactualClaims).toHaveBeenCalledWith(expect.objectContaining({ body: correction }), expect.any(AbortSignal), []);
+  expect(m.finishJobStep).toHaveBeenCalledWith(current, expect.objectContaining({
+    status: 'queued', checkpoint: expect.objectContaining({ claims: [linked] }), findings: [],
+  }));
+  expect(m.extractEditorial).not.toHaveBeenCalled();
+  expect(m.priorClaims).not.toHaveBeenCalledWith('review_prior_claims', expect.anything());
+});
+
+it('persists sanitized provider and validator counts on an empty editorial receipt', async () => {
+  m.extractEditorial.mockResolvedValue({ findings: [], usage, editorialCounts: { proposed: 2, accepted: 0 } });
+  await runNext();
+  expect(m.finishJobStep).toHaveBeenCalledWith(job, expect.objectContaining({
+    status: 'succeeded', checkpoint: expect.objectContaining({ editorialCounts: { proposed: 2, accepted: 0 } }),
+  }));
 });

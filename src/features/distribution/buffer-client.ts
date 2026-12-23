@@ -82,6 +82,9 @@ const POST_FIELDS = 'id channelId status text createdAt dueAt sentAt externalLin
 const CREATE_POST = `mutation ReadlineCreatePost($input: CreatePostInput!) {
   createPost(input: $input) { __typename ... on PostActionSuccess { post { ${POST_FIELDS} } } }
 }`;
+const DELETE_POST = `mutation ReadlineDeletePost($input: DeletePostInput!) {
+  deletePost(input: $input) { __typename ... on DeletePostSuccess { id } }
+}`;
 const GET_POST = `query ReadlinePost($input: PostInput!) { post(input: $input) { ${POST_FIELDS} } }`;
 const RECENT_POSTS = `query ReadlineRecentPosts($input: PostsInput!) {
   posts(input: $input, first: ${RECENT_LIMIT}) {
@@ -318,6 +321,13 @@ export class BufferClient {
       throw new BufferError('unknown_effect');
     }
     return safeReceipt(post);
+  }
+
+  async deletePost(postId: string): Promise<void> {
+    const input = this.#protect({ id: parse(id, postId, 'rejected') }, 'rejected');
+    const result = parse(z.object({ deletePost: z.object({ __typename: z.literal('DeletePostSuccess'), id }) }),
+      await this.#request(DELETE_POST, { input }, true), 'unknown_effect');
+    if (result.deletePost.id !== postId) throw new BufferError('unknown_effect');
   }
 
   async getPost(postId: string): Promise<BufferPostReceipt> {

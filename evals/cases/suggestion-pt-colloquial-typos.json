@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "suggestion-pt-colloquial-typos",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "pt-colloquial-typos",
+  "split": "tuning",
+  "severity": "critical",
+  "input": {
+    "title": "Testando o editor",
+    "body": "Cara, pedi para melhorar o salvamento automatico. O mais impressionante eh que funcionou. Teste novamenteh."
+  },
+  "replay": {
+    "editorial": "[{\"quote\": \"salvamento automatico\", \"suggestion\": \"salvamento automático\", \"editorialCategory\": \"grammar\", \"explanation\": \"Ortografia sem mudança de tom.\"}, {\"quote\": \"impressionante eh\", \"suggestion\": \"impressionante é\", \"editorialCategory\": \"grammar\", \"explanation\": \"Ortografia sem mudança de tom.\"}, {\"quote\": \"Teste novamenteh\", \"suggestion\": \"Teste novamente\", \"editorialCategory\": \"grammar\", \"explanation\": \"Ortografia sem mudança de tom.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "preserve",
+      "text": "Cara,"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "salvamento automatico"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "impressionante eh"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "Teste novamenteh"
+    },
+    {
+      "kind": "draft-equals",
+      "text": "Cara, pedi para melhorar o salvamento automático. O mais impressionante é que funcionou. Teste novamente."
+    }
+  ]
+}

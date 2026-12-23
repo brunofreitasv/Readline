@@ -118,13 +118,18 @@ it('publishes and meters drafts through the real worker and ledger, fences updat
     };
     const publish = async (revision: typeof first) => {
       await sql.owner();
-      await sql.publish(revision);
+      await sql.publishAttested(revision, 'draft');
       await tick(); // Preview and dispatch may run in different worker slots.
       await tick();
     };
     await publish(first);
     const original = await current();
-    expect(original).toMatchObject({ status: 'draft', providerStatus: 'draft', requiresApproval: false });
+    expect(original).toMatchObject({ status: 'awaiting_approval', providerStatus: null,
+      requiresApproval: true, canEditPreview: true });
+    expect(createPost).not.toHaveBeenCalled();
+    expect(await sql.approve(original.eventId, channelId, original.previewHash ?? '')).toBe(true);
+    await tick();
+    expect(await current()).toMatchObject({ status: 'draft', providerStatus: 'draft' });
     expect(createPost).toHaveBeenCalledExactlyOnceWith({
       channelId, mode: 'draft', text: 'Um gancho.\n\nUm resumo curto.\n\nVeja o post completo em:\nhttps://blog.example.test/pt/artigos/worker-fixture',
     });

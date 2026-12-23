@@ -1,3 +1,5 @@
+import type { ReviewScope } from '@/features/ai/review-attempts';
+
 export type ArticleJobKind = 'review' | 'translation' | 'adaptation_linkedin' | 'adaptation_substack' | 'linkedin_publish';
 export type JobKind = ArticleJobKind | 'content_translation' | 'distribution_preview';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'uncertain';
@@ -15,6 +17,9 @@ type JobFields = {
   id: string;
   ownerId: string;
   status: JobStatus;
+  reviewScope?: ReviewScope;
+  reviewFindingId?: string;
+  reviewGeneration?: number;
   payload: Record<string, unknown>;
   checkpoint: Record<string, unknown>;
   attempts: number;

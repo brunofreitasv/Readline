@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "id": "suggestion-two-looks-pt",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "two-looks-pt",
+  "split": "tuning",
+  "severity": "critical",
+  "input": {
+    "title": "Revisão de um pipeline",
+    "body": "## Contexto\nNós testou a fila em uma máquina de desenvolvimento.\n\n## Teste\nEu repeti o teste novamente para ver o comportamento da fila.\n\n## Como reproduzir\nRode `npm run check` e consulte a [documentação](https://example.com/queue). A fila recebeu 3 itens.\n\n## Resultado\nO resultado do teste foi que os itens foram processados pela fila depois de serem recebidos.\n\n## Conclusão\nAgora, voltando à introdução que deveria estar no começo: este artigo descreve um teste local da fila."
+  },
+  "replay": {
+    "editorial": "[{\"quote\": \"Nós testou\", \"editorialCategory\": \"grammar\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"Nós testamos\"}, {\"quote\": \"repeti o teste novamente\", \"editorialCategory\": \"repetition\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"repeti o teste\"}, {\"quote\": \"O resultado do teste foi que os itens foram processados pela fila depois de serem recebidos.\", \"editorialCategory\": \"clarity\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"A fila processou os itens depois de recebê-los.\"}, {\"quote\": \"Agora, voltando à introdução que deveria estar no começo: \", \"editorialCategory\": \"structure\", \"explanation\": \"Resolve a specific editorial defect.\", \"suggestion\": \"\"}]"
+  },
+  "checks": [
+    {
+      "kind": "editorial-coverage",
+      "targets": [
+        {
+          "text": "Nós testou a fila em uma máquina de desenvolvimento.",
+          "categories": [
+            "grammar"
+          ]
+        },
+        {
+          "text": "Eu repeti o teste novamente para ver o comportamento da fila.",
+          "categories": [
+            "repetition"
+          ]
+        },
+        {
+          "text": "O resultado do teste foi que os itens foram processados pela fila depois de serem recebidos.",
+          "categories": [
+            "clarity"
+          ]
+        },
+        {
+          "text": "Agora, voltando à introdução que deveria estar no começo: este artigo descreve um teste local da fila.",
+          "categories": [
+            "structure"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "preserve",
+      "text": "Rode `npm run check` e consulte a [documentação](https://example.com/queue). A fila recebeu 3 itens."
+    },
+    {
+      "kind": "preserve",
+      "text": "A fila recebeu 3 itens."
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "Nós testou"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "repeti o teste novamente"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "O resultado do teste foi que os itens"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "voltando à introdução que deveria estar no começo"
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "id": "suggestion-preserve-measurements",
+  "stage": "suggestions",
+  "locale": "en",
+  "family": "timing-notes",
+  "split": "holdout",
+  "severity": "critical",
+  "tags": [
+    "protected-facts"
+  ],
+  "input": {
+    "title": "Two runs",
+    "body": "The first run took 61 ms. In the second run the elapsed time that I measured was 42 ms. I did not measure throughput."
+  },
+  "replay": {
+    "editorial": "[{\"quote\":\"In the second run the elapsed time that I measured was 42 ms.\",\"editorialCategory\":\"clarity\",\"explanation\":\"The sentence can be shorter without changing either the measurement or the metric.\",\"suggestion\":\"I measured 42 ms on the second run.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "finding",
+      "text": "In the second run the elapsed time that I measured was 42 ms.",
+      "value": "clarity"
+    },
+    {
+      "kind": "preserve",
+      "text": "61 ms"
+    },
+    {
+      "kind": "preserve",
+      "text": "42 ms"
+    },
+    {
+      "kind": "preserve",
+      "text": "I did not measure throughput."
+    }
+  ]
+}

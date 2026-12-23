@@ -5,6 +5,10 @@ import { emitEvent } from '@/features/observability/logger';
 import { runNext } from '@/features/jobs/runner';
 import { runPublicationOutbox } from '@/features/distribution/outbox';
 
+vi.mock('@/features/distribution/removal-worker', () => ({
+  runArticleRemovalCleanup: vi.fn(async () => ({ processed: false })),
+  pruneArticleRemovalReceipts: vi.fn(async () => undefined),
+}));
 vi.mock('@/features/distribution/outbox', () => ({ runPublicationOutbox: vi.fn() }));
 vi.mock('@/features/jobs/runner', () => ({ runNext: vi.fn() }));
 
@@ -84,6 +88,18 @@ describe('worker observability', () => {
       expect(parsed).not.toHaveProperty(key);
     }
     expect(line).not.toContain(sentinel);
+  });
+
+  it('logs only an allowlisted review validation reason for the matching diagnostic', () => {
+    const event = { ...createDiagnosticIds(), workflow: 'review', stage: 'review.gemini',
+      outcome: 'failed', code: 'AI_REVIEW_OUTPUT_INVALID' } as const;
+    emitEvent({ ...event, reviewValidation: 'invalid_shape' });
+    emitEvent({ ...event, reviewValidation: sentinel } as unknown as DiagnosticEvent);
+    emitEvent({ ...event, stage: 'review.persist', reviewValidation: 'invalid_shape' });
+    const logged = vi.mocked(console.error).mock.calls.map(([line]) => JSON.parse(line));
+    expect(logged[0]).toMatchObject({ diagnosticId: event.diagnosticId, reviewValidation: 'invalid_shape' });
+    expect(logged[1]).not.toHaveProperty('reviewValidation');
+    expect(logged[2]).not.toHaveProperty('reviewValidation');
   });
 
   it('rejects workflow objects even when key coercion would accept them', () => {

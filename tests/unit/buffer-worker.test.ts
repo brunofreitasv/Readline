@@ -14,8 +14,9 @@ const destination: NonNullable<Awaited<ReturnType<BufferWorkerGateway['claimBuff
   ownerId: 'owner', eventId: 'event', accountId: 'account', organizationId: 'org',
   channelId: 'channel', channelName: 'channel', service: 'twitter', generation: 2, mode: 'draft',
   requiresApproval: true, approvedAt: now.toISOString(), status: 'ready',
+  previewVersion: 1, previewFields: null, validationReason: null, validationField: null, canEditPreview: false,
   previewHash: 'a'.repeat(64), previewText: 'Exact approved copy\nhttps://blog.example/pt/artigos/verificacao',
-  armedAt: null, checkedAt: null, providerPostId: null, providerStatus: null, externalUrl: null, errorCode: null,
+  armedAt: null, checkedAt: null, dueAt: null, sentAt: null, canConsult: false, providerPostId: null, providerStatus: null, externalUrl: null, errorCode: null,
   leaseToken: 'lease', leaseStartedAt: now.toISOString(), leaseUntil: expiration, attempts: 1, reconcileAttempts: 0, settingsGeneration: 2,
 };
 
@@ -124,6 +125,14 @@ describe('Buffer one-time dispatch', () => {
     await run(live);
     expect(client.createPost).toHaveBeenCalledWith(expect.objectContaining({ mode: 'live' }));
     expect(gateway.finishBufferDestination).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ outcome: 'accepted', providerStatus: status }));
+  });
+
+  it('never sends when the arm is for another preview version even if the text and hash match', async () => {
+    const { gateway, client, run } = setup();
+    gateway.armBufferDestination.mockResolvedValueOnce({ ...arm, previewVersion: arm.previewVersion + 1 });
+    expect(await run()).toBe(true);
+    expect(client.createPost).not.toHaveBeenCalled();
+    expect(gateway.finishBufferDestination).not.toHaveBeenCalled();
   });
 
   it.each(['withdrawn/replaced', 'disabled', 'generation changed', 'approval hash changed'])('never sends if atomic arm denies %s', async () => {
@@ -287,7 +296,7 @@ describe('read-only Buffer status and health', () => {
     client.getPost.mockResolvedValueOnce(sent);
     expect(await reconcileNextBufferPost(draft, gateway, client)).toBe(true);
     expect(client.getPost).toHaveBeenCalledExactlyOnceWith('post');
-    expect(gateway.reconcileBufferDestination).toHaveBeenCalledWith(delayed, { providerPostId: 'post', providerStatus: 'sent', externalUrl: null });
+    expect(gateway.reconcileBufferDestination).toHaveBeenCalledWith(delayed, { providerPostId: 'post', providerStatus: 'sent', externalUrl: null, dueAt: null, sentAt: null });
     expect(client.createPost).not.toHaveBeenCalled();
   });
 
@@ -451,4 +460,16 @@ it('reports a read retry only after the known post retry is persisted', async ()
       stage: 'distribution.reconcile', attempt:4, outcome:'retry', code:'BUFFER_POLL_RETRY',
     }));
   } finally { log.mockRestore(); }
+});
+
+it('carries the actual provider times in accepted receipts', async () => {
+  const { gateway, client, run } = setup();
+  const post = { ...receipt, dueAt: '2026-12-19T01:05:00Z', sentAt: '2026-12-19T01:06:00Z' };
+  client.createPost.mockResolvedValueOnce(post);
+  await run();
+  const persisted = gateway.finishBufferDestination.mock.lastCall?.[1];
+  expect(persisted?.outcome).toBe('accepted');
+  if (persisted?.outcome !== 'accepted') throw new Error('Missing accepted receipt');
+  expect(persisted.dueAt).toBe(post.dueAt);
+  expect(persisted.sentAt).toBe(post.sentAt);
 });

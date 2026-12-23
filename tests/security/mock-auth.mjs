@@ -97,6 +97,9 @@ export async function startMockAuth({
   let alternateEdition = null;
   let reviewDetailsFault = null;
   let diagnosticsFault = false;
+  let delayNextDraftSave = false;
+  let failNextDraftSave = false;
+  let delayNextPublicationRead = false;
   const editorialDb = editorial || articleFixture ? await startEditorialDb(ownerId, otherId, articleFixture ? draft : null) : null;
 
   function issueSession(role, options = {}) {
@@ -212,11 +215,47 @@ export async function startMockAuth({
         return json(response, 500, { message: 'Synthetic diagnostics read error.' });
       }
       if (articleFixture && method === 'POST' && path === '/rest/v1/editorial_fixture_fault') {
-        const { mode } = await readBody(request);
-        if (![null, 'error', 'missing', 'revision-failed'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
+        const { mode, articleId } = await readBody(request);
+        if (mode === 'ambiguous-removal-fixture') {
+          return json(response, 200, { id: await editorialDb.seedAmbiguousRemoval() });
+        }
+        if (mode === 'complete-factual') {
+          await editorialDb.completeFactual(articleId);
+          return json(response, 200, { mode });
+        }
+        if (mode === 'factual-job') return json(response, 200, await editorialDb.getFactualJob(articleId));
+        if (mode === 'complete-editorial' || mode === 'complete-editorial-with-slow-publication'
+          || mode === 'complete-editorial-empty' || mode === 'complete-editorial-rejected') {
+          delayNextPublicationRead = mode === 'complete-editorial-with-slow-publication';
+          await editorialDb.completeEditorialDraft(articleId, mode === 'complete-editorial-empty' ? { proposed: 0, accepted: 0 }
+            : mode === 'complete-editorial-rejected' ? { proposed: 2, accepted: 0 } : undefined);
+          return json(response, 200, { mode });
+        }
+        if (mode === 'delay-next-draft-save') {
+          delayNextDraftSave = true;
+          return json(response, 200, { mode });
+        }
+        if (mode === 'fail-next-draft-save') {
+          failNextDraftSave = true;
+          return json(response, 200, { mode });
+        }
+        if (mode === 'distribution-snapshot') {
+          return json(response, 200, { mode, snapshot: await editorialDb.distributionSnapshot() });
+        }
+        if (mode === 'distribution-draft' || mode === 'distribution-live' || mode === 'distribution-rejected'
+          || mode === 'distribution-preview-failed' || mode === 'distribution-preview-generated') {
+          if (mode === 'distribution-rejected') await editorialDb.rejectDistribution();
+          else if (mode === 'distribution-preview-failed') await editorialDb.failDistributionPreview();
+          else if (mode === 'distribution-preview-generated') await editorialDb.generateDistributionPreview(appOrigin);
+          else await editorialDb.setBufferMode(mode === 'distribution-live' ? 'live' : 'draft');
+          return json(response, 200, { mode, ...(mode === 'distribution-preview-failed'
+            ? { snapshot: await editorialDb.distributionSnapshot() } : {}) });
+        }
+        if (![null, 'error', 'missing', 'revision-failed', 'effects-read-failed'].includes(mode)) return json(response, 400, { message: 'Invalid fixture mode.' });
         if (mode === 'revision-failed' || reviewDetailsFault === 'revision-failed') {
           await editorialDb.setReviewReadFailure(mode === 'revision-failed');
         }
+        if (mode === null) delayNextPublicationRead = false;
         reviewDetailsFault = mode;
         return json(response, 200, { mode });
       }
@@ -225,14 +264,32 @@ export async function startMockAuth({
         if (reviewDetailsFault === 'error') return json(response, 500, { message: 'Synthetic review detail error.' });
         if (reviewDetailsFault === 'missing') return json(response, 200, []);
       }
+      if (articleFixture && reviewDetailsFault === 'effects-read-failed' && path.endsWith('/owner_publication_effects')) {
+        return json(response, 500, { message: 'Synthetic publication effects read error.' });
+      }
+      if (delayNextPublicationRead && path === '/rest/v1/rpc/owner_publication_lifecycle') {
+        delayNextPublicationRead = false;
+        await new Promise(resolve => setTimeout(resolve, 9000));
+      }
       if (articleFixture && editorialDb && (method === 'GET' || path.startsWith('/rest/v1/rpc/'))) {
+        if (method === 'POST' && path.endsWith('/save_working_article') && failNextDraftSave) {
+          failNextDraftSave = false;
+          await readBody(request);
+          return json(response, 503, { message: 'Synthetic connection loss.' });
+        }
         try {
           // Parse only the article fixture RPCs; other fixture handlers may read the body below.
-          const articleRpc = /\/rpc\/(enqueue_job|cancel_job|apply_editorial_suggestions|approve_and_publish_review_v3|owner_publication_lifecycle|owner_review_continuity|unpublish_article|owner_article_distribution|save_article_revision_v2|save_working_article)$/.test(path);
-          const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb, role, method, url,
+          const articleRpc = /\/rpc\/(enqueue_job|enqueue_scoped_review|finish_editorial_with_facts|owner_previous_review_results|save_checkpoint_editorial_undo|save_editorial_working_draft|cancel_job|apply_editorial_suggestions|apply_review_suggestions|recheck_review_claim|owner_applied_review_edits|owner_review_coverage_input|owner_review_coverage|cache_review_visible_text|approve_and_publish_review_v5|attest_publication_effects|owner_publication_effects|owner_publication_requirements|owner_publication_lifecycle|owner_review_continuity|owner_review_attempts|retry_review_phase|unpublish_article|owner_article_distribution|owner_studio_article_index|owner_buffer_settings|buffer_preview_edit_context|save_buffer_preview|owner_approve_buffer_preview|save_article_revision_v2|save_working_article|soft_delete_article|request_article_removal|owner_article_removal|restore_archived_article|retry_article_removal|confirm_buffer_removal_absence|claim_job|recover_buffer_work|buffer_work_due|claim_article_removal|finish_article_removal|owner_studio_archived_index)$/.test(path);
+          const serviceRpc = /\/(cache_review_visible_text|owner_publication_effects|attest_publication_effects|approve_and_publish_review_v5|buffer_preview_edit_context|save_buffer_preview|claim_job|recover_buffer_work|buffer_work_due|claim_article_removal|finish_article_removal)$/.test(path);
+          const result = method === 'GET' || articleRpc ? await editorialArticleEndpoint(editorialDb,
+            token === 'local-test-fixture-admin-key' && serviceRpc ? 'service' : role, method, url,
             articleRpc ? await readBody(request) : undefined) : undefined;
           if (result !== undefined) {
-            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|review_continuity)$/.test(path) ? 'write' : 'read');
+            if (path.endsWith('/save_working_article') && delayNextDraftSave) {
+              delayNextDraftSave = false;
+              await new Promise(resolve => setTimeout(resolve, 900));
+            }
+            record(method === 'POST' && !/\/owner_(?:article_distribution|publication_lifecycle|publication_effects|publication_requirements|review_continuity|review_attempts|applied_review_edits|review_coverage|review_coverage_input)$/.test(path) ? 'write' : 'read');
             return json(response, 200, Array.isArray(result) && request.headers.accept?.includes('vnd.pgrst.object') ? result[0] ?? null : result);
           }
         } catch (error) {
@@ -284,6 +341,17 @@ export async function startMockAuth({
           costByKind: [], editorial: { articles: 0, drafts: 0, publishedPt: 0, publishedEn: 0 },
           jobs: { queued: 0, running: 0, succeeded: 0, failed: 0, cancelled: 0, uncertain: 0 }, recent: [],
         });
+      }
+      if (method === 'POST' && path === '/rest/v1/rpc/owner_studio_archived_index') {
+        if (role !== 'owner') return json(response, 403, { code: '42501', message: 'UNAUTHORIZED' });
+        return json(response, 200, []);
+      }
+      if (method === 'POST' && path === '/rest/v1/rpc/owner_studio_article_index') {
+        await readBody(request);
+        if (role !== 'owner') return json(response, 403, { code: '42501', message: 'UNAUTHORIZED' });
+        record('read');
+        return json(response, 200, [{ id: articleId, updated_at: fixtureDate, source_locale: 'pt', title: privateMarker,
+          working: false, head_id: revisionId, live_id: revisionId, active_review_id: null }]);
       }
       if (method === 'POST' && role === 'owner' && path === '/rest/v1/rpc/change_resume_v4'
         && (await readBody(request)).p_action === 'status') {
@@ -459,8 +527,12 @@ export async function startFixtureApp({ signal, httpsSite = false, editorial = f
     WORKER_SECRET: 'local-test-fixture-worker',
     NEXT_TELEMETRY_DISABLED: '1',
     ...(process.env.READLINE_EDITORIAL_ARTICLE === '1' ? {
+      BUFFER_API_KEY: 'synthetic-no-network',
       GEMINI_API_KEY: 'synthetic-no-network', GEMINI_MODEL: 'gemini-2.5-flash', AI_MONTHLY_BUDGET_MICROUSD: '1000',
       AI_INPUT_MICROUSD_PER_MILLION: '1', AI_OUTPUT_MICROUSD_PER_MILLION: '1',
+      ...(process.env.READLINE_TEST_SOURCE_FORM === '1' ? {
+        TAVILY_API_KEY: 'synthetic-no-network', AI_SEARCH_MICROUSD_PER_REQUEST: '1',
+      } : {}),
     } : {}),
   };
   const next = fileURLToPath(new URL('../../node_modules/next/dist/bin/next', import.meta.url));

@@ -8,7 +8,7 @@ const id = z.uuid();
 const count = z.number().int().nonnegative();
 const diagnosticsInput = z.object({
   articleId: id,
-  scope: z.enum(['editorial', 'distribution']),
+  scope: z.enum(['review', 'publication', 'distribution']),
   eventId: id.optional(),
   channelId: z.string().regex(/^[A-Za-z0-9_.:-]{1,160}$/).optional(),
   before: z.object({ at: date, id }).optional(),

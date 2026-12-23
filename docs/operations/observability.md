@@ -2,7 +2,7 @@
 
 Use the article’s diagnostic history in Studio for the author's view and server logs for the operator's view. This does not require a paid logging service or another API key.
 
-1. Open the article in Studio and expand **Article diagnostics**. Select the editorial or distribution view. Distribution entries identify the publication and channel; revision history remains separate. A failed review links directly to this panel.
+1. Open the article in Studio. In **Review**, expand **Review diagnostics** to investigate a review failure; a failed review links directly here. Events are grouped by the short revision ID, most recent activity first. In **Publish**, expand **Publishing and distribution diagnostics** for blog release events and per-publication Buffer events. Restoring an earlier version is separate and lives under **Write → Version history**.
 2. Note the step, result, attempt, next retry (if one is scheduled), and diagnostic ID. A blocked send is not the same as a provider rejection. An accepted Buffer draft is not a published social post.
 3. Search for that diagnostic ID in the `npm run dev` terminal or the project’s Vercel runtime logs. The structured server event carries the same ID. Use its run ID to follow other events from the same worker invocation.
 4. Use Studio → Metrics for queue depth and age, error and retry counts, stage duration, and estimated AI cost. Check the time window and the sample size before interpreting a rate or percentile. No recorded data does not mean that the cost or failure rate was zero.

@@ -13,3 +13,6 @@ supabase/.temp/
 
 # Keep legacy local n8n credentials and state untracked after retirement.
 automation/n8n/local/.local-dev/
+
+# Local editorial evaluation reports, captures and grades.
+/evals/.local/

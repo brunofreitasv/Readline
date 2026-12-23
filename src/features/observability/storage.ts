@@ -7,8 +7,9 @@ import { emitEvent } from './logger';
 export async function persistDiagnostic(event: DiagnosticEvent): Promise<boolean> {
   const safe = sanitizeDiagnosticEvent(event);
   if (!safe || !(safe.revisionId || safe.jobId || safe.eventId)) return false;
-  // The extra preview reason is console-only; keep the database event contract stable.
+  // Extra validation reasons are console-only; keep the database event contract stable.
   delete safe.previewValidation;
+  delete safe.reviewValidation;
   try {
     const { data, error } = await createAdminClient().rpc('record_operational_diagnostic', { p_event: safe })
       .abortSignal(AbortSignal.timeout(750));

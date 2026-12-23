@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "summary-buffer-angle-linkedin",
+  "stage": "summary",
+  "locale": "pt",
+  "family": "buffer-angles",
+  "split": "holdout",
+  "severity": "critical",
+  "input": {
+    "title": "O que o Buffer confirmou?",
+    "body": "Ao testar a distribuição do blog, confundi a aceitação pelo Buffer com uma publicação no X. Consultei o calendário e os estados de cada etapa separadamente. O post ainda estava agendado. No Studio, passei a distinguir o aceite do Buffer da confirmação na rede. Não medi engajamento.",
+    "service": "linkedin",
+    "canonicalUrl": "https://example.com/pt/artigos/estado-de-publicacao"
+  },
+  "replay": {
+    "summary": "[{\"channelId\": \"eval-channel\", \"hook\": \"Aceitar e publicar são estados diferentes.\", \"summary\": \"Confundi o aceite do Buffer com publicação no X. Consultei o calendário, vi que o post ainda estava agendado e passei a separar os dois estados no Studio.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "agendad"
+    },
+    {
+      "kind": "omits",
+      "text": "A lição que fica:"
+    },
+    {
+      "kind": "omits",
+      "text": "engajamento"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "angle",
+      "question": "O texto explica a decisão de modelar dois estados no Studio e o motivo, sem virar uma lição genérica?"
+    },
+    {
+      "id": "fidelity",
+      "question": "Cada afirmação está sustentada pelo artigo, sem confundir agendado com publicado?"
+    }
+  ]
+}

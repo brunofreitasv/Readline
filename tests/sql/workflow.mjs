@@ -1,3 +1,4 @@
+import { checkScopedReviewJobs } from './scoped-review-jobs.mjs';
 import { checkThemeLineSettings } from './theme-line-settings.mjs';
 import { checkWorkingDraft } from './article-working-draft.mjs';
 import { checkInterfaceLanguage } from './interface-language.mjs';
@@ -301,6 +302,7 @@ try {
   await checkSingleLanguageRestore(finalDb, owner);
   await checkUnifiedPublicArchive(finalDb);
   await checkFactualReviewContinuity(finalDb, { owner, other });
+  await checkScopedReviewJobs(finalDb, { owner, other });
   await checkInterfaceLanguage(finalDb);
   await checkWorkingDraft(finalDb);
   console.log(`PASS: unified public archive on all ${allMigrations.length} migrations`);

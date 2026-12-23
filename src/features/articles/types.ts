@@ -1,3 +1,5 @@
+import type { EditorialDraftReceipt } from '@/features/ai/editorial-draft-receipt';
+
 export type Locale = 'pt' | 'en';
 export type Article = { id: string; sourceLocale: Locale };
 export type Channel = 'blog' | 'linkedin' | 'substack';
@@ -15,3 +17,12 @@ export type Revision = {
   explicitTargetSlug?: boolean;
 };
 export type RevisionInput = Omit<Revision, 'id' | 'hash' | 'createdAt' | 'explicitTargetSlug'>;
+
+export type ArticleDraftSnapshot = {
+  initial: RevisionInput;
+  current: Revision | null;
+  workingToken: string | null;
+  savedAt: string | null;
+  recoveredConflict: boolean;
+  editorialReview?: EditorialDraftReceipt | null;
+};

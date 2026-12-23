@@ -1,8 +1,10 @@
 import { z } from 'zod';
+import { protectedEditorialFragments } from './editorial-protection';
+import { editorialPatchesConflict, minimalEditorialPatch, renderEditorialDraft } from './editorial-draft';
 import type { ResearchHint } from './review-source-hints';
 import type { Locale } from '@/features/articles/types';
 import { EDITORIAL_CATEGORIES, REVIEW_LIMITS, type Evidence, type FactualClaim, type Finding,
-  type ReviewPhaseStatus, type ReviewV2Finding, type Usage } from './contracts';
+  type ReviewPhaseStatus, type ReviewV2Finding, type EditorialCounts, type Usage } from './contracts';
 
 export const findingStatusLabels = {
   supported: 'Com suporte', contradicted: 'Contradito', inconclusive: 'Inconclusivo',
@@ -98,9 +100,30 @@ function validSpans<T extends { quote: string }>(body: string, entries: T[]): T[
 }
 
 export function parseEditorialSuggestions(body: string, input: unknown): Extract<ReviewV2Finding, { phase: 'editorial' }>[] {
-  return validSpans(body, editorialEntries.parse(input).filter(item => item.quote !== item.suggestion))
-    .map(item => ({ ...item, id: crypto.randomUUID(), phase: 'editorial', outcome: 'suggestion',
-      category: 'opinion', status: 'inconclusive', evidence: [] }));
+  const signature = protectedEditorialFragments(body);
+  const candidates = validSpans(body, editorialEntries.parse(input).filter(item => item.quote !== item.suggestion))
+    .flatMap((item, index) => {
+      const patch = minimalEditorialPatch(body, { ...item, id: String(index) });
+      try {
+        return patch && protectedEditorialFragments(renderEditorialDraft(body, [patch])) === signature
+          ? [{ item, patch }] : [];
+      } catch { return []; }
+    });
+  const accepted: typeof candidates = [];
+  for (const candidate of candidates) {
+    const { patch } = candidate;
+    const sameChange = (other: typeof candidate) => patch.start === other.patch.start
+      && patch.before === other.patch.before && patch.after === other.patch.after;
+    // The quotes include context. Only competing edits to the actual changed text are unsafe.
+    if (accepted.some(sameChange) || candidates.some(other => other !== candidate && !sameChange(other)
+      && editorialPatchesConflict(other.patch, patch))) continue;
+    try {
+      const merged = renderEditorialDraft(body, [...accepted.map(other => other.patch), patch]);
+      if (protectedEditorialFragments(merged) === signature) accepted.push(candidate);
+    } catch { /* An invalid combined patch is not applied. */ }
+  }
+  return accepted.map(({ item }) => ({ ...item, id: crypto.randomUUID(), phase: 'editorial', outcome: 'suggestion',
+    category: 'opinion', status: 'inconclusive', evidence: [] }));
 }
 
 function insufficientExplanation(locale: Locale, hasQuery: boolean) {
@@ -192,6 +215,7 @@ export type ReviewCheckpointV2 = {
   claims: FactualClaim[];
   cursor: number;
   calls: { usage: Usage }[];
+  editorialCounts?: EditorialCounts;
 };
 
 export function reviewPhaseStatuses(job: { status: string; checkpoint: Record<string, unknown> } | null,
@@ -207,4 +231,31 @@ export function reviewPhaseStatuses(job: { status: string; checkpoint: Record<st
   }
   return { active, editorialStatus: resolve(checkpoint?.editorialStatus, true),
     factualStatus: resolve(checkpoint?.factualStatus, searchEnabled) };
+}
+
+export function checkpointPhaseStatus(
+  job: { status: string; checkpoint: Record<string, unknown> },
+  phase: 'editorial' | 'factual',
+): ReviewPhaseStatus | 'queued' | 'running' {
+  const checkpoint = job.checkpoint?.version === 2 ? job.checkpoint as ReviewCheckpointV2 : null;
+  const recorded = phase === 'editorial' ? checkpoint?.editorialStatus : checkpoint?.factualStatus;
+  if (recorded && recorded !== 'pending' && recorded !== 'not_started') return recorded;
+  switch (job.status) {
+    case 'running':
+      return phase === 'factual' && (!checkpoint || checkpoint.nextPhase === 'editorial') ? 'queued' : 'running';
+    case 'queued': case 'cancelled': case 'failed':
+      return job.status;
+    case 'uncertain':
+      return 'failed';
+    default:
+      return 'not_started';
+  }
+}
+
+export function reviewEditPreview(body: string, edit: EditorialEdit) {
+  try {
+    return { canApply: true as const, body: applyEditorialEdits(body, [edit]) };
+  } catch {
+    return { canApply: false as const };
+  }
 }

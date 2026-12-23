@@ -364,25 +364,25 @@ test.describe('owner Studio shell', () => {
     const title = `Rascunho de teste ${randomUUID()}`;
     await page.goto('/studio/articles/new');
     const main = page.getByRole('main');
-    const save = main.getByRole('button', { name: 'Salvar versão e revisar', exact: true });
-    const status = main.getByRole('status').filter({ hasText: /^(Salvo|Alterações pendentes|Salvando…)$/ });
-    await expect(save).toBeDisabled();
-    await expect(status).toHaveText('Salvo');
+    const save = main.getByRole('button', { name: 'Salvar versão', exact: true });
+    const status = main.getByRole('status').filter({ hasText: /^(Nenhuma alteração|Versão salva|Alterações locais|Salvando rascunho…)$/ });
+    await expect(save).toHaveCount(0);
+    await expect(status).toHaveText('Nenhuma alteração');
     await main.getByRole('textbox', { name: 'Título' }).fill(title);
     await expect(save).toBeEnabled();
     await expect(save).toHaveClass(/studio-button--primary/);
-    await expect(status).toHaveText('Alterações pendentes');
+    await expect(status).toHaveText('Alterações locais');
 
     try {
       await main.getByRole('textbox', { name: 'Markdown' }).fill('Um rascunho para verificar **Markdown**.');
       await save.click();
-      await expect(status).toHaveText('Salvo');
-      await expect(save).toBeDisabled();
+      await expect(status).toHaveText('Versão salva');
+      await expect(save).toHaveCount(0);
       await expect(page).toHaveURL(/\/studio\/articles\/[0-9a-f-]{36}$/);
       await expect(main.getByRole('region', { name: 'Prévia', exact: true })).toContainText('Um rascunho para verificar Markdown.');
-      await expect(save).not.toHaveClass(/studio-button--primary/);
+      await expect(main.locator('.studio-editor-header').getByRole('button', { name: 'Continuar para revisão' })).toBeVisible();
+      await main.getByText('Mais ações', { exact: true }).click();
       await expect(main.getByRole('button', { name: 'Remover artigo' })).toHaveClass(/studio-button--danger/);
-      await expect(main.locator('.studio-actions').filter({ has: page.getByRole('button', { name: 'Salvar versão e revisar', exact: true }) })).toHaveCSS('flex-wrap', 'wrap');
       await expect(main.getByRole('textbox', { name: 'Markdown' })).toHaveCSS('font-family', /JetBrains Mono/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     } finally {
@@ -422,10 +422,10 @@ test.describe('owner Studio shell', () => {
       ]);
       if (heads.error) throw heads.error;
       await page.goto(`/studio/articles/${articleId}`);
-      await page.getByText('Histórico de revisões', { exact: true }).click();
+      await page.getByText('Histórico de versões', { exact: true }).click();
       const archived = page.getByRole('listitem').filter({ hasText: 'Previous translation' });
-      await archived.getByText('Ver revisão', { exact: true }).click();
-      const archivedMarkdown = archived.getByRole('textbox', { name: 'Markdown desta revisão' });
+      await archived.getByText('Ver versão', { exact: true }).click();
+      const archivedMarkdown = archived.getByRole('textbox', { name: 'Markdown desta versão' });
       await expect(archivedMarkdown).toHaveValue('A previous English draft.');
       await expect(archivedMarkdown).not.toBeEditable();
       await expect(archived.getByRole('button', { name: 'Copiar Markdown' })).toBeVisible();

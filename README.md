@@ -12,8 +12,9 @@ Readline gives engineers a home for the work worth writing about. Publish essays
 
 ## The editorial studio
 
-- **Review and publish the original.** Choose Portuguese (the default) or English, then write in Markdown. Optional editorial review suggests precise edits you can preview and apply together to a new revision. Factual checking shows evidence separately or says when search was unavailable. Acknowledge the exact revision’s findings, then select **Publicar** or **Publicar atualização**. Neither AI nor translation is required.
-- **Distribute after publication.** Optional Buffer integration uses Gemini to create a summary, hook, and article link for selected channels. Preview stays draft-only; local development defaults to drafts and can explicitly opt in to real test delivery. Updates require approval of each exact preview in Studio. Blog publication does not wait for distribution.
+- **Write and save the original.** The Studio autosaves a private working draft. Use **Salvar versão** in the header to save a revision. If another tab saves first, compare your local draft with the saved text and choose which to keep. Revision history includes recorded findings and sources.
+- **Review and publish the original.** Choose Portuguese (the default) or English, then write in Markdown. Optional editorial review applies compatible edits to the private working draft. Inspect the diff, restore individual passages or undo the whole review before saving a version. Fact-check the saved text separately; evidence gaps are warnings and unresolved contradictions need explicit acknowledgement on that version. Select **Publicar** or **Publicar atualização**. Neither AI nor translation is required.
+- **Confirm publication effects in Studio.** The saved preview shows the blog and the effect for every Buffer channel. Every release generates an editable preview for each selected channel. Approve each preview before Readline sends it as a Buffer draft or adds it to the Buffer queue, depending on the configured mode. If the destinations or mode change, review the refreshed confirmation before publishing. The public link is available once the blog is published, and each channel shows its delivery status separately.
 - **One original per article.** Readers may use their browser to translate it. Older published translations retain their exact URLs as historical editions, but the Studio no longer generates or manages translations.
 - **Edit your résumé and site settings once.** New résumés default to English; profile and site identity default to Portuguese. Publish the saved résumé or explicitly save and publish either settings section. A historical paired résumé is displayed in its recorded original language; its frozen release and earlier draft payloads are preserved. Earlier résumé and settings content stays in private database history, not in the editors.
 
@@ -38,6 +39,7 @@ To try distribution with an isolated local database and a Buffer test account, s
 
 - [Setup and deployment](docs/operations/deployment.md) covers OAuth, migrations, Vercel, and the worker.
 - [Local testing](docs/operations/testing.md) covers unit, SQL, integration, and browser checks.
+- [Headless editorial evals](evals/README.md) covers replay, live Gemini, and adding pass/fail regressions.
 - [Buffer distribution](docs/operations/integrations.md) covers connection setup, draft mode, approval and reconciliation.
 - [Editorial and distribution validation](docs/security/editorial-buffer-validation.md) separates passing checks from outstanding release gates.
 - [Editorial backup and restore](docs/operations/restore.md) covers backup scope and recovery.

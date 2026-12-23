@@ -14,6 +14,9 @@ type JobRow = {
   publication_event_id?: string | null;
   kind: JobKind;
   status: Job['status'];
+  review_scope?: Job['reviewScope'];
+  review_finding_id?: string | null;
+  review_generation?: number;
   payload: Job['payload'];
   checkpoint: Job['checkpoint'];
   attempts: number;
@@ -39,7 +42,9 @@ export function mapJob(row: JobRow): Job {
     return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null, publicationEventId: row.publication_event_id };
   }
   if (row.publication_event_id) throw new Error('INVALID_JOB_SUBJECT');
-  return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null };
+  return { ...fields, kind: row.kind, revisionId: row.revision_id, contentRequestId: null,
+    ...(row.kind === 'review' ? { reviewScope: row.review_scope ?? 'full', reviewGeneration: row.review_generation,
+      ...(row.review_finding_id ? { reviewFindingId: row.review_finding_id } : {}) } : {}) };
 }
 
 async function ownerClient(owner: Owner) {
@@ -68,6 +73,15 @@ export async function latestJob(owner: Owner, kind: ArticleJobKind, revisionId: 
   const ordered = kind === 'review' ? query.order('review_generation', { ascending: false })
     : query.order('created_at', { ascending: false }).order('id', { ascending: false });
   const { data, error } = await ordered.limit(1).maybeSingle();
+  if (error) throw new Error(error.message);
+  return data ? mapJob(data) : null;
+}
+
+export async function latestEditorialJob(owner: Owner, revisionId: string): Promise<Job | null> {
+  const client = await ownerClient(owner);
+  const { data, error } = await client.from('jobs').select('*').eq('owner_id', owner.id).eq('kind', 'review')
+    .eq('revision_id', revisionId).in('review_scope', ['full', 'editorial']).order('review_generation', { ascending: false })
+    .limit(1).maybeSingle();
   if (error) throw new Error(error.message);
   return data ? mapJob(data) : null;
 }

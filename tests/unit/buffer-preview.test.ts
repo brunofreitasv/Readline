@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { ApiError } from '@google/genai';
-import { buildChannelCopy, runNextDistributionPreview } from '@/features/distribution/preview';
+import { buildChannelCopy, generateDistributionPreview, runNextDistributionPreview } from '@/features/distribution/preview';
+import { copyWordCount, validateCopy } from '@/features/distribution/copy-validation';
 import type { PublicationEvent } from '@/features/distribution/event-schema';
+import type { GeminiTransport } from '@/features/ai/gemini';
 import type { SelectedChannel } from '@/features/distribution/types';
 
 const fake = vi.hoisted(() => ({ rpc: vi.fn(), generate: vi.fn() }));
@@ -47,6 +49,48 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllEnvs(); });
 
+it('validates shared copy rules and weighted counts', () => {
+  const validate = (summary: string, service: 'twitter' | 'linkedin' | 'substack' = 'twitter') =>
+    validateCopy({ hook: 'Node.js', summary }, service, event.canonicalUrl, 'pt');
+  expect(validate('Node.js e ASP.NET').reason).toBeNull();
+  expect(validate('Node.js.example.org').reason).not.toBeNull();
+  for (const technicalLookalike of ['foo.Node.js', 'Node.js/path', 'ASP.NET:8080', 'Node.js.com']) {
+    expect(validate(technicalLookalike).reason).not.toBeNull();
+  }
+  expect(validate('Use Node.js.').reason).toBeNull();
+  expect(validate('https://example.org').reason).toBe('prohibited_copy');
+  const atLimit = validateCopy({ hook: 'h', summary: 'a'.repeat(227) }, 'twitter', 'https://x.com', 'pt');
+  expect(atLimit.units).toBe(280);
+  const overLimit = validateCopy({ hook: 'h', summary: 'a'.repeat(228) }, 'twitter', 'https://x.com', 'pt');
+  expect(overLimit.reason).toBe('copy_too_long');
+  expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'http://localhost:3000/path', 'pt').local).toBe(true);
+  for (const url of [
+    'http://127.0.0.2:3000/path', 'http://127.42.9.8/path', 'http://[0:0:0:0:0:0:0:1]:3000/path',
+    'http://preview.localhost:3000/path', 'http://a.preview.localhost/path',
+  ]) {
+    expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', url, 'pt').local).toBe(true);
+  }
+  const loopbackUnits = validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'http://127.0.0.2:3000/aaaaaa', 'pt').units;
+  const publicUnits = validateCopy({ hook: 'h', summary: 's' }, 'twitter', 'https://example.org/path', 'pt').units;
+  expect(loopbackUnits).toBeGreaterThan(publicUnits);
+  const baseUrl = 'https://x.com/';
+  const baseText = validateCopy({ hook: 'h', summary: 's' }, 'twitter', baseUrl, 'pt').text;
+  const urlAt1500 = baseUrl + 'a'.repeat(1_500 - [...baseText].length);
+  const urlAt1501 = baseUrl + 'a'.repeat(1_501 - [...baseText].length);
+  const pointLimit = validateCopy({ hook: 'h', summary: 's' }, 'twitter', urlAt1500, 'pt');
+  expect([...pointLimit.text]).toHaveLength(1_500);
+  expect(pointLimit.units).toBeLessThan(280);
+  expect(pointLimit.reason).toBeNull();
+  expect(validateCopy({ hook: 'h', summary: 's' }, 'twitter', urlAt1501, 'pt').reason).toBe('copy_too_long');
+  const english = validateCopy({ hook: 'one two three four five six seven eight nine ten', summary: '🧪' }, 'linkedin', 'https://x.com', 'en');
+  expect(english.reason).toBeNull();
+  expect(english.text).toContain('Read the full post:');
+  expect(validateCopy({ hook: 'one two three four five six seven eight nine ten eleven', summary: 'ok' }, 'linkedin', 'https://x.com', 'en').reason).toBe('hook_too_long');
+  for (const service of ['linkedin', 'substack'] as const) {
+    expect(validateCopy({ hook: 'h', summary: 'a'.repeat(962) }, service, 'https://x.com', 'en').units).toBe(1_000);
+    expect(validateCopy({ hook: 'h', summary: 'a'.repeat(963) }, service, 'https://x.com', 'en').reason).toBe('copy_too_long');
+  }
+});
 it('appends only one canonical URL and computes the PostgreSQL-compatible immutable hash', () => {
   const copy = buildChannelCopy(event, x, ' Um resumo é útil. ', ' Hook 🧪 ', ' Confira cada etapa. ');
   expect(copy.text).toBe('Hook 🧪\n\nUm resumo é útil.\n\nA lição que fica: Confira cada etapa.\n\nVeja o post completo em:\n' + event.canonicalUrl);
@@ -99,10 +143,14 @@ it('passes only the immutable published content and channel instructions to Gemi
   const [request] = fake.generate.mock.calls[0];
   expect(JSON.parse(request.contents)).toEqual({
     title: event.title, bodyMarkdown: event.bodyMarkdown, tags: event.tags, locale: 'pt',
-    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number) }],
+    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number), compactMaxCopyUnits: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number) }],
   });
   expect(request.config.systemInstruction).toContain('original language: Brazilian Portuguese.');
-  expect(request.config.systemInstruction).toContain('what I tried or investigated and what happened');
+  expect(fake.generate).toHaveBeenCalledTimes(1);
+  expect(request.config.systemInstruction).toContain('problem, action, and result');
+  expect(request.config.systemInstruction).toContain('X (twitter):');
+  expect(request.config.systemInstruction).toContain('LinkedIn (linkedin):');
+  expect(request.config.systemInstruction).not.toContain('Substack Notes (substack):');
   expect(request.config.systemInstruction).toContain('Omit takeaway');
   expect(request.config.systemInstruction).toContain('inserts the exact article link');
   expect(request.config.responseJsonSchema.items.properties.channelId.enum).toEqual(['x', 'li']);
@@ -113,8 +161,10 @@ it('passes only the immutable published content and channel instructions to Gemi
     p_reservation_id: 'reservation', p_actual_microusd: '17', p_input_tokens: 10, p_output_tokens: 7, p_search_requests: 0,
   }]);
   expect(finish()).toEqual({ p_job_id: 'job', p_lease_token: 'lease', p_retry: false, p_error_code: null,
-    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String) },
-      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String) }] });
+    p_validation_reason: null, p_validation_channel_id: null, p_validation_field: null,
+    p_copies: [{ channelId: 'x', text: 'X hook\n\nX summary\n\nA lição que fica: Check each stage.\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String),
+      fields: { hook: 'X hook', summary: 'X summary', takeaway: 'Check each stage.' } },
+      { channelId: 'li', text: 'LinkedIn hook\n\nLinkedIn summary\n\nVeja o post completo em:\n' + event.canonicalUrl, previewHash: expect.any(String), fields: { hook: 'LinkedIn hook', summary: 'LinkedIn summary' } }] });
 });
 
 it('builds English instructions and an event-bound English link on an updated release', async () => {
@@ -138,6 +188,23 @@ it.each([
   await runNextDistributionPreview('draft');
   expect(rpcCalls()).toContain('settle_metered_ai_usage');
   expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW', p_retry: false });
+});
+
+it.each([
+  [{ takeaway: 'https://extra.test' }, 'prohibited_copy', 'takeaway'],
+  [{ summary: 42 }, 'invalid_shape', 'summary'],
+] as const)('attributes a generated field failure to the matching channel', async (badField, reason, field) => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify([{ ...goodCopy[0], ...badField }, goodCopy[1]]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW',
+    p_validation_reason: reason, p_validation_channel_id: 'li', p_validation_field: field });
+});
+
+it('keeps the diagnostic at batch level when copy IDs do not match', async () => {
+  fake.generate.mockResolvedValue({ text: JSON.stringify([{ ...goodCopy[0], channelId: 'other' }, goodCopy[1]]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_copies: null, p_error_code: 'INVALID_PREVIEW',
+    p_validation_reason: 'channel_mismatch', p_validation_channel_id: null, p_validation_field: null });
 });
 
 it('never claims or spends when no Buffer key is configured', async () => {
@@ -361,4 +428,69 @@ it('logs the exact validation category without logging the model output', async 
       && line.includes('"previewValidation":"copy_too_long"'))).toBe(true);
     expect(JSON.stringify(log.mock.calls)).not.toContain('SEGREDO_DE_TESTE');
   } finally { log.mockRestore(); }
+});
+
+it('uses the same ten-word opening rule for copy and editor regardless of total length', () => {
+  const hook = 'Um  dois\ttrês quatro cinco seis sete oito nove dez onze'.replace('\t', ' ');
+  expect(copyWordCount(hook)).toBe(11);
+  expect(copyWordCount('   ')).toBe(0);
+  const copy = validateCopy({ hook, summary: 'Resumo curto.' }, 'twitter', 'https://blog.com/artigo', 'pt');
+  expect(copy).toMatchObject({ reason: 'hook_too_long', field: 'hook' });
+  expect(copy.units).toBeLessThan(copy.limit);
+});
+
+it('gives the model the same X space that validation allows for a loopback URL', async () => {
+  const local = { ...event, canonicalUrl: 'http://127.0.0.2:3000/pt/artigos/publico' };
+  const transport = vi.fn<GeminiTransport>(async () => ({ text: JSON.stringify([goodCopy[1]]), usageMetadata }));
+  const config = { apiKey: '', model: 'fake', monthly: BigInt(0), inputPerMillion: BigInt(0), outputPerMillion: BigInt(0), searchPerRequest: null };
+  await generateDistributionPreview(local, [x], new AbortController().signal, config, transport);
+  // The transport receives the same serialized prompt the real provider gets.
+  const payload = JSON.parse(String(transport.mock.calls[0][0].contents));
+  const budget = payload.channels[0].maxCopyUnits as number;
+  expect(validateCopy({ hook: 'h', summary: 'a'.repeat(budget - 1) }, 'twitter', local.canonicalUrl, 'pt').reason).toBeNull();
+  expect(validateCopy({ hook: 'h', summary: 'a'.repeat(budget) }, 'twitter', local.canonicalUrl, 'pt').reason).toBe('copy_too_long');
+});
+
+it('can run the frozen prompt baseline without channel profiles', async () => {
+  const transport = vi.fn<GeminiTransport>(async () => ({ text: JSON.stringify([goodCopy[1]]), usageMetadata }));
+  const config = { apiKey: '', model: 'fake', monthly: BigInt(0), inputPerMillion: BigInt(0), outputPerMillion: BigInt(0), searchPerRequest: null };
+  await generateDistributionPreview(event, [x], new AbortController().signal, config, transport, 'baseline');
+  const [{ contents, config: requestConfig }] = transport.mock.calls[0];
+  expect(requestConfig?.systemInstruction).toContain('what I tried or investigated and what happened');
+  expect(requestConfig?.systemInstruction).not.toContain('X (twitter):');
+  expect(JSON.parse(String(contents)).channels[0]).not.toHaveProperty('maxCopyUnitsWithTakeaway');
+});
+
+it('uses a complete compact X candidate when the primary is too long even without its takeaway', async () => {
+  const compact = { hook: 'Fila não é publicação.', summary: 'Conferi o calendário e vi que o post ainda estava agendado.' };
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], {
+    ...goodCopy[1], summary: 'Este resumo não cabe no X. '.repeat(18), compact,
+  }]), usageMetadata });
+  await expect(runNextDistributionPreview('draft')).resolves.toEqual({ processed: true });
+  expect(fake.generate).toHaveBeenCalledTimes(1);
+  expect(finish()).toMatchObject({ p_error_code: null, p_copies: [
+    { channelId: 'x', text: compact.hook + '\n\n' + compact.summary + '\n\nVeja o post completo em:\n' + event.canonicalUrl, fields: compact },
+    { channelId: 'li', fields: { hook: goodCopy[0].hook, summary: goodCopy[0].summary } },
+  ] });
+});
+
+it('keeps the primary when it fits and does not mask unsafe or invalid alternatives', async () => {
+  const compact = { hook: 'Compacto', summary: 'Versão curta.' };
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], { ...goodCopy[1], compact }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish().p_copies[0].fields).toMatchObject({ hook: 'X hook', takeaway: 'Check each stage.' });
+
+  fake.rpc.mockClear();
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], {
+    ...goodCopy[1], summary: 'h'.repeat(350), compact: { ...compact, summary: 'https://evil.test' },
+  }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_error_code: 'INVALID_PREVIEW', p_validation_reason: 'copy_too_long' });
+
+  fake.rpc.mockClear();
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], {
+    ...goodCopy[1], summary: 'https://evil.test', compact,
+  }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_error_code: 'INVALID_PREVIEW', p_validation_reason: 'prohibited_copy' });
 });

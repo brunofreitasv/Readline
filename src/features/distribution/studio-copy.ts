@@ -1,5 +1,7 @@
 import type { ChannelService } from './types';
-import { interfaceLanguageTag, type InterfaceLocale } from '@/features/interface-language/locale';
+import type { InterfaceLocale } from '@/features/interface-language/locale';
+import { formatStudioTime } from '@/lib/studio-time';
+import type { PreviewValidationReason } from '@/features/observability/events';
 
 export const bufferDashboard = 'https://publish.buffer.com/';
 export const channelServiceLabels: Record<ChannelService, string> = {
@@ -45,8 +47,8 @@ const english = {
   "Última verificação:": "Last checked:",
   "A última verificação não é recente. Verifique a conexão.": "The last check is out of date. Verify the connection.",
   "Confira a seleção e salve para aplicar o modo atual apenas a novas publicações.": "Check the selection and save to apply the current mode to new publications only.",
-  "Modo de envio: novos artigos podem ser agendados no Buffer. Atualizações precisam de aprovação.": "Live mode: new articles can be scheduled in Buffer. Updates require approval.",
-  "Modo rascunho: cria rascunhos no Buffer, sem enviar às redes.": "Draft mode: creates drafts in Buffer without sending them to social channels.",
+  "Modo de envio: após sua aprovação, o Buffer coloca o post na fila.": "Live mode: after you approve, Buffer queues the post.",
+  "Modo rascunho: após sua aprovação, cria um rascunho no Buffer sem postar na rede.": "Draft mode: after you approve, creates a Buffer draft without posting to the social channel.",
   "Abrir Buffer": "Open Buffer",
   "Organização no Buffer": "Buffer organization",
   "Escolha uma organização": "Choose an organization",
@@ -80,19 +82,52 @@ const english = {
   "O gerador de prévias está indisponível. Confira a configuração de IA.": "Preview generation is unavailable. Check the AI settings.",
   "O limite de IA impediu a geração da prévia.": "The AI spending limit prevented preview generation.",
   "A prévia gerada não passou nas validações.": "The generated preview did not pass validation.",
+  "A abertura deve ter no máximo dez palavras.": "The opening must be ten words or fewer.",
+  "Remova links, menções, hashtags ou formatação deste campo.": "Remove links, mentions, hashtags, or formatting from this field.",
+  "Este campo precisa conter texto simples válido.": "This field must contain valid plain text.",
+  "A prévia passou do limite deste canal. Remova a lição opcional ou encurte o gancho e o resumo. O link permanece.": "The preview is over this channel’s limit. Drop the optional takeaway or shorten the hook and summary. The link stays.",
+  "O link canônico não pôde ser validado.": "The canonical link could not be validated.",
+  "Link local: a publicação externa está desativada para este destino.": "Local link: external publishing is disabled for this destination.",
   "Não foi possível gerar uma prévia.": "Could not generate a preview.",
   "As tentativas antes do envio foram esgotadas.": "No attempts remain before sending.",
   "Confira a chave e o estado do canal nas configurações.": "Check the key and channel status in Settings.",
   "O Buffer recusou a solicitação. Confira o canal no Buffer.": "Buffer rejected the request. Check the channel in Buffer.",
   "O Buffer informou uma falha na postagem.": "Buffer reported a posting failure.",
   "A publicação ou a seleção de canais mudou antes do envio.": "The publication or channel selection changed before sending.",
+  "Removido do Buffer": "Removed from Buffer",
   "Aguardando aprovação no Buffer": "Awaiting approval in Buffer",
   "Resultado incerto. Confira no Buffer antes de publicar novamente.": "Uncertain outcome. Check Buffer before publishing again.",
   "A conexão ou o modo do servidor mudou. Esta prévia não pode ser aprovada neste modo.": "The connection or server mode changed. This preview cannot be approved in the current mode.",
   "Ver publicação no canal": "View post on channel",
   "Prévia exata para este canal": "Exact preview for this channel",
+  "Editar prévia": "Edit preview",
+  "Abertura": "Opening",
+  "Resumo": "Summary",
+  "Fechamento": "Takeaway",
+  "Fechamento (opcional)": "Takeaway (optional)",
+  "A geração não pôde concluir as prévias. Edite a cópia ou gere outra prévia.": "Generation could not complete the previews. Edit the copy or generate another preview.",
+  "Texto final": "Final text",
+  "Link canônico": "Canonical link",
+  "Salvar prévia": "Save preview",
+  "Salvando prévia…": "Saving preview…",
+  "palavras na abertura": "opening words",
+  "A prévia foi alterada. Copie seu texto antes de fechar e reabra a prévia atual para editar.": "The preview changed. Copy your text before closing, then reopen the current preview to edit it.",
+  "Copiar minha edição": "Copy my edit",
+  "Edição copiada.": "Your edit was copied.",
+  "Não foi possível copiar. Selecione o texto nos campos.": "Could not copy. Select the text in the fields.",
+  "Descartar as alterações que ainda não foram salvas?": "Discard unsaved changes?",
+  "Continuar editando": "Keep editing",
+  "Descartar alterações": "Discard changes",
+  "Cancelar edição": "Cancel editing",
+  "Prévia salva. Aprove esta versão para enviar ao Buffer.": "Preview saved. Approve this version to send it to Buffer.",
+  "Não foi possível salvar a prévia. Confira o estado atual.": "Could not save the preview. Check the current status.",
+  "Este link só funciona no ambiente local.": "This link only works in the local environment.",
+  "Preencha este campo com texto simples em uma linha.": "Enter plain text on one line in this field.",
+  "A geração retornou uma prévia em formato inválido. Edite a cópia ou gere outra prévia.": "Generation returned a preview in an invalid format. Edit the copy or generate another preview.",
   "Aprovando…": "Approving…",
-  "Aprovar esta prévia": "Approve this preview",
+  "Aprovar envio ao Buffer": "Approve sending to Buffer",
+  "Ao aprovar, o Readline envia esta prévia como rascunho ao Buffer. Não posta na rede.": "Approving sends this preview to Buffer as a draft. It does not post to the social channel.",
+  "Ao aprovar, o Readline envia esta prévia para a fila do Buffer. Isso não publica na hora.": "Approving adds this preview to the Buffer queue. It does not publish immediately.",
   "Esta publicação é anterior à integração com Buffer.": "This publication predates the Buffer integration.",
   "Não há canais de distribuição para esta publicação.": "There are no distribution channels for this publication.",
   "Não há distribuição ativa para este artigo.": "Distribution is not active for this article.",
@@ -111,22 +146,56 @@ const english = {
   "Não foi possível colocar a geração da prévia na fila.": "Could not queue preview generation.",
   "Não foi possível confirmar a nova tentativa.": "Could not confirm the retry.",
   "Distribuição": "Distribution",
+  "Andamento da distribuição": "Distribution status",
   "Consultando distribuição…": "Checking distribution…",
-  "Atualizar status": "Refresh status",
+  "Recarregar dados do Readline": "Reload Readline data",
+  "Consultar Buffer": "Check Buffer",
+  "Consultando Buffer…": "Checking Buffer…",
+  "Recibo do Buffer atualizado.": "Buffer receipt updated.",
+  "Consulta indisponível para este canal.": "Buffer lookup is unavailable for this channel.",
+  "Aguarde antes de consultar o Buffer novamente.": "Wait before checking Buffer again.",
+  "Não foi possível consultar o Buffer. O último recibo foi mantido.": "Could not check Buffer. The last receipt is still shown.",
+  "Última consulta bem-sucedida": "Last successful check",
+  "Previsto em": "Scheduled for",
+  "Confirmado em": "Confirmed at",
+  "Ainda não publicado no canal.": "Not yet published on the channel.",
+  "Sem identificador confirmado. Procure o item pelo canal no Buffer.": "No confirmed identifier. Find the item by channel in Buffer.",
   "Ainda não verificado": "Not checked yet",
 } as const;
 
 export type DistributionCopyKey = keyof typeof english;
+
+const validationFieldLabels = { hook: 'Abertura', summary: 'Resumo', takeaway: 'Fechamento' } as const;
+
+
+const validationMessages: Record<PreviewValidationReason, DistributionCopyKey> = {
+  invalid_json: 'A geração retornou uma prévia em formato inválido. Edite a cópia ou gere outra prévia.',
+  invalid_shape: 'A geração retornou uma prévia em formato inválido. Edite a cópia ou gere outra prévia.',
+  channel_mismatch: 'A prévia gerada não passou nas validações.',
+  duplicate_copy: 'A prévia gerada não passou nas validações.',
+  copy_field_invalid: 'Preencha este campo com texto simples em uma linha.',
+  canonical_url_invalid: 'O link canônico não pôde ser validado.',
+  prohibited_copy: 'Remova links, menções, hashtags ou formatação deste campo.',
+  hook_too_long: 'A abertura deve ter no máximo dez palavras.',
+  copy_too_long: 'A prévia passou do limite deste canal. Remova a lição opcional ou encurte o gancho e o resumo. O link permanece.',
+  unknown: 'A prévia gerada não passou nas validações.',
+};
+
+export function distributionLocalCopy(locale: InterfaceLocale): string {
+  return distributionCopy(locale)('Link local: a publicação externa está desativada para este destino.');
+}
+
+export function distributionValidationCopy(reason: PreviewValidationReason, locale: InterfaceLocale,
+  field?: keyof typeof validationFieldLabels | null): string {
+  const t = distributionCopy(locale);
+  const message = t(validationMessages[reason]);
+  return field && reason !== 'hook_too_long' ? t(validationFieldLabels[field]) + '. ' + message : message;
+}
 
 export function distributionCopy(locale: InterfaceLocale) {
   return (text: DistributionCopyKey): string => locale === 'en' ? english[text] : text;
 }
 
 export function formatDistributionCheck(value: string | null, locale: InterfaceLocale = 'pt'): string {
-  const timestamp = value ? Date.parse(value) : NaN;
-  return Number.isFinite(timestamp)
-    ? new Intl.DateTimeFormat(interfaceLanguageTag(locale), {
-      timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short',
-    }).format(timestamp)
-    : distributionCopy(locale)('Ainda não verificado');
+  return (value ? formatStudioTime(value, locale) : '') || distributionCopy(locale)('Ainda não verificado');
 }

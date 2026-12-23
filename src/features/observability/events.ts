@@ -1,6 +1,7 @@
 import 'server-only';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import type { ReviewValidationReason } from '@/features/ai/gemini';
 
 const stages = {
   worker: ['cycle'],
@@ -11,7 +12,7 @@ const stages = {
     'distribution.buffer', 'distribution.reconcile'],
 } as const;
 const codes = [
-  'OK', 'WORKER_PROCESSED', 'REVIEW_QUEUE_FAILED', 'OUTBOX_QUEUE_FAILED', 'WORKER_QUEUES_FAILED',
+  'OK', 'WORKER_PROCESSED', 'REVIEW_QUEUE_FAILED', 'OUTBOX_QUEUE_FAILED', 'ARTICLE_REMOVAL_QUEUE_FAILED', 'WORKER_QUEUES_FAILED',
   'STALE_INTENT', 'CHANNEL_INVALID', 'LEASE_LOST', 'PREVIEW_CHANGED', 'APPROVAL_REQUIRED',
   'HEALTH_STALE', 'PROVIDER_BLOCKED', 'ATTEMPTS_EXHAUSTED', 'TELEMETRY_WRITE_FAILED',
   'REVISION_READ_FAILED', 'NOT_FOUND', 'CONTINUITY_READ_FAILED', 'STALE_REVISION', 'STALE_LEASE',
@@ -26,7 +27,7 @@ const codes = [
   'ORIGINAL_ONLY', 'PUBLICATION_SOURCE_CONFLICT', 'INVALID_LOCALE',
 ] as const;
 const previewValidationReasons = ['invalid_json', 'invalid_shape', 'channel_mismatch', 'duplicate_copy',
-  'copy_field_invalid', 'prohibited_copy', 'hook_too_long', 'copy_too_long', 'unknown'] as const;
+  'copy_field_invalid', 'canonical_url_invalid', 'prohibited_copy', 'hook_too_long', 'copy_too_long', 'unknown'] as const;
 export type PreviewValidationReason = (typeof previewValidationReasons)[number];
 
 const outcomes = ['ok', 'failed', 'retry', 'blocked'] as const;
@@ -48,6 +49,7 @@ export type DiagnosticEvent = {
   nextRetryAt?: string;
   httpStatus?: number;
   previewValidation?: PreviewValidationReason;
+  reviewValidation?: ReviewValidationReason;
   jobId?: string;
   revisionId?: string;
   eventId?: string;
@@ -87,7 +89,7 @@ function utcDate(value: unknown): value is string {
 /** Validate and project allowed scalars before sending to a log or diagnostic store. */
 export function sanitizeDiagnosticEvent(event: DiagnosticEvent): DiagnosticEvent | null {
   const { runId, diagnosticId, workflow, stage, outcome, code,
-    durationMs, attempt, nextRetryAt, httpStatus, jobId, revisionId, eventId, destinationId, previewValidation } = event;
+    durationMs, attempt, nextRetryAt, httpStatus, jobId, revisionId, eventId, destinationId, previewValidation, reviewValidation } = event;
   if (!uuid(runId) || !uuid(diagnosticId)
     || typeof workflow !== 'string' || !Object.hasOwn(stages, workflow) || !(stages[workflow] as readonly string[]).includes(stage)
     || !outcomes.includes(outcome) || !codes.includes(code)) return null;
@@ -102,6 +104,10 @@ export function sanitizeDiagnosticEvent(event: DiagnosticEvent): DiagnosticEvent
   if (boundedInteger(httpStatus, 100, 599)) safe.httpStatus = httpStatus;
   if (stage === 'distribution.preview' && code === 'INVALID_PREVIEW' && previewValidation
     && previewValidationReasons.includes(previewValidation)) safe.previewValidation = previewValidation;
+  if (stage === 'review.gemini' && code === 'AI_REVIEW_OUTPUT_INVALID'
+    && (reviewValidation === 'empty' || reviewValidation === 'invalid_json' || reviewValidation === 'invalid_shape')) {
+    safe.reviewValidation = reviewValidation;
+  }
   if (uuid(jobId)) safe.jobId = jobId;
   if (uuid(revisionId)) safe.revisionId = revisionId;
   if (uuid(eventId)) safe.eventId = eventId;

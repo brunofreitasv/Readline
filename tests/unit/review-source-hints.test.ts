@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { reviewOptions, researchHints } from '@/features/ai/review-source-hints';
+import { inspectReviewSourceHints, reviewOptions, researchHints } from '@/features/ai/review-source-hints';
 import { parseFactualClaims, assessFactualClaim } from '@/features/ai/review';
 
 it('normalizes only explicit public phrases and plain HTTPS URLs into bounded hints', () => {
@@ -35,4 +35,11 @@ it('suggests a factual correction only with referenced literal contrary evidence
   expect(assessFactualClaim(claim, {...answer, correction:{...answer.correction,supportIds:['2']}}, sources, 'pt').suggestion).toBeNull();
   expect(assessFactualClaim(claim, {...answer, references:[{...answer.references[0],excerpt:'Not a literal excerpt from the returned source.'}]}, sources, 'pt').suggestion).toBeNull();
   expect(assessFactualClaim(claim, {...answer, references:[{...answer.references[0],relation:'supports'}]}, sources, 'pt').suggestion).toBeNull();
+});
+
+it('locates an invalid or repeated source without echoing its contents', () => {
+  expect(inspectReviewSourceHints('Git history\n\nhttp://git-scm.com/docs')).toEqual({ count: 2, issue: 'line', line: 3 });
+  expect(inspectReviewSourceHints('Git history\n Git history ')).toEqual({ count: 2, issue: 'line', line: 2 });
+  expect(inspectReviewSourceHints('a\nb\nc\nd')).toEqual({ count: 4, issue: 'limit' });
+  expect(inspectReviewSourceHints('Git history\nhttps://git-scm.com/docs')).toEqual({ count: 2, issue: null });
 });

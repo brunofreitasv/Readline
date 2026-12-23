@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "summary-buffer-angle-substack",
+  "stage": "summary",
+  "locale": "pt",
+  "family": "buffer-angles",
+  "split": "holdout",
+  "severity": "critical",
+  "input": {
+    "title": "O que o Buffer confirmou?",
+    "body": "Ao testar a distribuição do blog, confundi a aceitação pelo Buffer com uma publicação no X. Consultei o calendário e os estados de cada etapa separadamente. O post ainda estava agendado. No Studio, passei a distinguir o aceite do Buffer da confirmação na rede. Não medi engajamento.",
+    "service": "substack",
+    "canonicalUrl": "https://example.com/pt/artigos/estado-de-publicacao"
+  },
+  "replay": {
+    "summary": "[{\"channelId\": \"eval-channel\", \"hook\": \"O post que eu achei que tinha publicado.\", \"summary\": \"Achei que o Buffer já havia publicado no X. Quando fui conferir o calendário, o post ainda estava agendado. Agora distingo o aceite da confirmação no Studio.\"}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "agendad"
+    },
+    {
+      "kind": "omits",
+      "text": "A lição que fica:"
+    },
+    {
+      "kind": "omits",
+      "text": "engajamento"
+    }
+  ],
+  "rubric": [
+    {
+      "id": "angle",
+      "question": "A descoberta soa como um relato natural, sem exagerar a surpresa nem prometer um resultado que o artigo não mostra?"
+    },
+    {
+      "id": "fidelity",
+      "question": "Cada afirmação está sustentada pelo artigo, sem confundir agendado com publicado?"
+    }
+  ]
+}
