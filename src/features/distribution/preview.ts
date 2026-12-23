@@ -94,22 +94,28 @@ function promptInput(event: PublicationEvent, channels: readonly SelectedChannel
   // Never pass a raw row, owner/channel account IDs, editorial annotations, or
   // arbitrary config to Gemini. Only the published article and needed targets.
   return { title: event.title, bodyMarkdown: event.bodyMarkdown, tags: event.tags, locale: event.locale,
-    channels: channels.map(({ channelId, service }) => variant === 'profiles' ? {
-      channelId, service,
-      maxCopyUnits: Math.min(previewCopyBudget(service, event.canonicalUrl, event.locale, false), Math.floor(3_000 / channels.length)),
-      maxCopyUnitsWithTakeaway: Math.min(previewCopyBudget(service, event.canonicalUrl, event.locale, true), Math.floor(3_000 / channels.length)),
-    } : ({
-      channelId, service, maxCopyUnits: Math.max(0, Math.min(
+    channels: channels.map(({ channelId, service }) => {
+      const responseBudget = Math.floor(3_000 / channels.length);
+      if (variant === 'baseline') return { channelId, service, maxCopyUnits: Math.max(0, Math.min(
         copyLimits[service] - copyUnits(renderCopy(event, '', '', ''), service) - linkUnits(event.canonicalUrl, service),
-        Math.floor(3_000 / channels.length),
-      )),
-    })) };
+        responseBudget,
+      )) };
+      const maxCopyUnits = Math.min(previewCopyBudget(service, event.canonicalUrl, event.locale, false), responseBudget);
+      return {
+        channelId, service, maxCopyUnits,
+        maxCopyUnitsWithTakeaway: Math.min(previewCopyBudget(service, event.canonicalUrl, event.locale, true), responseBudget),
+        // Leave headroom for imperfect counting, even for a long local URL.
+        ...(service === 'twitter' ? { compactMaxCopyUnits: Math.min(155, Math.floor(maxCopyUnits * 0.85)) } : {}),
+      };
+    }) };
 }
 
 const copySchema = z.strictObject({ channelId: z.string(), summary: z.string(), hook: z.string(), takeaway: z.string().optional() });
+const compactFields = z.strictObject({ summary: z.string(), hook: z.string() });
+const copyWithCompactSchema = copySchema.extend({ compact: z.unknown().optional() });
 const copyIdentitySchema = z.looseObject({ channelId: z.string() });
 
-function parseCopies(event: PublicationEvent, channels: readonly SelectedChannel[], output: unknown): ChannelCopy[] {
+function parseCopies(event: PublicationEvent, channels: readonly SelectedChannel[], output: unknown, variant: SocialPromptVariant): ChannelCopy[] {
   const result = z.array(copyIdentitySchema).length(channels.length).parse(output);
   const byChannel = new Map(result.map(copy => [copy.channelId, copy]));
   if (byChannel.size !== channels.length || channels.some(channel => !byChannel.has(channel.channelId))) {
@@ -117,13 +123,25 @@ function parseCopies(event: PublicationEvent, channels: readonly SelectedChannel
   }
   const seen = new Map<string, ChannelService>();
   return channels.map(channel => {
-    const parsed = copySchema.safeParse(byChannel.get(channel.channelId));
+    const compactAllowed = variant === 'profiles' && channel.service === 'twitter';
+    const parsed = (compactAllowed ? copyWithCompactSchema : copySchema).safeParse(byChannel.get(channel.channelId));
     if (!parsed.success) {
       const field = copyFieldNames.find(name => name === parsed.error.issues[0]?.path[0]);
       throw new PreviewValidationError({ reason: 'invalid_shape', channelId: channel.channelId, field });
     }
     const { summary, hook, takeaway } = parsed.data;
-    const built = buildChannelCopy(event, channel, summary, hook, takeaway);
+    let built: ChannelCopy;
+    try {
+      built = buildChannelCopy(event, channel, summary, hook, takeaway);
+    } catch (primaryError) {
+      if (!compactAllowed || !(primaryError instanceof PreviewValidationError) || primaryError.validation.reason !== 'copy_too_long') {
+        throw primaryError;
+      }
+      const compact = compactFields.safeParse('compact' in parsed.data ? parsed.data.compact : undefined);
+      if (!compact.success) throw primaryError;
+      try { built = buildChannelCopy(event, channel, compact.data.summary, compact.data.hook); }
+      catch { throw primaryError; }
+    }
     const key = built.text.normalize('NFKC').toLowerCase();
     const otherService = seen.get(key);
     if (otherService && otherService !== channel.service) throw new PreviewValidationError({ reason: 'duplicate_copy' });
@@ -143,16 +161,21 @@ export async function generateDistributionPreview(event: PublicationEvent, chann
   signal: AbortSignal, config: AiConfig | null = readAiConfig(), transport?: GeminiTransport, variant: SocialPromptVariant = 'profiles'): Promise<{ copies: ChannelCopy[]; usage: Usage }> {
   if (!config) throw new Error('AI_UNAVAILABLE');
   if (!validChannelSet(channels)) throw new Error('INVALID_PREVIEW');
+  const allowCompact = variant === 'profiles' && channels.some(channel => channel.service === 'twitter');
   const schema = {
     type: 'array', minItems: channels.length, maxItems: channels.length,
-    items: { type: 'object', additionalProperties: false, required: ['channelId', 'summary', 'hook'],
+    items: { type: 'object', additionalProperties: false, required: ['channelId', 'summary', 'hook',
+      ...(allowCompact && channels.every(channel => channel.service === 'twitter') ? ['compact'] : []),],
       properties: { channelId: { type: 'string', enum: channels.map(channel => channel.channelId) },
-        summary: { type: 'string' }, hook: { type: 'string' }, takeaway: { type: 'string' } } },
+        summary: { type: 'string' }, hook: { type: 'string' }, takeaway: { type: 'string' },
+        ...(allowCompact ? { compact: { type: 'object', additionalProperties: false, required: ['hook', 'summary'],
+          properties: { hook: { type: 'string' }, summary: { type: 'string' } } } } : {}),
+      } },
   };
   const instruction = socialPreviewInstruction(event.locale, channels.map(channel => channel.service), variant);
   const provider = new GeminiProvider(config.apiKey, config.model, transport);
   const { output, usage } = await provider.generateSocialCopy(promptInput(event, channels, variant), instruction,
-    schema, result => parseCopies(event, channels, result), signal);
+    schema, result => parseCopies(event, channels, result, variant), signal);
   return { copies: output, usage };
 }
 

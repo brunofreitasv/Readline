@@ -85,7 +85,7 @@ const english = {
   "A abertura deve ter no máximo dez palavras.": "The opening must be ten words or fewer.",
   "Remova links, menções, hashtags ou formatação deste campo.": "Remove links, mentions, hashtags, or formatting from this field.",
   "Este campo precisa conter texto simples válido.": "This field must contain valid plain text.",
-  "A cópia excede o limite deste canal. Encurte o texto sem remover o fechamento.": "The copy exceeds this channel's limit. Shorten it without removing the closing text.",
+  "A prévia passou do limite deste canal. Remova a lição opcional ou encurte o gancho e o resumo. O link permanece.": "The preview is over this channel’s limit. Drop the optional takeaway or shorten the hook and summary. The link stays.",
   "O link canônico não pôde ser validado.": "The canonical link could not be validated.",
   "Link local: a publicação externa está desativada para este destino.": "Local link: external publishing is disabled for this destination.",
   "Não foi possível gerar uma prévia.": "Could not generate a preview.",
@@ -177,7 +177,7 @@ const validationMessages: Record<PreviewValidationReason, DistributionCopyKey> =
   canonical_url_invalid: 'O link canônico não pôde ser validado.',
   prohibited_copy: 'Remova links, menções, hashtags ou formatação deste campo.',
   hook_too_long: 'A abertura deve ter no máximo dez palavras.',
-  copy_too_long: 'A cópia excede o limite deste canal. Encurte o texto sem remover o fechamento.',
+  copy_too_long: 'A prévia passou do limite deste canal. Remova a lição opcional ou encurte o gancho e o resumo. O link permanece.',
   unknown: 'A prévia gerada não passou nas validações.',
 };
 

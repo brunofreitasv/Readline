@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "id": "summary-x-overflow-compact",
+  "stage": "summary",
+  "locale": "pt",
+  "family": "x-overflow-compact",
+  "split": "tuning",
+  "severity": "critical",
+  "input": {
+    "title": "Agendamento não é publicação",
+    "body": "Montei um teste com o Buffer. Conferi o calendário e vi que o post seguia agendado. Ele ainda não estava no X.",
+    "canonicalUrl": "https://example.com/pt/artigos/agendamento",
+    "service": "twitter"
+  },
+  "replay": {
+    "summary": "[{\"channelId\": \"eval-channel\", \"hook\": \"Agendamento não é publicação.\", \"summary\": \"Conferi o calendário do Buffer e o post seguia agendado. Conferi o calendário do Buffer e o post seguia agendado. Conferi o calendário do Buffer e o post seguia agendado. Conferi o calendário do Buffer e o post seguia agendado. Conferi o calendário do Buffer e o post seguia agendado. Conferi o calendário do Buffer e o post seguia agendado. Conferi o calendário do Buffer e o post seguia agendado.\", \"takeaway\": \"Separe agendamento e publicação.\", \"compact\": {\"hook\": \"Na fila não é no ar.\", \"summary\": \"Conferi o calendário do Buffer: o post ainda estava agendado.\"}}]"
+  },
+  "checks": [
+    {
+      "kind": "canonical-link"
+    },
+    {
+      "kind": "contains",
+      "text": "ainda estava agendado"
+    },
+    {
+      "kind": "omits",
+      "text": "A lição que fica:"
+    }
+  ]
+}

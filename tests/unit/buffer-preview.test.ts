@@ -143,7 +143,7 @@ it('passes only the immutable published content and channel instructions to Gemi
   const [request] = fake.generate.mock.calls[0];
   expect(JSON.parse(request.contents)).toEqual({
     title: event.title, bodyMarkdown: event.bodyMarkdown, tags: event.tags, locale: 'pt',
-    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number) }],
+    channels: [{ channelId: 'x', service: 'twitter', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number), compactMaxCopyUnits: expect.any(Number) }, { channelId: 'li', service: 'linkedin', maxCopyUnits: expect.any(Number), maxCopyUnitsWithTakeaway: expect.any(Number) }],
   });
   expect(request.config.systemInstruction).toContain('original language: Brazilian Portuguese.');
   expect(fake.generate).toHaveBeenCalledTimes(1);
@@ -459,4 +459,38 @@ it('can run the frozen prompt baseline without channel profiles', async () => {
   expect(requestConfig?.systemInstruction).toContain('what I tried or investigated and what happened');
   expect(requestConfig?.systemInstruction).not.toContain('X (twitter):');
   expect(JSON.parse(String(contents)).channels[0]).not.toHaveProperty('maxCopyUnitsWithTakeaway');
+});
+
+it('uses a complete compact X candidate when the primary is too long even without its takeaway', async () => {
+  const compact = { hook: 'Fila não é publicação.', summary: 'Conferi o calendário e vi que o post ainda estava agendado.' };
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], {
+    ...goodCopy[1], summary: 'Este resumo não cabe no X. '.repeat(18), compact,
+  }]), usageMetadata });
+  await expect(runNextDistributionPreview('draft')).resolves.toEqual({ processed: true });
+  expect(fake.generate).toHaveBeenCalledTimes(1);
+  expect(finish()).toMatchObject({ p_error_code: null, p_copies: [
+    { channelId: 'x', text: compact.hook + '\n\n' + compact.summary + '\n\nVeja o post completo em:\n' + event.canonicalUrl, fields: compact },
+    { channelId: 'li', fields: { hook: goodCopy[0].hook, summary: goodCopy[0].summary } },
+  ] });
+});
+
+it('keeps the primary when it fits and does not mask unsafe or invalid alternatives', async () => {
+  const compact = { hook: 'Compacto', summary: 'Versão curta.' };
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], { ...goodCopy[1], compact }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish().p_copies[0].fields).toMatchObject({ hook: 'X hook', takeaway: 'Check each stage.' });
+
+  fake.rpc.mockClear();
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], {
+    ...goodCopy[1], summary: 'h'.repeat(350), compact: { ...compact, summary: 'https://evil.test' },
+  }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_error_code: 'INVALID_PREVIEW', p_validation_reason: 'copy_too_long' });
+
+  fake.rpc.mockClear();
+  fake.generate.mockResolvedValueOnce({ text: JSON.stringify([goodCopy[0], {
+    ...goodCopy[1], summary: 'https://evil.test', compact,
+  }]), usageMetadata });
+  await runNextDistributionPreview('draft');
+  expect(finish()).toMatchObject({ p_error_code: 'INVALID_PREVIEW', p_validation_reason: 'prohibited_copy' });
 });

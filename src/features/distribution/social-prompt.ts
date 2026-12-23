@@ -20,7 +20,7 @@ Return only the specified JSON, exactly one object per channel ID.`;
 }
 
 const profiles = {
-  twitter: 'X (twitter): Readers scan quickly. Lead with the sharpest grounded contrast, real number, or specific problem. Use one compact sentence to connect what was tried with what happened. Cut setup and optional takeaway before the result.',
+  twitter: 'X (twitter): Readers scan quickly. Lead with the sharpest grounded contrast, real number, or specific problem. Use one compact sentence to connect what was tried with what happened. Cut setup and optional takeaway before the result. Include compact: {hook, summary}, a second, shorter standalone version, with hook plus one complete sentence within compactMaxCopyUnits. No takeaway in compact. Preserve the concrete action and result, not just a shorter teaser.',
   linkedin: 'LinkedIn (linkedin): Write for practitioners. Name the decision or trade-off, what the author tried, and why the observed result matters to someone doing similar work. No sales or generic career lesson.',
   substack: 'Substack Notes (substack): Write for curious readers who follow the author. Lead with one specific discovery or tension and explain what surprised the author and how they found out, only when the article supports that framing. Keep the tone conversational.',
 } satisfies Record<ChannelService, string>;
