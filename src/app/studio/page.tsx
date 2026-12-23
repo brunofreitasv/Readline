@@ -61,6 +61,9 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
             {state?.reviewing && <span className="studio-article-state-secondary">{badge[state.base]}</span>}
           </span>
         </div>
+        {'intent' in article && article.intent === 'archive' && <Link className="studio-button" href={`/studio/articles/${article.id}`}>
+          {labels.manageArchived}
+        </Link>}
         <time dateTime={article.updated_at}>{labels.updated} {updatedDate.format(new Date(article.updated_at))}</time>
       </li>
     )}</ul> : <p className="studio-index-empty">{hasArticles ? labels.emptyFilter : labels.empty}</p>}

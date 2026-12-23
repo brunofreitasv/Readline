@@ -1,4 +1,4 @@
--- Run after migration 0029 as an administrator. Set blog_worker_url and blog_worker_secret in Vault.
+-- Run after migration 0053 as an administrator. Set blog_worker_url and blog_worker_secret in Vault.
 -- The URL must be the exact HTTPS /api/internal/worker address.
 -- Optional non-secret Vault marker blog_worker_buffer_enabled=true permits Buffer-only wakes (enable only with a configured key).
 create extension if not exists pg_cron;
@@ -18,7 +18,7 @@ select cron.schedule('blog-ia-worker', '* * * * *', $dispatch$
     and token.name = 'blog_worker_secret'
     and endpoint.decrypted_secret ~ '^https://[^/]+/api/internal/worker$'
     and length(token.decrypted_secret) >= 32
-    and ((
+    and (public.article_removal_work_due() or (
       exists (select 1 from vault.decrypted_secrets flag
         where flag.name = 'blog_worker_buffer_enabled' and flag.decrypted_secret = 'true')
       and public.buffer_work_due()

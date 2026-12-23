@@ -77,7 +77,8 @@ test('archives and restores a private draft, and only requests deletion on confi
   await page.goto('/studio');
   await expect(page.locator(`a[href="${draftPath}"]`)).toHaveCount(0);
   await page.getByRole('link', { name: /^Arquivados/ }).click();
-  await page.locator(`a[href="${draftPath}"]`).click();
+  await page.getByRole('listitem').filter({ hasText: 'Rascunho descartável do modal' })
+    .getByRole('link', { name: 'Opções de restauração' }).click();
   await page.getByRole('button', { name: 'Restaurar como rascunho' }).click();
   await expect(page.getByRole('textbox', { name: 'Título' })).toHaveValue('Rascunho descartável do modal');
   await page.locator('.studio-editor-header').getByRole('button', { name: 'Remover artigo', exact: true }).click();
