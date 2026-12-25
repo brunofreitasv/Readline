@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "suggestion-pt-typo-and-incoherent-filler",
+  "stage": "suggestions",
+  "locale": "pt",
+  "family": "editorial-coherence-regression",
+  "split": "tuning",
+  "severity": "critical",
+  "input": {
+    "title": "Teste do relatório",
+    "body": "Na ultima rodada, rodei o teste em 2 máquinas.\n\nAí eu fiz umas paradas lá.\n\nO relatório abriu nas duas."
+  },
+  "replay": {
+    "editorial": "[{\"quote\":\"ultima\",\"editorialCategory\":\"grammar\",\"explanation\":\"Corrige a acentuação.\",\"suggestion\":\"última\"},{\"quote\":\"Aí eu fiz umas paradas lá.\\n\\n\",\"editorialCategory\":\"clarity\",\"explanation\":\"Remove uma frase vaga e sem informação aproveitável no contexto.\",\"suggestion\":\"\"}]"
+  },
+  "checks": [
+    {
+      "kind": "editorial-coverage",
+      "targets": [
+        {
+          "text": "Na ultima rodada, rodei o teste em 2 máquinas.",
+          "categories": [
+            "grammar"
+          ]
+        },
+        {
+          "text": "Aí eu fiz umas paradas lá.",
+          "categories": [
+            "clarity",
+            "structure",
+            "repetition",
+            "argument"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "ultima"
+    },
+    {
+      "kind": "remove-from-draft",
+      "text": "umas paradas"
+    },
+    {
+      "kind": "preserve",
+      "text": "Na última rodada, rodei o teste em 2 máquinas."
+    },
+    {
+      "kind": "preserve",
+      "text": "O relatório abriu nas duas."
+    }
+  ]
+}
